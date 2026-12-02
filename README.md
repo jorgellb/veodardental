@@ -7,6 +7,8 @@ caducidad de implantes y demás productos sanitarios), laboratorio,
 comunicaciones (WhatsApp, SMS, email), telefonía, trabajo en red entre puestos,
 receta electrónica y más.
 
+**Descarga gratis** para Windows, macOS y Linux: <https://veodar.com/programa-gestion-dental-gratis/>. Para pasar desde otro programa (GESDEN, Excel o CSV): <https://veodar.com/cambiar-de-programa-dental/>.
+
 No incluye datos de ninguna clínica: al arrancar sin datos ofrece datos de
 ejemplo ficticios.
 
