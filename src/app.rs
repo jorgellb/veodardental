@@ -1297,22 +1297,27 @@ impl App {
         self.reconnect();
     }
 
-    /// Otra dirección u otra clave del servidor, desde la pantalla «Sin
-    /// conexión»: se guarda si conecta.
+    /// Otra dirección u otra clave del servidor (vacía, la de ahora), desde la
+    /// pantalla «Sin conexión»: se guarda si conecta y es el de siempre.
     pub fn change_server(&mut self, address: &str, key: &str) {
         let Some(old) = self.remote.clone() else { return };
-        let (address, key) = (address.trim(), key.trim());
-        // con la misma clave es el mismo servidor: tiene que enseñar la misma huella
-        let r = if key == old.key() { crate::server::Remote::with_pin(address, key, 0, &old.pinned()) } else { crate::server::Remote::new(address, key, 0) };
-        self.remote = Some(r);
+        let (address, key) = (address.trim(), if key.trim().is_empty() { old.key() } else { key.trim() }.to_string());
+        self.remote = Some(old.moved(address, &key));
         self.reconnect();
-        if self.offline.is_none()
-            && let Some(r) = &self.remote
-        {
-            let st = crate::shared::Station { server: address.to_string(), key: key.to_string(), server_pin: r.pinned(), number: r.station, ..crate::shared::station().clone() };
-            if let Err(e) = crate::shared::save_station(&st) {
-                self.warn(format!("Conectado, pero no se pudo guardar el ajuste: {e}"));
+        match (&self.offline, &self.remote) {
+            // otra huella: la pantalla la enseña y, si coincide, `trust_server`
+            (Some(e), _) if e == crate::server::SERVER_CHANGED => {}
+            (Some(e), _) => {
+                self.offline = Some(format!("En {address}: {e}"));
+                self.remote = Some(old);
             }
+            (None, Some(r)) => {
+                let st = crate::shared::Station { server: address.to_string(), key, server_pin: r.pinned(), number: r.station, ..crate::shared::station().clone() };
+                if let Err(e) = crate::shared::save_station(&st) {
+                    self.warn(format!("Conectado, pero no se pudo guardar el ajuste: {e}"));
+                }
+            }
+            (None, None) => {}
         }
     }
 

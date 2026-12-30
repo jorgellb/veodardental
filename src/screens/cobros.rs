@@ -278,12 +278,25 @@ fn export_csv(app: &App) -> Result<String, String> {
     let dir = crate::paths::documents().join(crate::brand::DIR);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("cobros_{}_{}.csv", app.lists.pay_from.format("%Y%m%d"), app.lists.pay_to.format("%Y%m%d")));
-    let mut s = String::from("Fecha;Recibo;Paciente;Concepto;Forma de pago;Usuario;Importe\n");
-    for p in filtered(app) {
-        s.push_str(&format!("{};{};{};{};{};{};{}\n", p.date.format("%d/%m/%Y %H:%M"), p.receipt_no, app.db.patient_name(p.patient_id), p.concept.replace(';', ","), p.method, p.user, format!("{:.2}", p.amount).replace('.', ",")));
-    }
-    std::fs::write(&path, s).map_err(|e| e.to_string())?;
+    std::fs::write(&path, csv(&app.db, &filtered(app))).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
+}
+
+fn csv(db: &Db, list: &[Payment]) -> String {
+    let mut s = String::from("Fecha;Recibo;Paciente;Concepto;Forma de pago;Usuario;Importe\n");
+    for p in list {
+        s.push_str(&format!(
+            "{};{};{};{};{};{};{}\n",
+            p.date.format("%d/%m/%Y %H:%M"),
+            p.receipt_no,
+            sheet_cell(&db.patient_name(p.patient_id), ';'),
+            sheet_cell(&p.concept, ';'),
+            p.method,
+            sheet_cell(&p.user, ';'),
+            format!("{:.2}", p.amount).replace('.', ",")
+        ));
+    }
+    s
 }
 
 #[cfg(test)]
@@ -305,5 +318,17 @@ mod tests {
         // sin remesas, solo las cinco de siempre
         let plain: Vec<Payment> = list.into_iter().filter(|p| p.method != "Domiciliación").collect();
         assert_eq!(by_method(&plain).len(), PAY_METHODS.len());
+    }
+
+    /// Lo que escribe otra persona es texto en la hoja de cálculo, no una fórmula.
+    #[test]
+    fn the_payments_sheet_has_no_formulas() {
+        let mut db = Db::sample(chrono::NaiveDate::from_ymd_opt(2026, 11, 6).unwrap());
+        db.patients.iter_mut().find(|p| p.id == 101).unwrap().first_name = "=1+1;x".into();
+        db.add_payment(101, 50.0, "Efectivo", "+cuota;1");
+        let last = db.payments.last().unwrap().clone();
+        let s = csv(&db, &[last]);
+        assert!(s.contains(";'=1+1") && s.contains(";'+cuota"), "{s}");
+        assert!(s.lines().all(|l| l.split(';').count() == 7), "{s}");
     }
 }

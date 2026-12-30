@@ -527,8 +527,9 @@ pub fn pizarra(app: &mut App, ui: &mut Ui) {
             if !app.tools.board_full && ui.button("Volver a la agenda").clicked() {
                 app.screen = Screen::Agenda;
             }
+            // (en la tele no hay nadie delante: enseñar los nombres se decide antes)
             let mut ini = app.db.config.board_initials;
-            if ui.checkbox(&mut ini, RichText::new("Mostrar solo iniciales").color(Color32::WHITE)).changed() {
+            if !app.tools.board_full && ui.checkbox(&mut ini, RichText::new("Mostrar solo iniciales").color(Color32::WHITE)).changed() {
                 app.db.config.board_initials = ini;
                 app.changed();
             }

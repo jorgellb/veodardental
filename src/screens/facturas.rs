@@ -363,8 +363,13 @@ fn export_txt(app: &App, f: &Invoice) -> Result<String, String> {
 
 fn export_csv(app: &App) -> Result<String, String> {
     let path = out_dir()?.join(format!("facturas_{}_{}.csv", app.lists.inv_from.format("%Y%m%d"), app.lists.inv_to.format("%Y%m%d")));
+    std::fs::write(&path, csv(&app.db, app.lists.inv_from, app.lists.inv_to)).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}
+
+fn csv(db: &Db, from: chrono::NaiveDate, to: chrono::NaiveDate) -> String {
     let mut s = String::from("Número;Fecha;Tipo;Cliente;NIF;Base;IVA;Total;Huella;Estado\n");
-    let mut list: Vec<&Invoice> = app.db.invoices.iter().filter(|i| i.date >= app.lists.inv_from && i.date <= app.lists.inv_to).collect();
+    let mut list: Vec<&Invoice> = db.invoices.iter().filter(|i| i.date >= from && i.date <= to).collect();
     list.sort_by_key(|i| (i.date, i.id));
     let n = |v: f64| format!("{v:.2}").replace('.', ",");
     for f in list {
@@ -373,15 +378,32 @@ fn export_csv(app: &App) -> Result<String, String> {
             f.code(),
             fmt_date(f.date),
             f.kind(),
-            f.client_name.replace(';', ","),
-            f.client_nif,
+            sheet_cell(&f.client_name, ';'),
+            sheet_cell(&f.client_nif, ';'),
             n(f.base()),
             n(f.vat()),
             n(f.total()),
             f.hash,
-            if crate::verifactu::cancelled(&app.db, f.id) { "Anulada" } else { "" }
+            if crate::verifactu::cancelled(db, f.id) { "Anulada" } else { "" }
         ));
     }
-    std::fs::write(&path, s).map_err(|e| e.to_string())?;
-    Ok(path.display().to_string())
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// El nombre puede venir de una cita pedida por internet: en la hoja de
+    /// cálculo es texto, no una fórmula.
+    #[test]
+    fn the_invoice_book_has_no_formulas() {
+        let mut db = Db::sample(today());
+        let i = &mut db.invoices[0];
+        (i.client_name, i.client_nif) = ("=HYPERLINK(\"http://malo\");x".into(), "@1".into());
+        let day = i.date;
+        let s = csv(&db, day, day);
+        assert!(s.contains(";'=HYPERLINK(") && s.contains(";'@1;"), "{s}");
+        assert!(s.lines().all(|l| l.split(';').count() == 10), "{s}");
+    }
 }

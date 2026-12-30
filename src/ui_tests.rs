@@ -4535,3 +4535,37 @@ fn this_computer_becomes_the_server() {
     assert!(free, "el servidor no ha soltado los datos");
     assert_eq!(on_disk(), "tras el ajuste");
 }
+
+/// «Sin conexión» se ve sin haber entrado: no enseña la clave de la clínica.
+#[test]
+fn the_offline_screen_does_not_show_the_clinic_key() {
+    let mut h = laptop();
+    let a = h.state_mut();
+    a.user_id = None;
+    a.offline = Some("No hay conexión.".into());
+    a.tools.puesto.st.key = "CLAVESECRETA".into();
+    a.tools.puesto.st.server = "192.168.1.10:8899".into();
+    h.step();
+    h.get_by_label("El servidor tiene otra dirección u otra clave").click();
+    for _ in 0..30 {
+        h.step();
+    }
+    h.get_by_label("Guardar y reintentar");
+    assert!(h.query_all_by_value("192.168.1.10:8899").next().is_some());
+    assert!(h.query_by_value("CLAVESECRETA").is_none(), "la clave se lee en la pantalla");
+}
+
+/// En la tele, sin nadie delante, no se puede pasar de iniciales a nombres.
+#[test]
+fn the_waiting_room_board_cannot_be_changed_in_full_screen() {
+    let mut h = laptop();
+    h.state_mut().screen = crate::app::Screen::Pizarra;
+    h.step();
+    h.step();
+    h.get_by_label("Mostrar solo iniciales");
+    h.state_mut().tools.board_full = true;
+    h.step();
+    h.step();
+    h.get_by_label("Salir de pantalla completa");
+    assert!(h.query_by_label("Mostrar solo iniciales").is_none());
+}

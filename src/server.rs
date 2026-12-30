@@ -2537,6 +2537,13 @@ impl Remote {
         Remote { base: format!("https://{addr}"), key, station, session: String::new(), pin, seen, verifying: Arc::new(Mutex::new(())), agent: b.build(), backup: Arc::new(Mutex::new(None)) }
     }
 
+    /// El servidor de siempre, con otra dirección u otra clave: tiene que enseñar
+    /// la misma huella. Saber la clave que se acaba de escribir no basta, porque
+    /// esto se hace sin haber entrado; si la huella es otra, hay que compararla.
+    pub fn moved(&self, addr: &str, key: &str) -> Self {
+        Self::with_pin(addr, key, 0, &self.pinned())
+    }
+
     /// Clave pública (hexadecimal) del servidor que ha visto esta conexión, aunque
     /// no sea la conocida (para enseñar la huella nueva); vacía si no ha conectado.
     pub fn server_pin(&self) -> String {
@@ -3517,6 +3524,34 @@ mod tests {
         dir.stop().unwrap();
         h.join().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// En «Sin conexión» se escriben otra dirección y otra clave sin haber
+    /// entrado: un servidor ajeno, aunque sepa esa clave, no se acepta sin que
+    /// alguien compare antes su huella.
+    #[test]
+    fn a_moved_server_must_show_the_known_fingerprint() {
+        let (addr, path, h) = start("CLAVE7");
+        let mut known = Remote::new(&addr, "CLAVE7", 0);
+        connect(&mut known, "Recepción", 1).unwrap();
+        let (other, opath, oh) = start("OTRA7");
+        let mut moved = known.moved(&other, "OTRA7");
+        assert_eq!(connect(&mut moved, "Recepción", 1).err().as_deref(), Some(SERVER_CHANGED));
+        assert_eq!(moved.pinned(), known.pinned(), "sigue conociendo al de siempre");
+        assert_ne!(moved.server_pin(), known.pinned(), "enseña la huella nueva para compararla");
+        // el de siempre sí, y con la clave mal escrita lo dice
+        assert!(known.moved(&addr, "CLAVE7").access().is_ok());
+        assert_eq!(known.moved(&addr, "MAL").access().unwrap_err(), WRONG_KEY);
+        Remote::new(&other, "OTRA7", 0).stop().unwrap();
+        known.stop().unwrap();
+        h.join().unwrap();
+        oh.join().unwrap();
+        // (parado, ya ha escrito todo lo que tenía; si no tenía nada, no hay fichero)
+        assert!(!opath.exists() || crate::sync::on_disk(&opath).stations.is_empty(), "no ha llegado a darse de alta en el ajeno");
+        assert_eq!(crate::sync::on_disk(&path).stations.len(), 1, "en el suyo, sí");
+        for p in [path, opath] {
+            let _ = std::fs::remove_dir_all(p.parent().unwrap());
+        }
     }
 
     #[test]

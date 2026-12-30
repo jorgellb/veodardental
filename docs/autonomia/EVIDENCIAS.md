@@ -2477,6 +2477,11 @@ Pedido: recorrer todo el programa en busca de mejoras antes de publicar. Se hizo
 - **Clínica:** avisos de receta por alergias apuntadas en alertas y antecedentes, por familias y por anticoagulantes; cuestionario de salud que llega entero a la ficha; lote que falta al poner un implante; sondaje que respeta los implantes.
 - **Agenda y mensajes:** recordatorios con la hora buena si la cita se mueve; vacaciones de varios días; festivos del año siguiente; solicitudes por internet unidas a una ficha solo con nombre y apellido.
 - **Pantalla:** modo compacto por debajo de 940 px de alto. En el odontograma a 1366 × 768 se ven las dos arcadas.
+- **Seguridad**, por una revisión automática del commit de la mejora, cada punto con su prueba, que falló antes de corregirlo:
+  - En «Sin conexión», que se ve sin haber entrado, escribir otra dirección y otra clave hacía que el puesto olvidara la huella conocida y aceptara un servidor ajeno. Ahora la conserva y, si es otra, la enseña para compararla.
+  - Esa pantalla ya no enseña la clave de la clínica.
+  - En la pizarra a pantalla completa no se puede pasar de iniciales a nombres.
+  - Los CSV de facturas, cobros y pacientes no pueden llevar fórmulas.
 - **Ensayos con el programa compilado**, en carpetas aisladas y en Linux: recuperación de la contraseña de Dirección, servidor en la nube y «Hacer de este ordenador el servidor» (con el puerto ocupado, sin poder guardar el ajuste y cuando sale bien).
 - **Pendiente de validar por un odontólogo:** las familias de medicamentos de `finance::rx_warnings`.
 - **Sin probar:** el cierre con el disco lleno de verdad; y nada de esto en Windows ni en macOS.
@@ -2486,6 +2491,6 @@ Pedido: recorrer todo el programa en busca de mejoras antes de publicar. Se hizo
 |---|---|---|
 | `cargo fmt --all -- --check` | 0 | — |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
-| `cargo test --workspace --all-targets --locked` | 0 | 664 pasan (662 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test --workspace --all-targets --locked` | 0 | 670 pasan (668 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

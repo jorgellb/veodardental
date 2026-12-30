@@ -553,21 +553,23 @@ impl Db {
     }
 
     pub fn query_csv(&self, ids: &[u32], today: NaiveDate) -> String {
+        // (el nombre o el correo pueden venir de una cita pedida por internet)
+        let c = |x: &str| crate::model::sheet_cell(x, ';');
         let mut s = String::from("Nº historial;Apellidos;Nombre;NIF;Edad;Móvil;Email;Población;Tarifa;Doctor;Última visita;Saldo\n");
         for id in ids {
             if let Some(p) = self.patient(*id) {
                 s.push_str(&format!(
                     "{};{};{};{};{};{};{};{};{};{};{};{}\n",
                     p.history_no,
-                    p.last_name,
-                    p.first_name,
-                    p.nif,
+                    c(&p.last_name),
+                    c(&p.first_name),
+                    c(&p.nif),
                     p.age(today).map(|a| a.to_string()).unwrap_or_default(),
-                    p.mobile,
-                    p.email,
-                    p.city,
-                    self.tariff_name(p.tariff_id),
-                    self.doctor_alias(p.doctor_id),
+                    c(&p.mobile),
+                    c(&p.email),
+                    c(&p.city),
+                    c(&self.tariff_name(p.tariff_id)),
+                    c(&self.doctor_alias(p.doctor_id)),
                     self.last_visit(p.id).map(fmt_date).unwrap_or_default(),
                     format!("{:.2}", self.patient_balance(p.id)).replace('.', ",")
                 ));
@@ -839,5 +841,17 @@ mod tests {
         assert!(s.warning(t).is_some_and(|w| w.contains("sin sitio")));
         s.record_second(&Ok(PathBuf::new()));
         assert_eq!(s.warning(t), None);
+    }
+
+    /// Lo que escribe el paciente (una cita por internet) es texto, no una fórmula.
+    #[test]
+    fn the_patient_query_has_no_formulas() {
+        let mut db = Db::sample(d());
+        let p = &mut db.patients[0];
+        (p.first_name, p.last_name, p.email) = ("=cmd|'/c calc'!A1".into(), "Pérez;García".into(), "@x".into());
+        let id = p.id;
+        let s = db.query_csv(&[id], d());
+        assert!(s.contains(";'=cmd|") && s.contains(";'@x;"), "{s}");
+        assert!(s.lines().all(|l| l.split(';').count() == 12), "{s}");
     }
 }

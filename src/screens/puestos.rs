@@ -11,6 +11,9 @@ pub struct PuestoForm {
     pub st: Station,
     /// Estado del servidor en este ordenador (se comprueba al pedirlo).
     pub server_up: Option<bool>,
+    /// La clave que se escribe en «Sin conexión». Empieza vacía: esa pantalla se
+    /// ve sin haber entrado y no puede enseñar la que ya tiene el puesto.
+    pub new_key: String,
 }
 
 impl Default for PuestoForm {
@@ -22,7 +25,7 @@ impl Default for PuestoForm {
         if st.name.trim().is_empty() {
             st.name = machine_name();
         }
-        Self { st, server_up: None }
+        Self { st, server_up: None, new_key: String::new() }
     }
 }
 
@@ -264,12 +267,14 @@ pub fn offline_screen(app: &mut App, ui: &mut Ui) {
             // el servidor ha cambiado de dirección (el router la reparte) o de clave
             ui.add_space(10.0);
             ui.collapsing("El servidor tiene otra dirección u otra clave", |ui| {
-                let f = &mut app.tools.puesto.st;
-                field(ui, "Dirección del servidor (p. ej. 192.168.1.10:8899)", &mut f.server, 300.0);
-                field(ui, "Clave de la clínica", &mut f.key, 200.0);
-                let (server, key) = (f.server.clone(), f.key.clone());
+                let f = &mut app.tools.puesto;
+                field(ui, "Dirección del servidor (p. ej. 192.168.1.10:8899)", &mut f.st.server, 300.0);
+                let l = ui.label(RichText::new("Clave de la clínica, solo si ha cambiado").size(12.8).color(MUTED()));
+                ui.add_sized([220.0, 36.0], egui::TextEdit::singleline(&mut f.new_key).password(true).margin(egui::vec2(10.0, 8.0))).labelled_by(l.id);
+                let server = f.st.server.clone();
                 muted(ui, "Las dos se ven en el ordenador servidor, en Configuración › Puestos.");
-                if ui.button("Guardar y reintentar").clicked() && !server.trim().is_empty() && !key.trim().is_empty() {
+                if ui.button("Guardar y reintentar").clicked() && !server.trim().is_empty() {
+                    let key = std::mem::take(&mut app.tools.puesto.new_key);
                     app.change_server(&server, &key);
                 }
             });
