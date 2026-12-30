@@ -298,6 +298,27 @@ fn the_reset_steps_are_the_ones_of_this_computer() {
     assert!(order.is_none() && steps.concat().contains("servidor de la clínica"), "{steps:?}");
 }
 
+/// Dirección se cambia la contraseña en Usuarios: el código anterior deja de
+/// valer, así que se le da el nuevo en el momento.
+#[test]
+fn changing_the_own_password_in_users_gives_the_new_code() {
+    let mut h = harness();
+    {
+        let a = h.state_mut();
+        a.db.set_pin(1, "olvidada9").unwrap();
+        a.db.new_recovery_code(1).unwrap();
+        a.user_id = Some(1);
+        crate::screens::config::open(a, crate::screens::config::CfgTab::Usuarios);
+        a.login.edit_user = Some(1);
+        a.login.reset_pin = "segunda47".into();
+    }
+    steps(&mut h, 3);
+    h.get_by_label("Asignar contraseña").click();
+    steps(&mut h, 3);
+    let code = h.state().login.recovery_code.clone().expect("se queda sin código sin saberlo").1;
+    assert!(h.state_mut().db.recover(1, &code, "nueva4821").is_ok());
+}
+
 /// Si los datos no se pueden guardar, no se enseña un código que no valdría.
 #[test]
 fn no_recovery_code_is_shown_when_it_cannot_be_saved() {

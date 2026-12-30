@@ -783,6 +783,11 @@ fn hits(map: &mut HashMap<IpAddr, VecDeque<Instant>>, ip: IpAddr, window: Durati
     q.len()
 }
 
+/// Las sesiones abiertas en los puestos, junto a los datos `data`.
+pub fn sessions_path(data: &std::path::Path) -> PathBuf {
+    data.with_file_name("sesiones.json")
+}
+
 fn token_hash(t: &str) -> String {
     sha256_hex(t.trim())
 }
@@ -895,7 +900,7 @@ struct PushBody {
 
 impl State {
     fn new(initial: &Db, path: PathBuf, key: &str, public: Vec<u8>) -> State {
-        let sessions_path = path.with_file_name("sesiones.json");
+        let sessions_path = sessions_path(&path);
         let limit = crate::model::now() - chrono::Duration::hours(SESSION_IDLE_HOURS);
         let sessions: HashMap<String, Session> = std::fs::read_to_string(sessions_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let sessions = sessions.into_iter().filter(|(_, s)| s.last_used > limit).collect();
@@ -979,7 +984,7 @@ impl State {
     /// Guarda las sesiones (huellas, nunca los códigos) para que sigan valiendo
     /// si el servidor se reinicia.
     fn save_sessions(&mut self) {
-        let p = self.path.with_file_name("sesiones.json");
+        let p = sessions_path(&self.path);
         if let Ok(t) = serde_json::to_string(&self.sessions) {
             let tmp = p.with_extension("json.tmp");
             if crate::paths::write_private(&tmp, t.as_bytes()).is_ok() {
@@ -1855,6 +1860,7 @@ impl State {
             Ok(Err(msg)) => error(403, &msg),
             Ok(Ok(next)) => {
                 self.sessions.retain(|_, s| s.user != b.usuario);
+                self.pending.retain(|_, (u, _)| *u != b.usuario);
                 self.save_sessions();
                 reply(200, json!({ "codigo": next }))
             }
@@ -2970,6 +2976,7 @@ mod tests {
         let (addr, path, h) = start("CLAVE_REC");
         let disk = || -> Db { crate::sync::on_disk(&path) };
         let dir = signed_in(&addr, "CLAVE_REC", "Despacho", 1, "0000");
+        assert!(dir.new_recovery_code().is_err(), "con la contraseña inicial, no");
         dir.set_pin(1, None, "olvidada9", false).unwrap();
         let code = dir.new_recovery_code().unwrap();
         let rec = signed_in(&addr, "CLAVE_REC", "Recepción", 2, "0000");
@@ -4177,6 +4184,7 @@ mod tests {
         // una clave del móvil de prueba (se ve que no es de nadie)
         let test_secret = "PRUEBA".repeat(3);
         base.users.iter_mut().find(|u| u.id == 2).unwrap().totp_secret = test_secret.clone();
+        base.set_pin(1, "matriz-4821").unwrap();
         base.new_recovery_code(1).unwrap();
         let (code_hash, code_salt) = base.user(1).map(|u| (u.recovery_hash.clone(), u.recovery_salt.clone())).unwrap();
         let dir = std::env::temp_dir().join(format!("ds_matriz_ops_{}", std::process::id()));

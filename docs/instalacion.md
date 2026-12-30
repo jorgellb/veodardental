@@ -14,7 +14,7 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 - [ ] Instale el programa con su instalador.
 - [ ] Abra el programa y entre con el usuario de Dirección. La contraseña inicial de todos los usuarios es 0000.
 - [ ] Elija la contraseña de Dirección y pulse «Guardar». Con «Ahora no» sigue siendo 0000.
-- [ ] Apunte en papel el «Código de recuperación» que aparece y guárdelo fuera del ordenador. Es la forma de volver a entrar si se olvida la contraseña de Dirección.
+- [ ] Apunte en papel el «Código de recuperación» que aparece y guárdelo fuera del ordenador. Es la forma de volver a entrar si se olvida la contraseña de Dirección. Cada vez que se cambie esa contraseña, el programa da otro código y el anterior deja de valer.
 - [ ] Configuración › «Trabajo en red» › «Hacer de este ordenador el servidor».
   - También se puede arrancar solo el servidor: `veodardental --servidor`. En un servidor Linux propio o alquilado (en la nube), ver `despliegue_nube.md`.
   - Apunte la **clave de la clínica** y la **huella** que enseña (la verán los puestos).
@@ -65,6 +65,6 @@ No reinstale el programa ni borre nada: los datos de la clínica siguen ahí. A 
       - **Linux**, en una terminal: `veodardental --restablecer-direccion`
    3. Entre en Dirección con 0000, elija una contraseña nueva y apunte su código de recuperación.
 
-   Si hay varios usuarios de Dirección, añada el nombre del que quiere restablecer, entre comillas. También se quita su código del móvil. Los demás usuarios y los datos quedan igual, y el cambio se anota en el «Registro de accesos».
+   Si hay varios usuarios de Dirección, añada el nombre del que quiere restablecer, entre comillas. También se quita su código del móvil. Los demás usuarios y los datos quedan igual (en red, todos los puestos tienen que volver a entrar), y el cambio se anota en el «Registro de accesos».
 
 Quien pueda usar ese ordenador con ese usuario del sistema puede restablecer la contraseña: proteja la sesión del sistema con su propia contraseña.

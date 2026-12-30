@@ -2452,6 +2452,10 @@ Pedido: que a nadie más le pase lo de la clínica que se quedó sin poder entra
   - con 5 fallos y la espera activa, el código cambia la contraseña y se entra con la nueva;
   - la orden, con el servidor en marcha, sale con código 1; parado, con código 0;
   - al restablecer solo cambian `users` (Dirección), `access_log` y `rev`.
+- **Revisión de seguridad automática de los commits**, antes de publicar. Tres hallazgos, corregidos con su prueba:
+  - el código de recuperación seguía valiendo tras cambiar la contraseña, y se podía crear con la inicial (`users::tests::the_recovery_code_ends_with_the_password_it_was_made_for`);
+  - `--restablecer-direccion` no cerraba las sesiones guardadas (`local::tests::the_director_is_reset_only_with_the_program_closed`);
+  - recuperar la contraseña ponía a cero los fallos del código del móvil (`users::tests::recovering_gives_no_extra_tries_at_the_phone_code`).
 - **Sin probar:** la orden en Windows y en macOS.
 - **Prueba caducada, corregida:** `bank::tests::reconcile_a_remittance_with_a_returned_debit` comparaba un día fijo de noviembre con la fecha de hoy y fallaba desde que pasaron más de 15 días. El programa estaba bien.
 - **Batería:**
@@ -2460,4 +2464,4 @@ Pedido: que a nadie más le pase lo de la clínica que se quedó sin poder entra
 |---|---|---|
 | `cargo fmt --all -- --check` | 0 | — |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
-| `cargo test --workspace --all-targets --locked` | 0 | 615 pasan (613 + 2 del ensayo en la nube), 0 fallan, 10 ignoradas; compilada con `--no-run` y ejecutada en cuatro partes a la vez |
+| `cargo test --workspace --all-targets --locked` | 0 | 618 pasan (616 + 2 del ensayo en la nube), 0 fallan, 10 ignoradas; compilada con `--no-run` y ejecutada en cuatro partes a la vez |

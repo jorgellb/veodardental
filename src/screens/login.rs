@@ -406,7 +406,9 @@ pub fn recovery_dialogs(app: &mut App, ctx: &egui::Context) {
                 ui.vertical_centered(|ui| ui.label(RichText::new(&code).monospace().size(23.0).color(HEADING)));
             });
             ui.add_space(8.0);
-            ui.label(RichText::new("Apúntelo en papel y guárdelo fuera de este ordenador, donde solo llegue Dirección. No se volverá a mostrar, y sirve una sola vez: al usarlo se le dará otro.").color(TEXT));
+            ui.label(
+                RichText::new("Apúntelo en papel y guárdelo fuera de este ordenador, donde solo llegue Dirección. No se volverá a mostrar. Sirve una sola vez, y al cambiar la contraseña deja de valer: en los dos casos se le dará otro.").color(TEXT),
+            );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if primary(ui, "Ya lo he apuntado").clicked() {
@@ -527,8 +529,8 @@ pub fn change_pin_dialog(app: &mut App, ctx: &egui::Context) {
                             app.login.new_pin.clear();
                             app.login.new_pin2.clear();
                             app.notify("Contraseña cambiada.");
-                            // Dirección sale de aquí con cómo recuperarla
-                            if needs_recovery_code(app, uid) {
+                            // el código anterior ya no vale: Dirección sale de aquí con otro
+                            if app.db.user(uid).is_some_and(|u| u.profile == Profile::Direccion) {
                                 create_recovery_code(app);
                             }
                         }
@@ -775,6 +777,12 @@ pub fn users_admin(app: &mut App, ui: &mut Ui) {
             if reset {
                 let pin = std::mem::take(&mut app.login.reset_pin);
                 match app.set_user_pin(id, None, &pin, Some(id) != me) {
+                    Ok(()) if Some(id) == me => {
+                        app.notify("Contraseña cambiada.");
+                        if app.db.user(id).is_some_and(|u| u.profile == Profile::Direccion) {
+                            create_recovery_code(app);
+                        }
+                    }
                     Ok(()) => {
                         app.notify("Contraseña asignada. El usuario deberá cambiarla al entrar.");
                     }

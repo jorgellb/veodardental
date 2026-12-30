@@ -295,9 +295,10 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 
 **Decisión:**
 - Al elegir su contraseña, Dirección recibe un código de recuperación de 80 bits al azar. Solo se guarda su huella (PBKDF2, como la contraseña). Sirve una vez y da el siguiente.
-- El código no salta el código del móvil, y no reactiva a un usuario desactivado.
+- El código dura lo que la contraseña con la que se creó: al cambiarla se da otro. Con la inicial no se puede crear, para que quien entre antes que Dirección no se quede con uno.
+- El código no salta el código del móvil ni da más intentos para adivinarlo, y no reactiva a un usuario desactivado.
 - Los fallos con el código no bloquean: con 80 bits no hace falta, y así nadie deja a Dirección sin recuperación a base de fallar. En red cuentan para el límite de 30 entradas por minuto y ordenador, y se apuntan en el registro de accesos.
-- Sin el código, `--restablecer-direccion` en el ordenador que guarda los datos, con el programa cerrado. No hay ninguna vía por red para hacerlo.
+- Sin el código, `--restablecer-direccion` en el ordenador que guarda los datos, con el programa cerrado. No hay ninguna vía por red para hacerlo. También cierra las sesiones de los puestos.
 - La pantalla de entrada enseña esa orden. No abre nada nuevo: quien puede ejecutarla ya puede leer y cambiar los ficheros de datos. Queda apuntada en el registro de accesos.
 - No cambia la versión de los datos: los campos nuevos son opcionales. Un programa anterior que guarde esos datos pierde el código, y hay que crear otro.
 

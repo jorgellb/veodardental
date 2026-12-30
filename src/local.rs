@@ -141,6 +141,11 @@ fn reset_director_at(path: &Path, name: Option<&str>, shared: bool) -> Result<St
         }
         let mut st = LocalStore::new(path.to_path_buf(), l, &mut db)?;
         let who = db.reset_director(name)?;
+        // las sesiones de los puestos se cierran: podría haber una de Dirección de quien no debe
+        match std::fs::remove_file(crate::server::sessions_path(path)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("No se pueden cerrar las sesiones de los puestos: {e}. No se ha restablecido nada.")),
+            _ => {}
+        }
         st.save(&mut db)?;
         st.close(&db)?;
         who
@@ -231,7 +236,11 @@ mod tests {
         db.appointments[0].notes = "sin cerrar".into();
         st.save(&mut db).unwrap();
         drop(st);
+        // las sesiones abiertas en los puestos no sobreviven al restablecimiento
+        let sessions = path.with_file_name("sesiones.json");
+        std::fs::write(&sessions, "{}").unwrap();
         let m = reset_director_at(&path, None, false).unwrap();
+        assert!(!sessions.exists(), "quedan sesiones de antes");
         assert!(m.contains("0000") && m.contains("Dirección"), "{m}");
         let (mut back, err) = Db::load_from(&path, true);
         assert!(err.is_none(), "{err:?}");

@@ -426,6 +426,7 @@ impl Db {
     }
 
     /// Pone contraseña nueva; el usuario queda activo y sin fallos pendientes.
+    /// Su código de recuperación deja de valer: pudo crearlo quien sabía la anterior.
     pub fn set_pin(&mut self, id: u32, new: &str) -> Result<(), String> {
         check_new_pin(new)?;
         let salt = make_salt(id);
@@ -437,6 +438,8 @@ impl Db {
             u.active = true;
             u.failed_logins = 0;
             u.last_failed = None;
+            u.recovery_salt.clear();
+            u.recovery_hash.clear();
             u.name.clone()
         };
         self.log_access(&name, "Cambio de contraseña", true);
@@ -444,7 +447,9 @@ impl Db {
     }
 
     /// Código de recuperación nuevo para un usuario de Dirección (el anterior
-    /// deja de valer). Solo se puede enseñar ahora: se guarda su huella.
+    /// deja de valer). Solo se puede enseñar ahora: se guarda su huella. Con la
+    /// contraseña inicial no se crea: la sabe cualquiera, y quien entrara antes
+    /// que Dirección se quedaría con un código.
     pub fn new_recovery_code(&mut self, id: u32) -> Result<String, String> {
         let code = make_recovery_code()?;
         let salt = make_salt(id);
@@ -452,6 +457,9 @@ impl Db {
             let u = self.users.iter_mut().find(|u| u.id == id).ok_or("Usuario no encontrado")?;
             if u.profile != Profile::Direccion {
                 return Err("El código de recuperación es de Dirección: a los demás les asigna ella la contraseña.".into());
+            }
+            if u.must_change {
+                return Err("Elija antes su contraseña: con la inicial no se crea el código de recuperación.".into());
             }
             u.recovery_hash = hash_pin(&salt, &clean_code(&code));
             u.recovery_salt = salt;
@@ -462,7 +470,8 @@ impl Db {
     }
 
     /// Dirección ha olvidado la contraseña: con su código de recuperación pone
-    /// otra y vuelve a entrar sin esperar. El código se gasta: devuelve el
+    /// otra y vuelve a entrar sin esperar (con código del móvil, los fallos
+    /// siguen contando: si no, daría más intentos para adivinarlo). El código se gasta: devuelve el
     /// siguiente. Con 80 bits al azar no hace falta bloquear por fallos (así
     /// nadie puede dejar a Dirección sin recuperación a base de fallar).
     pub fn recover(&mut self, id: u32, code: &str, new: &str) -> Result<String, String> {
@@ -482,6 +491,11 @@ impl Db {
             return Err("El código de recuperación no es correcto.".into());
         }
         self.set_pin(id, new)?;
+        if !u.totp_secret.is_empty()
+            && let Some(x) = self.users.iter_mut().find(|x| x.id == id)
+        {
+            (x.failed_logins, x.last_failed) = (u.failed_logins, u.last_failed);
+        }
         self.log_access(&u.name, "Contraseña cambiada con el código de recuperación", true);
         self.new_recovery_code(id)
     }
@@ -716,6 +730,7 @@ mod tests {
     fn the_recovery_code_is_forgiving_when_typed() {
         assert_eq!(clean_code(" ab0i-lo9z "), "AB01109Z");
         let mut d = db();
+        d.set_pin(1, "olvidada9").unwrap();
         let code = d.new_recovery_code(1).unwrap();
         assert_eq!(clean_code(&code).len(), 16, "80 bits: {code}");
         let typed = code.to_lowercase().replace('-', " ").replace('0', "o").replace('1', "l");
@@ -742,6 +757,7 @@ mod tests {
         assert!(d.new_recovery_code(2).is_err());
         assert!(d.recover(2, "", "nueva4821").unwrap_err().contains("Dirección"));
         assert!(d.recover(1, "", "nueva4821").unwrap_err().contains("no tiene código"), "aún no lo ha creado");
+        d.set_pin(1, "olvidada9").unwrap();
         let code = d.new_recovery_code(1).unwrap();
         d.users.iter_mut().find(|u| u.id == 1).unwrap().active = false;
         assert!(d.recover(1, &code, "nueva4821").is_err());
@@ -756,10 +772,47 @@ mod tests {
     #[test]
     fn recovering_keeps_the_phone_code() {
         let mut d = db();
+        d.set_pin(1, "olvidada9").unwrap();
         d.users.iter_mut().find(|u| u.id == 1).unwrap().totp_secret = crate::totp::base32_encode(b"12345678901234567890");
         let code = d.new_recovery_code(1).unwrap();
         d.recover(1, &code, "nueva4821").unwrap();
         assert_eq!(d.login(1, "nueva4821"), Ok(LoginStep::NeedCode));
+    }
+
+    /// Quien entra en Dirección con la inicial antes que su dueño no se guarda
+    /// un código: no se crea hasta elegir contraseña, y cada contraseña nueva
+    /// anula el anterior.
+    #[test]
+    fn the_recovery_code_ends_with_the_password_it_was_made_for() {
+        let mut d = db();
+        assert!(d.new_recovery_code(1).unwrap_err().contains("contraseña"), "con la inicial, no");
+        assert!(d.user(1).unwrap().recovery_hash.is_empty());
+        d.set_pin(1, "primera92").unwrap();
+        let old = d.new_recovery_code(1).unwrap();
+        d.change_pin(1, "primera92", "segunda47").unwrap();
+        assert!(d.recover(1, &old, "nueva4821").is_err());
+        assert!(d.user(1).unwrap().recovery_hash.is_empty() && d.user(1).unwrap().recovery_salt.is_empty());
+        assert_eq!(d.login(1, "segunda47"), Ok(LoginStep::Done));
+    }
+
+    /// Con código del móvil, recuperar la contraseña no da más intentos para
+    /// adivinarlo: los fallos siguen contando y la espera sigue.
+    #[test]
+    fn recovering_gives_no_extra_tries_at_the_phone_code() {
+        let mut d = db();
+        d.set_pin(1, "olvidada9").unwrap();
+        let secret = crate::totp::base32_encode(b"12345678901234567890");
+        d.users.iter_mut().find(|u| u.id == 1).unwrap().totp_secret = secret;
+        let code = d.new_recovery_code(1).unwrap();
+        for _ in 0..5 {
+            assert!(d.login_code(1, "000000", 59).is_err());
+        }
+        let fails = d.user(1).unwrap().failed_logins;
+        let next = d.recover(1, &code, "nueva4821").unwrap();
+        assert_eq!(d.user(1).unwrap().failed_logins, fails);
+        assert!(d.login(1, "nueva4821").unwrap_err().contains("espere"));
+        assert!(d.login_code(1, "000000", 59).unwrap_err().contains("espere"));
+        assert!(!next.is_empty());
     }
 
     /// El caso que nos escribieron: se creía que Dirección tenía la contraseña
