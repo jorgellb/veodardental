@@ -27,6 +27,7 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 - [ ] El puesto también pide cerrar y volver a abrir el programa.
 - [ ] Si más adelante el servidor cambia de dirección, el puesto lo dirá al abrirse: póngala en «El servidor tiene otra dirección u otra clave».
 - [ ] Compruebe que la huella que enseña el puesto es la del servidor. Si alguna vez cambia sin haber reinstalado el servidor, avise: alguien podría hacerse pasar por él.
+- [ ] Si reinstala el servidor y cambian a la vez la huella y la clave, cada puesto pide también la clave que tenía antes: guárdela hasta haberlos pasado todos. Sin ella, hay que borrar `puesto.json` de la carpeta de ajustes del programa en ese ordenador y conectarlo de nuevo.
 - [ ] Entre con cada usuario y compruebe que ve lo que le toca («Usuarios y permisos»).
 
 ## 3. Copias de seguridad (en el servidor)

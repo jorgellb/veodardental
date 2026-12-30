@@ -186,6 +186,13 @@ mod tests {
         assert!(out.contains(";'=1+1\n") && out.contains(";'+SUMA(A1)\n"), "{out}");
         assert_eq!(crate::model::sheet_cell("-2+3;x\ny", ';'), "'-2+3 x y");
         assert_eq!(crate::model::sheet_cell("normal", ';'), "normal");
+        // la hoja quita las comillas antes de mirar si es una fórmula, y unas
+        // sin cerrar se tragan las celdas de al lado
+        assert_eq!(crate::model::sheet_cell("\"=1+1\"", ';'), "'=1+1'");
+        assert_eq!(crate::model::sheet_cell(" \" =1", ';'), " ' =1");
+        assert_eq!(crate::model::sheet_cell("José \"Pepe", ';'), "José 'Pepe");
+        assert_eq!(crate::model::sheet_cell(";=1", ';'), "' =1");
+        assert_eq!(crate::model::sheet_cell("＝1", ';'), "'＝1");
         let json = serde_json::to_string(&db.measures).unwrap();
         assert!(!json.contains("patient") && !json.contains("amount"), "{json}");
     }

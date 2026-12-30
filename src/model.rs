@@ -1582,10 +1582,21 @@ pub fn parse_day(text: &str) -> Option<NaiveDate> {
 /// Texto para una celda de un CSV o de un texto que se pega en una hoja de
 /// cálculo: sin separadores ni saltos de línea, y sin que pueda tomarse por
 /// una fórmula (lo que empieza por =, +, -, @ o un tabulador lleva delante un
-/// apóstrofo). Los datos vienen de personas o de otros programas.
+/// apóstrofo). Las comillas pasan a apóstrofos: la hoja las quita antes de mirar
+/// si es una fórmula, y unas sin cerrar se tragan las celdas de al lado. Los
+/// datos vienen de personas o de otros programas.
 pub fn sheet_cell(s: &str, sep: char) -> String {
-    let clean: String = s.chars().map(|c| if c == sep || c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }).collect();
-    if s.trim_start_matches(' ').starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{clean}") } else { clean }
+    let clean: String = s
+        .chars()
+        .map(|c| match c {
+            '\n' | '\r' | '\t' => ' ',
+            '"' => '\'',
+            c if c == sep => ' ',
+            c => c,
+        })
+        .collect();
+    let formula = clean.trim_start_matches(' ').starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']);
+    if formula || s.trim_start_matches(' ').starts_with(['\t', '\r']) { format!("'{clean}") } else { clean }
 }
 
 /// Quita acentos y pasa a minúsculas para búsquedas tolerantes.

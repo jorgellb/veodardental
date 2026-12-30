@@ -375,7 +375,7 @@ fn csv(db: &Db, from: chrono::NaiveDate, to: chrono::NaiveDate) -> String {
     for f in list {
         s.push_str(&format!(
             "{};{};{};{};{};{};{};{};{};{}\n",
-            f.code(),
+            sheet_cell(&f.code(), ';'),
             fmt_date(f.date),
             f.kind(),
             sheet_cell(&f.client_name, ';'),

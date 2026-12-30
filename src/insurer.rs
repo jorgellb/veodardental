@@ -303,7 +303,7 @@ impl Db {
         for l in &c.lines {
             let clean = |x: &str| crate::model::sheet_cell(x, ';');
             let fee = format!("{:.2}", l.fee).replace('.', ",");
-            s.push_str(&format!("{};{};{};{};{};{};{};{};{fee}\n", c.number, l.date.format("%d/%m/%Y"), clean(&l.patient), clean(&l.policy_no), l.code, clean(&l.description), l.teeth, clean(&l.auth_no)));
+            s.push_str(&format!("{};{};{};{};{};{};{};{};{fee}\n", c.number, l.date.format("%d/%m/%Y"), clean(&l.patient), clean(&l.policy_no), clean(&l.code), clean(&l.description), l.teeth, clean(&l.auth_no)));
         }
         s
     }

@@ -14,6 +14,8 @@ pub struct PuestoForm {
     /// La clave que se escribe en «Sin conexión». Empieza vacía: esa pantalla se
     /// ve sin haber entrado y no puede enseñar la que ya tiene el puesto.
     pub new_key: String,
+    /// La que tenía el puesto, si han cambiado a la vez el servidor y la clave.
+    pub old_key: String,
 }
 
 impl Default for PuestoForm {
@@ -25,7 +27,7 @@ impl Default for PuestoForm {
         if st.name.trim().is_empty() {
             st.name = machine_name();
         }
-        Self { st, server_up: None, new_key: String::new() }
+        Self { st, server_up: None, new_key: String::new(), old_key: String::new() }
     }
 }
 
@@ -251,9 +253,14 @@ pub fn offline_screen(app: &mut App, ui: &mut Ui) {
             let seen = app.remote.as_ref().map(|r| r.server_pin()).unwrap_or_default();
             if changed && !seen.is_empty() {
                 ui.add_space(6.0);
-                ui.label(RichText::new(format!("Huella que conocía este puesto: {}", server::fingerprint(&station().server_pin))).monospace());
+                ui.label(RichText::new(format!("Huella que conocía este puesto: {}", server::fingerprint(&app.remote.as_ref().map(|r| r.pinned()).unwrap_or_default()))).monospace());
                 ui.label(RichText::new(format!("Huella del servidor ahora:      {}", server::fingerprint(&seen))).monospace().color(WARN));
                 muted(ui, "En el ordenador servidor, la huella aparece en Configuración › Puestos (o al arrancarlo). Si coincide con la de ahora, puede confiar en él.");
+                if app.remote.as_ref().is_some_and(|r| r.key() != crate::shared::load_station().key.trim()) {
+                    ui.add_space(6.0);
+                    let l = ui.label(RichText::new("También ha cambiado la clave: escriba la que tenía antes este puesto").color(WARN));
+                    ui.add_sized([220.0, 36.0], egui::TextEdit::singleline(&mut app.tools.puesto.old_key).password(true).margin(egui::vec2(10.0, 8.0))).labelled_by(l.id);
+                }
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -261,7 +268,8 @@ pub fn offline_screen(app: &mut App, ui: &mut Ui) {
                     app.reconnect();
                 }
                 if changed && !seen.is_empty() && ui.button("La huella coincide: confiar en este servidor").clicked() {
-                    app.trust_server(&seen);
+                    let old = std::mem::take(&mut app.tools.puesto.old_key);
+                    app.trust_server(&seen, &old);
                 }
             });
             // el servidor ha cambiado de dirección (el router la reparte) o de clave

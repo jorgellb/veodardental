@@ -4569,3 +4569,15 @@ fn the_waiting_room_board_cannot_be_changed_in_full_screen() {
     h.get_by_label("Salir de pantalla completa");
     assert!(h.query_by_label("Mostrar solo iniciales").is_none());
 }
+
+/// Quien escribe otra clave sin haber entrado no puede confiar en su propio
+/// servidor: hace falta la clave que tenía el puesto.
+#[test]
+fn another_server_with_another_key_needs_the_old_one() {
+    use crate::app::may_trust;
+    assert!(may_trust("VIEJA", "VIEJA", ""), "misma clave: se ha comparado la huella");
+    assert!(may_trust("VIEJA", "NUEVA", " VIEJA "));
+    assert!(!may_trust("VIEJA", "NUEVA", ""));
+    assert!(!may_trust("VIEJA", "NUEVA", "NUEVA"));
+    assert!(!may_trust("", "NUEVA", ""), "sin clave guardada no hay con qué compararla");
+}

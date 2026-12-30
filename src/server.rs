@@ -2540,8 +2540,13 @@ impl Remote {
     /// El servidor de siempre, con otra dirección u otra clave: tiene que enseñar
     /// la misma huella. Saber la clave que se acaba de escribir no basta, porque
     /// esto se hace sin haber entrado; si la huella es otra, hay que compararla.
-    pub fn moved(&self, addr: &str, key: &str) -> Self {
-        Self::with_pin(addr, key, 0, &self.pinned())
+    /// Si aún no se conoce ninguna, la única prueba es la clave de siempre.
+    pub fn moved(&self, addr: &str, key: &str) -> Result<Self, String> {
+        let pin = self.pinned();
+        if pin.is_empty() && key.trim() != self.key {
+            return Err("Este puesto todavía no conoce la huella de su servidor: conéctelo primero con la clave de siempre.".into());
+        }
+        Ok(Self::with_pin(addr, key, 0, &pin))
     }
 
     /// Clave pública (hexadecimal) del servidor que ha visto esta conexión, aunque
@@ -3535,13 +3540,18 @@ mod tests {
         let mut known = Remote::new(&addr, "CLAVE7", 0);
         connect(&mut known, "Recepción", 1).unwrap();
         let (other, opath, oh) = start("OTRA7");
-        let mut moved = known.moved(&other, "OTRA7");
+        let mut moved = known.moved(&other, "OTRA7").unwrap();
         assert_eq!(connect(&mut moved, "Recepción", 1).err().as_deref(), Some(SERVER_CHANGED));
         assert_eq!(moved.pinned(), known.pinned(), "sigue conociendo al de siempre");
         assert_ne!(moved.server_pin(), known.pinned(), "enseña la huella nueva para compararla");
         // el de siempre sí, y con la clave mal escrita lo dice
-        assert!(known.moved(&addr, "CLAVE7").access().is_ok());
-        assert_eq!(known.moved(&addr, "MAL").access().unwrap_err(), WRONG_KEY);
+        assert!(known.moved(&addr, "CLAVE7").unwrap().access().is_ok());
+        assert_eq!(known.moved(&addr, "MAL").unwrap().access().unwrap_err(), WRONG_KEY);
+        // si aún no conoce ninguna huella, solo la clave de siempre lo demuestra
+        let new = Remote::new(&addr, "CLAVE7", 0);
+        assert!(new.moved(&other, "OTRA7").is_err(), "sin huella conocida, otra clave no vale");
+        assert_eq!(new.moved(&other, "CLAVE7").unwrap().access().unwrap_err(), WRONG_KEY);
+        assert!(new.moved(&addr, "CLAVE7").unwrap().access().is_ok());
         Remote::new(&other, "OTRA7", 0).stop().unwrap();
         known.stop().unwrap();
         h.join().unwrap();

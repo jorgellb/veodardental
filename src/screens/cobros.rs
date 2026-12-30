@@ -288,10 +288,10 @@ fn csv(db: &Db, list: &[Payment]) -> String {
         s.push_str(&format!(
             "{};{};{};{};{};{};{}\n",
             p.date.format("%d/%m/%Y %H:%M"),
-            p.receipt_no,
+            sheet_cell(&p.receipt_no, ';'),
             sheet_cell(&db.patient_name(p.patient_id), ';'),
             sheet_cell(&p.concept, ';'),
-            p.method,
+            sheet_cell(&p.method, ';'),
             sheet_cell(&p.user, ';'),
             format!("{:.2}", p.amount).replace('.', ",")
         ));
@@ -326,9 +326,11 @@ mod tests {
         let mut db = Db::sample(chrono::NaiveDate::from_ymd_opt(2026, 11, 6).unwrap());
         db.patients.iter_mut().find(|p| p.id == 101).unwrap().first_name = "=1+1;x".into();
         db.add_payment(101, 50.0, "Efectivo", "+cuota;1");
-        let last = db.payments.last().unwrap().clone();
+        let mut last = db.payments.last().unwrap().clone();
+        // de otro programa, al importar
+        (last.receipt_no, last.method) = ("@r;1".into(), "-m".into());
         let s = csv(&db, &[last]);
-        assert!(s.contains(";'=1+1") && s.contains(";'+cuota"), "{s}");
+        assert!(s.contains(";'=1+1") && s.contains(";'+cuota") && s.contains(";'@r 1;") && s.contains(";'-m;"), "{s}");
         assert!(s.lines().all(|l| l.split(';').count() == 7), "{s}");
     }
 }

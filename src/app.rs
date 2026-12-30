@@ -1275,8 +1275,13 @@ impl App {
 
     /// El servidor tiene otra huella y quien está en el puesto ha comprobado
     /// que es la que muestra el servidor: se apunta la nueva y se reconecta.
-    pub fn trust_server(&mut self, pin: &str) {
+    /// Si la clave también es otra, `old_key` es la que tenía el puesto.
+    pub fn trust_server(&mut self, pin: &str, old_key: &str) {
         let Some(old) = self.remote.clone() else { return };
+        if !may_trust(&crate::shared::load_station().key, old.key(), old_key) {
+            self.warn("La clave anterior no es la que tenía este puesto: no se ha cambiado de servidor.");
+            return;
+        }
         // el servidor nuevo también tiene que demostrar que sabe la clave de la clínica
         let fresh = crate::server::Remote::new(old.address(), old.key(), 0);
         if let Err(e) = fresh.access() {
@@ -1302,7 +1307,13 @@ impl App {
     pub fn change_server(&mut self, address: &str, key: &str) {
         let Some(old) = self.remote.clone() else { return };
         let (address, key) = (address.trim(), if key.trim().is_empty() { old.key() } else { key.trim() }.to_string());
-        self.remote = Some(old.moved(address, &key));
+        self.remote = match old.moved(address, &key) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                self.offline = Some(e);
+                return;
+            }
+        };
         self.reconnect();
         match (&self.offline, &self.remote) {
             // otra huella: la pantalla la enseña y, si coincide, `trust_server`
@@ -1338,6 +1349,14 @@ impl App {
         self.user_id = None;
         Ok(())
     }
+}
+
+/// ¿Se puede confiar en un servidor con otra huella? Con la clave de siempre
+/// (`saved`), sí. Si la clave también es otra, la ha escrito alguien que aún no
+/// ha entrado: tiene que saber además la que tenía el puesto.
+pub(crate) fn may_trust(saved: &str, now: &str, typed: &str) -> bool {
+    let saved = saved.trim();
+    !saved.is_empty() && (now.trim() == saved || typed.trim() == saved)
 }
 
 /// Operaciones que, con varios puestos, se hacen una tras otra (en el
