@@ -28,7 +28,7 @@ shot() {
 dir() { shot "$@" --user dir; }
 
 dir inicio --screen inicio
-dir agenda --screen agenda --fecha 2026-11-16
+dir agenda --screen agenda --fecha online
 dir pizarra --screen pizarra
 dir recalls --screen recalls
 dir listin --screen listin

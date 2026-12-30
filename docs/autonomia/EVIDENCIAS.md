@@ -2495,3 +2495,20 @@ Pedido: recorrer todo el programa en busca de mejoras antes de publicar. Se hizo
 | `cargo test --workspace --all-targets --locked` | 0 | 671 pasan (669 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-095 Una contraseña nueva cierra las sesiones abiertas con la anterior
+
+Revisión de seguridad automática de lo subido con la primera etiqueta `v0.2.2`, que no llegó a publicarse (E-094). El hallazgo ya estaba en la 0.2.1. Va en la 0.2.2: con permiso expreso, la etiqueta se mueve al código que lo corrige.
+
+- **Qué pasaba:** en red, al cambiar una contraseña seguían dentro los puestos donde ese usuario había entrado con la anterior. Si era Dirección, desde allí se podía crear un código de recuperación nuevo.
+- **Ahora:** al cambiarla, el servidor cierra las sesiones de ese usuario y sus entradas a medias (falta el código del móvil). Quien cambia la suya sigue dentro en su puesto. Lo que un puesto no había enviado se queda en su bandeja, como con cualquier sesión terminada.
+- **Prueba:** `server::tests::a_new_password_closes_the_sessions_opened_with_the_old_one`, que falló antes de corregirlo.
+- **No se pide la contraseña para crear el código de recuperación.** Una sesión de Dirección ya puede asignar contraseñas y crear usuarios de Dirección, así que pedirla solo ahí no protege.
+- **Capturas para la web:** la de la agenda usaba un día fijo de noviembre y salía vacía; ahora usa `--fecha online`, el primer día con citas pedidas por internet.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 672 pasan (670 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas |

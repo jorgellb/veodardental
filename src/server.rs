@@ -1791,6 +1791,15 @@ impl State {
         token
     }
 
+    /// Con la contraseña cambiada, fuera quien entró con la anterior: las
+    /// sesiones de `user` y sus entradas a medias, menos la de `keep`.
+    fn close_sessions(&mut self, user: u32, keep: Option<&Request>) {
+        let keep = keep.and_then(|r| r.header("X-Sesion")).map(token_hash);
+        self.sessions.retain(|h, s| s.user != user || keep.as_ref() == Some(h));
+        self.pending.retain(|_, (u, _)| *u != user);
+        self.save_sessions();
+    }
+
     /// Usuario de la sesión de la petición, si sigue valiendo.
     fn session(&mut self, req: &Request) -> Option<u32> {
         let h = token_hash(req.header("X-Sesion")?);
@@ -1872,9 +1881,7 @@ impl State {
             Err(e) => error(500, &e),
             Ok(Err(msg)) => error(403, &msg),
             Ok(Ok(next)) => {
-                self.sessions.retain(|_, s| s.user != b.usuario);
-                self.pending.retain(|_, (u, _)| *u != b.usuario);
-                self.save_sessions();
+                self.close_sessions(b.usuario, None);
                 reply(200, json!({ "codigo": next }))
             }
         }
@@ -1990,7 +1997,10 @@ impl State {
         match r {
             Err(e) => error(500, &e),
             Ok(Err(msg)) => error(403, &msg),
-            Ok(Ok(())) => reply(200, json!({ "ok": true, "rev": self.rev() })),
+            Ok(Ok(())) => {
+                self.close_sessions(b.usuario, (b.usuario == me).then_some(req));
+                reply(200, json!({ "ok": true, "rev": self.rev() }))
+            }
         }
     }
 
@@ -3070,6 +3080,53 @@ mod tests {
         assert!(r.login(1, "olvidada9").is_err());
         assert!(matches!(r.login(1, "nueva4821"), Ok(Entry::Inside(_))));
         rec.stop().unwrap();
+        h.join().unwrap();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Al cambiar una contraseña no puede seguir dentro quien había entrado con
+    /// la anterior: se cierran las sesiones de ese usuario en los demás puestos
+    /// (y las entradas a medias), menos la de quien cambia la suya.
+    #[test]
+    fn a_new_password_closes_the_sessions_opened_with_the_old_one() {
+        let (addr, path, h) = start("CLAVE_SES");
+        let dir = signed_in(&addr, "CLAVE_SES", "Despacho", 1, "0000");
+        let here = signed_in(&addr, "CLAVE_SES", "Recepción", 2, "0000");
+        let there = signed_in(&addr, "CLAVE_SES", "Gabinete 1", 2, "0000");
+        let other = signed_in(&addr, "CLAVE_SES", "Gabinete 2", 4, "0000");
+        here.set_pin(2, None, "739154", false).unwrap();
+        assert!(here.load().is_ok(), "quien cambia la suya sigue dentro");
+        assert_eq!(there.load().unwrap_err(), SESSION_EXPIRED);
+        assert!(other.load().is_ok(), "los demás usuarios siguen");
+        // si no se cambia, no se cierra nada
+        let there = signed_in(&addr, "CLAVE_SES", "Gabinete 1", 2, "739154");
+        assert!(here.set_pin(2, Some("000000"), "731954", false).is_err());
+        assert!(there.load().is_ok());
+        // Dirección asigna otra a un usuario: fuera de todos los puestos
+        dir.set_pin(2, None, "582941", true).unwrap();
+        assert_eq!(here.load().unwrap_err(), SESSION_EXPIRED);
+        assert_eq!(there.load().unwrap_err(), SESSION_EXPIRED);
+        assert!(dir.load().is_ok() && other.load().is_ok());
+        // quien ya escribió la contraseña anterior y solo le falta el código del móvil, tampoco entra
+        let secret = crate::totp::base32_encode(b"12345678901234567890");
+        let now = crate::totp::unix_now();
+        let code = |t: u64| format!("{:06}", crate::totp::code_at(&secret, t).unwrap());
+        dir.totp_on(3, &secret, &code(now)).unwrap();
+        let mut r = Remote::new(&addr, "CLAVE_SES", 0);
+        connect(&mut r, "Gabinete 3", 1).unwrap();
+        let Entry::NeedCode(previous) = r.login(3, "0000").unwrap() else { panic!("tiene que pedir el código") };
+        dir.set_pin(3, None, "482615", true).unwrap();
+        assert!(r.login_code(3, &code(now + 30), &previous).unwrap_err().contains("contraseña"));
+        // Dirección cambia la suya: una sesión olvidada en otro puesto no puede crear después un código de recuperación
+        let forgotten = signed_in(&addr, "CLAVE_SES", "Gabinete 4", 1, "0000");
+        dir.set_pin(1, None, "olvidada9", false).unwrap();
+        assert_eq!(forgotten.new_recovery_code().unwrap_err(), SESSION_EXPIRED);
+        assert!(dir.new_recovery_code().is_ok());
+        // y siguen cerradas al arrancar el servidor otra vez
+        let saved: HashMap<String, Session> = serde_json::from_str(&std::fs::read_to_string(sessions_path(&path)).unwrap()).unwrap();
+        assert_eq!(saved.values().filter(|s| s.user == 1).count(), 1);
+        assert_eq!(saved.values().filter(|s| s.user == 2).count(), 0);
+        dir.stop().unwrap();
         h.join().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
