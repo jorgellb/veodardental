@@ -1307,13 +1307,14 @@ mod tests {
         db.remittance_collected(rid).unwrap();
         let it = db.remittances.iter().find(|r| r.id == rid).unwrap().items[0].clone();
         db.remittance_returned(rid, 0, "").unwrap();
-        // el banco abona la remesa entera y días después carga la devolución
+        // el banco abona la remesa entera y días después carga la devolución (la
+        // devolución se apunta con la fecha de hoy: el cargo del banco, también)
         let total = db.remittances.iter().find(|r| r.id == rid).unwrap().total();
         db.add_bank_moves(
             1,
             &[
                 RawMove { date: d() + Duration::days(5), amount: total, concept: "ABONO REMESA".into(), reference: String::new() },
-                RawMove { date: d() + Duration::days(9), amount: -it.amount, concept: "DEVOLUCION RECIBO".into(), reference: String::new() },
+                RawMove { date: crate::model::today(), amount: -it.amount, concept: "DEVOLUCION RECIBO".into(), reference: String::new() },
             ],
         );
         db.auto_reconcile();
