@@ -131,7 +131,7 @@ impl Write for Timed {
 /// Lo que ven los puestos en lugar de la huella de la contraseña o de la clave del móvil.
 pub const HIDDEN: &str = "oculto";
 /// Datos de los usuarios que solo cambia el servidor (al entrar o con sus órdenes propias).
-const SERVER_FIELDS: [&str; 8] = ["pin_hash", "salt", "totp_secret", "totp_last", "failed_logins", "last_failed", "recovery_hash", "recovery_salt"];
+const SERVER_FIELDS: [&str; 9] = ["pin_hash", "salt", "must_change", "totp_secret", "totp_last", "failed_logins", "last_failed", "recovery_hash", "recovery_salt"];
 /// Mensaje cuando la sesión del puesto ya no vale (el puesto vuelve a pedir el usuario).
 pub const SESSION_EXPIRED: &str = "La sesión con el servidor ha terminado: vuelva a entrar con su usuario.";
 const OLD_STATION: &str = "Este puesto tiene una versión anterior de VeodarDental: actualícelo para conectar con el servidor de la clínica.";
@@ -2977,6 +2977,12 @@ mod tests {
         let disk = || -> Db { crate::sync::on_disk(&path) };
         let dir = signed_in(&addr, "CLAVE_REC", "Despacho", 1, "0000");
         assert!(dir.new_recovery_code().is_err(), "con la contraseña inicial, no");
+        // ni diciendo desde el puesto que ya la ha cambiado: eso solo lo sabe el servidor
+        let (mut d, mut sd) = dir.load().unwrap();
+        d.users.iter_mut().find(|u| u.id == 1).unwrap().must_change = false;
+        dir.push(&mut d, &mut sd).unwrap();
+        assert!(disk().user(1).unwrap().must_change, "el puesto lo da por cambiado");
+        assert!(dir.new_recovery_code().is_err());
         dir.set_pin(1, None, "olvidada9", false).unwrap();
         let code = dir.new_recovery_code().unwrap();
         let rec = signed_in(&addr, "CLAVE_REC", "Recepción", 2, "0000");
