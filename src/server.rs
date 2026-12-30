@@ -28,6 +28,8 @@
 //!   POST /registro           → {"nombre"} → {"numero": n} (número del puesto)
 //!   POST /entrar             → {"usuario", "contrasena"} → sesión o código del móvil
 //!   POST /codigo             → {"usuario", "codigo", "previa"} → sesión
+//!   POST /recuperar          → {"usuario", "codigo", "nueva"} → {"codigo"} (Dirección: contraseña
+//!   nueva con su código de recuperación; devuelve el siguiente)
 //! * GET  /estado             → {"rev": n}
 //! * GET  /datos              → datos completos (al entrar)
 //! * GET  /cambios?desde=REV  → lo que ha cambiado desde esa revisión
@@ -35,6 +37,7 @@
 //!   (cada cosa con cómo estaba y cómo está); devuelve lo nuevo desde `base`
 //! * POST /contrasena         → {"usuario", "actual"?, "nueva", "cambiar_al_entrar"}
 //! * POST /movil              → {"usuario", "accion": "activar"|"quitar", "clave", "codigo"}
+//! * POST /codigo-recuperacion → {} → {"codigo"} (el de quien ha entrado; solo Dirección)
 //! * POST /cadena             → {"accion": "emitir"|"rectificar"|"subsanar"|"anular", …}
 //!   facturas y registros de VERI*FACTU, numerados y encadenados por el servidor
 //!   POST /parar              → detiene el servidor (solo desde el propio servidor)
@@ -128,7 +131,7 @@ impl Write for Timed {
 /// Lo que ven los puestos en lugar de la huella de la contraseña o de la clave del móvil.
 pub const HIDDEN: &str = "oculto";
 /// Datos de los usuarios que solo cambia el servidor (al entrar o con sus órdenes propias).
-const SERVER_FIELDS: [&str; 6] = ["pin_hash", "salt", "totp_secret", "totp_last", "failed_logins", "last_failed"];
+const SERVER_FIELDS: [&str; 8] = ["pin_hash", "salt", "totp_secret", "totp_last", "failed_logins", "last_failed", "recovery_hash", "recovery_salt"];
 /// Mensaje cuando la sesión del puesto ya no vale (el puesto vuelve a pedir el usuario).
 pub const SESSION_EXPIRED: &str = "La sesión con el servidor ha terminado: vuelva a entrar con su usuario.";
 const OLD_STATION: &str = "Este puesto tiene una versión anterior de VeodarDental: actualícelo para conectar con el servidor de la clínica.";
@@ -784,15 +787,17 @@ fn token_hash(t: &str) -> String {
     sha256_hex(t.trim())
 }
 
-/// Un usuario para un puesto: sin la huella de la contraseña ni la clave del móvil.
+/// Un usuario para un puesto: sin la huella de la contraseña ni la del código
+/// de recuperación, ni la clave del móvil.
 pub fn strip_user_json(json: &str) -> String {
     let Ok(mut u) = serde_json::from_str::<Value>(json) else { return json.to_string() };
-    for f in ["pin_hash", "totp_secret"] {
+    for f in ["pin_hash", "totp_secret", "recovery_hash"] {
         if u.get(f).and_then(|x| x.as_str()).is_some_and(|s| !s.is_empty()) {
             u[f] = json!(HIDDEN);
         }
     }
     u["salt"] = json!("");
+    u["recovery_salt"] = json!("");
     u["totp_last"] = json!(0);
     canonical("users", &u.to_string()).unwrap_or_else(|_| u.to_string())
 }
@@ -822,6 +827,8 @@ fn protect_user_json(json: &str, current: Option<&String>) -> Result<String, Str
         None => {
             // usuario nuevo: con su contraseña inicial, que tendrá que cambiar
             u["must_change"] = json!(true);
+            u["recovery_hash"] = json!("");
+            u["recovery_salt"] = json!("");
             u["totp_secret"] = json!("");
             u["totp_last"] = json!(0);
             u["failed_logins"] = json!(0);
@@ -843,6 +850,13 @@ struct CodeBody {
     usuario: u32,
     codigo: String,
     previa: String,
+}
+
+#[derive(Deserialize)]
+struct RecoverBody {
+    usuario: u32,
+    codigo: String,
+    nueva: String,
 }
 
 #[derive(Deserialize)]
@@ -1829,6 +1843,33 @@ impl State {
         }
     }
 
+    /// Dirección ha olvidado la contraseña: pone otra con su código de
+    /// recuperación. Las sesiones que tenía abiertas se cierran.
+    fn recover(&mut self, req: &Request) -> Response {
+        if hits(&mut self.logins, req.peer, Duration::from_secs(60), true) > 30 {
+            return error(429, "Demasiados intentos de entrada desde este ordenador: espere un minuto.");
+        }
+        let Ok(b) = serde_json::from_slice::<RecoverBody>(&req.body) else { return error(400, "Petición no válida.") };
+        match self.modify(&AUTH_FIELDS, |db| db.recover(b.usuario, &b.codigo, &b.nueva)) {
+            Err(e) => error(500, &e),
+            Ok(Err(msg)) => error(403, &msg),
+            Ok(Ok(next)) => {
+                self.sessions.retain(|_, s| s.user != b.usuario);
+                self.save_sessions();
+                reply(200, json!({ "codigo": next }))
+            }
+        }
+    }
+
+    /// Código de recuperación nuevo para el usuario de la sesión (Dirección).
+    fn recovery_code(&mut self, me: u32) -> Response {
+        match self.modify(&AUTH_FIELDS, |db| db.new_recovery_code(me)) {
+            Err(e) => error(500, &e),
+            Ok(Err(msg)) => error(403, &msg),
+            Ok(Ok(code)) => reply(200, json!({ "codigo": code, "rev": self.rev() })),
+        }
+    }
+
     /// Una operación de la cadena de facturas (VERI*FACTU: emitir, rectificar,
     /// subsanar o anular) o de las que cobran o liquidan algo (remesas,
     /// liquidaciones a mutuas, conciliación del banco): ver [`ChainOp`]. Las
@@ -2002,6 +2043,7 @@ impl State {
             }
             ("POST", "/entrar") => self.enter(req, station),
             ("POST", "/codigo") => self.code(req, station),
+            ("POST", "/recuperar") => self.recover(req),
             ("POST", "/parar") if req.peer.is_loopback() => return (reply(200, json!({ "ok": true })), true),
             ("POST", "/parar") => error(403, "Solo se puede parar el servidor desde el propio ordenador servidor."),
             _ => {
@@ -2024,6 +2066,7 @@ impl State {
                     ("GET", "/historia") => self.history_read(req, me),
                     ("POST", "/contrasena") => self.set_pin(req, me),
                     ("POST", "/movil") => self.totp(req, me),
+                    ("POST", "/codigo-recuperacion") => self.recovery_code(me),
                     _ => error(404, "no existe"),
                 }
             }
@@ -2549,6 +2592,24 @@ impl Remote {
         self.post("/contrasena", &json!({ "usuario": user, "actual": current, "nueva": new, "cambiar_al_entrar": change_at_login }).to_string()).map(|_| ())
     }
 
+    /// Contraseña nueva de Dirección con su código de recuperación (sin haber
+    /// entrado). Devuelve el código siguiente.
+    pub fn recover(&self, user: u32, code: &str, new: &str) -> Result<String, String> {
+        let r = self.post("/recuperar", &json!({ "usuario": user, "codigo": code, "nueva": new }).to_string());
+        // un servidor anterior a la 0.2.2 pide la sesión para lo que no conoce
+        Self::code_in(r.map_err(|e| if e == SESSION_EXPIRED { UPDATE_SERVER.into() } else { e }))
+    }
+
+    /// Código de recuperación nuevo para el usuario de la sesión (Dirección).
+    pub fn new_recovery_code(&self) -> Result<String, String> {
+        let r = self.post("/codigo-recuperacion", "{}");
+        Self::code_in(r.map_err(|e| if e == "no existe" { UPDATE_SERVER.into() } else { e }))
+    }
+
+    fn code_in(r: Result<String, String>) -> Result<String, String> {
+        parse(&r?)?["codigo"].as_str().map(|s| s.to_string()).ok_or_else(|| "Respuesta no válida del servidor.".into())
+    }
+
     pub fn totp_on(&self, user: u32, secret: &str, code: &str) -> Result<(), String> {
         self.post("/movil", &json!({ "usuario": user, "accion": "activar", "clave": secret, "codigo": code }).to_string()).map(|_| ())
     }
@@ -2897,6 +2958,51 @@ mod tests {
         rec.set_pin(2, Some("739154"), "731954", false).unwrap();
 
         dir.stop().unwrap();
+        h.join().unwrap();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Dirección ha olvidado la contraseña y está en un puesto: con su código
+    /// de recuperación pone otra. El código no sale del servidor, las sesiones
+    /// que tenía abiertas se cierran y nadie más puede crearlo.
+    #[test]
+    fn direction_recovers_its_password_from_a_station() {
+        let (addr, path, h) = start("CLAVE_REC");
+        let disk = || -> Db { crate::sync::on_disk(&path) };
+        let dir = signed_in(&addr, "CLAVE_REC", "Despacho", 1, "0000");
+        dir.set_pin(1, None, "olvidada9", false).unwrap();
+        let code = dir.new_recovery_code().unwrap();
+        let rec = signed_in(&addr, "CLAVE_REC", "Recepción", 2, "0000");
+        assert!(rec.new_recovery_code().unwrap_err().contains("Dirección"));
+        // los puestos saben que lo tiene, pero no lo ven
+        let hash = disk().user(1).unwrap().recovery_hash.clone();
+        let info = rec.access().unwrap();
+        let u = info.users.iter().find(|u| u.id == 1).unwrap();
+        assert_eq!((u.recovery_hash.as_str(), u.recovery_salt.as_str()), (HIDDEN, ""));
+        assert!(info.users.iter().filter(|u| u.id != 1).all(|u| u.recovery_hash.is_empty()));
+        // guardar los usuarios desde un puesto no lo cambia ni lo quita
+        let (mut d, mut sd) = dir.load().unwrap();
+        assert_eq!(d.user(1).unwrap().recovery_hash, HIDDEN);
+        let me = d.users.iter_mut().find(|u| u.id == 1).unwrap();
+        me.name = "Dirección médica".into();
+        me.recovery_hash = crate::users::hash_pin("sal", "AAAA");
+        me.recovery_salt = "sal".into();
+        dir.push(&mut d, &mut sd).unwrap();
+        assert_eq!(disk().user(1).unwrap().name, "Dirección médica");
+        assert_eq!(disk().user(1).unwrap().recovery_hash, hash);
+        // desde otro puesto, sin haber entrado
+        let mut r = Remote::new(&addr, "CLAVE_REC", 0);
+        connect(&mut r, "Gabinete 1", 1).unwrap();
+        assert!(r.recover(1, "AAAA-AAAA-AAAA-AAAA", "nueva4821").unwrap_err().contains("no es correcto"));
+        assert!(r.recover(2, &code, "nueva4821").is_err(), "no vale para otro usuario");
+        let next = r.recover(1, &code, "nueva4821").unwrap();
+        assert_ne!(next, code);
+        assert!(r.recover(1, &code, "otra48213").is_err(), "el usado ya no sirve");
+        assert_eq!(dir.load().unwrap_err(), SESSION_EXPIRED, "lo que estaba abierto se cierra");
+        assert!(rec.load().is_ok(), "los demás siguen");
+        assert!(r.login(1, "olvidada9").is_err());
+        assert!(matches!(r.login(1, "nueva4821"), Ok(Entry::Inside(_))));
+        rec.stop().unwrap();
         h.join().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -4071,6 +4177,8 @@ mod tests {
         // una clave del móvil de prueba (se ve que no es de nadie)
         let test_secret = "PRUEBA".repeat(3);
         base.users.iter_mut().find(|u| u.id == 2).unwrap().totp_secret = test_secret.clone();
+        base.new_recovery_code(1).unwrap();
+        let (code_hash, code_salt) = base.user(1).map(|u| (u.recovery_hash.clone(), u.recovery_salt.clone())).unwrap();
         let dir = std::env::temp_dir().join(format!("ds_matriz_ops_{}", std::process::id()));
         let mut st = State::new(&base, dir.join("clinica.json"), "CLAVEO", vec![4; 32]);
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -4104,6 +4212,7 @@ mod tests {
                 assert!(u.salt.is_empty() || !body.contains(&u.salt), "{who}: llega una sal");
             }
             assert!(!body.contains(&test_secret), "{who}: llega una clave del móvil");
+            assert!(!body.contains(&code_hash) && !body.contains(&code_salt), "{who}: llega el código de recuperación");
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -5217,9 +5326,10 @@ mod tests {
             ChainOp::Reconcile.json().to_string().into_bytes(),
             ChainOp::ImportBank { account: 1, moves: vec![crate::bank::RawMove { date: NaiveDate::from_ymd_opt(2026, 11, 6).unwrap(), amount: 5.0, concept: "X".into(), reference: String::new() }] }.json().to_string().into_bytes(),
             json!({ "usuario": 1, "contrasena": "0000" }).to_string().into_bytes(),
+            json!({ "usuario": 1, "codigo": "AAAA-AAAA-AAAA-AAAA", "nueva": "nueva4821" }).to_string().into_bytes(),
             b"{}".to_vec(),
         ];
-        let paths = ["/acceso", "/registro", "/entrar", "/codigo", "/estado", "/datos", "/cambios", "/cadena", "/movil", "/pin", "/nada", "/../../etc/passwd"];
+        let paths = ["/acceso", "/registro", "/entrar", "/codigo", "/estado", "/datos", "/cambios", "/cadena", "/movil", "/recuperar", "/codigo-recuperacion", "/pin", "/nada", "/../../etc/passwd"];
         let mut rng = crate::test_rng::Rng(0x5eed_0002);
         let peer = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 7));
         for i in 0..4_000 {

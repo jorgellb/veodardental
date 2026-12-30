@@ -2439,3 +2439,25 @@ Pedido: renovar la web de VeodarDental con capturas de casi todo el programa.
 | `cargo fmt --all -- --check` | 0 | — |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
 | `cargo test --workspace --all-targets --locked` | 0 | 598 pasan (596 + 2 del ensayo en la nube), 0 fallan, 10 ignoradas |
+
+## E-093 Dirección puede recuperar la contraseña
+
+Pedido: que a nadie más le pase lo de la clínica que se quedó sin poder entrar en Dirección (D-32).
+
+- **Que no pase sin saberlo:** «Ahora no» avisa de que la contraseña sigue siendo la inicial. La entrada lo dice del usuario elegido, y también el error al fallar. Intro guarda la contraseña nueva, igual que el botón.
+- **«¿Ha olvidado la contraseña?»** en la entrada: Dirección pone otra con su código de recuperación. En red, el servidor cierra las sesiones que tenía abiertas.
+- **Quien ya usaba el programa:** Dirección recibe la oferta de crear el código al entrar, una vez cada vez que se abre el programa. También se crea en Usuarios y permisos, y «Puesta en marcha» lo pide.
+- **Orden `--restablecer-direccion`:** con los datos abiertos no toca nada. En Windows, donde el programa no escribe en la consola, se abre y lo dice en la entrada.
+- **Ensayo con el programa compilado**, en una carpeta aislada y con datos de ejemplo, en Linux:
+  - con 5 fallos y la espera activa, el código cambia la contraseña y se entra con la nueva;
+  - la orden, con el servidor en marcha, sale con código 1; parado, con código 0;
+  - al restablecer solo cambian `users` (Dirección), `access_log` y `rev`.
+- **Sin probar:** la orden en Windows y en macOS.
+- **Prueba caducada, corregida:** `bank::tests::reconcile_a_remittance_with_a_returned_debit` comparaba un día fijo de noviembre con la fecha de hoy y fallaba desde que pasaron más de 15 días. El programa estaba bien.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 615 pasan (613 + 2 del ensayo en la nube), 0 fallan, 10 ignoradas; compilada con `--no-run` y ejecutada en cuatro partes a la vez |

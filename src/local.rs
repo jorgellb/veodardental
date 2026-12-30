@@ -112,6 +112,42 @@ impl LocalStore {
     }
 }
 
+/// `--restablecer-direccion [NOMBRE]`: en el ordenador que guarda los datos y
+/// con el programa cerrado, Dirección vuelve a la contraseña inicial.
+pub fn reset_director_cli(name: Option<&str>) -> Result<String, String> {
+    if crate::shared::remote_mode() && !crate::server::is_local(&crate::shared::station().server) {
+        return Err("Este ordenador es un puesto: los datos y las contraseñas están en el servidor de la clínica. Hágalo en ese ordenador.".into());
+    }
+    reset_director_at(&Db::path(), name, crate::shared::shared())
+}
+
+fn reset_director_at(path: &Path, name: Option<&str>, shared: bool) -> Result<String, String> {
+    if !path.exists() {
+        return Err(format!("No hay datos de la clínica en este ordenador ({}). Hágalo en el que los guarda y con el mismo usuario del sistema con el que se abre VeodarDental.", path.display()));
+    }
+    let who = if shared {
+        // como guardan los puestos: con su bloqueo y combinando lo de los demás
+        let (mut db, err) = Db::load_from(path, false);
+        if let Some(e) = err {
+            return Err(e);
+        }
+        let mut base = serde_json::to_value(&db).map_err(|e| e.to_string())?;
+        crate::shared::save_synced_with(&mut db, &mut base, path, |db| db.reset_director(name))?.1?
+    } else {
+        let l = lock(path).map_err(|e| if e == IN_USE { "VeodarDental está abierto con estos datos. Ciérrelo (y, si este ordenador es el servidor de la clínica, párelo antes con --parar-servidor) y repita la orden.".to_string() } else { e })?;
+        let (mut db, err) = Db::load_from(path, true);
+        if let Some(e) = err {
+            return Err(e);
+        }
+        let mut st = LocalStore::new(path.to_path_buf(), l, &mut db)?;
+        let who = db.reset_director(name)?;
+        st.save(&mut db)?;
+        st.close(&db)?;
+        who
+    };
+    Ok(format!("«{who}» vuelve a tener la contraseña inicial: 0000. Entre con ella y elija una nueva. Los datos de la clínica no han cambiado."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +207,59 @@ mod tests {
         st.save(&mut db).unwrap();
         let t: Vec<(u32, Vec<String>)> = st.touched.iter().map(|(p, s)| (*p, s.iter().cloned().collect())).collect();
         assert_eq!(t, vec![(101, vec!["ficha".to_string()]), (102, vec!["tratamientos".to_string()])]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// `--restablecer-direccion`: con el programa cerrado, Dirección vuelve a
+    /// 0000 y lo demás queda igual; con los datos abiertos, no toca nada.
+    #[test]
+    fn the_director_is_reset_only_with_the_program_closed() {
+        let path = dir("restablecer");
+        assert!(reset_director_at(&path, None, false).unwrap_err().contains("No hay datos"));
+        assert!(!path.exists(), "no crea datos de ejemplo");
+        let mut db = Db::sample(NaiveDate::from_ymd_opt(2026, 11, 4).unwrap());
+        db.set_pin(1, "olvidada9").unwrap();
+        Db::write_full(&db, &path).unwrap();
+        let open = lock(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let e = reset_director_at(&path, None, false).unwrap_err();
+        assert!(e.contains("Ciérrelo") && e.contains("--parar-servidor"), "{e}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        drop(open);
+        // lo que quedó en el diario tras un cierre brusco no se pierde
+        let mut st = LocalStore::new(path.clone(), lock(&path).unwrap(), &mut db).unwrap();
+        db.appointments[0].notes = "sin cerrar".into();
+        st.save(&mut db).unwrap();
+        drop(st);
+        let m = reset_director_at(&path, None, false).unwrap();
+        assert!(m.contains("0000") && m.contains("Dirección"), "{m}");
+        let (mut back, err) = Db::load_from(&path, true);
+        assert!(err.is_none(), "{err:?}");
+        assert_eq!(back.login(1, "0000"), Ok(crate::users::LoginStep::Done));
+        assert!(back.user(1).unwrap().must_change);
+        assert_eq!(back.appointments[0].notes, "sin cerrar");
+        assert_eq!((back.patients.len(), back.payments.len(), back.invoices.len()), (db.patients.len(), db.payments.len(), db.invoices.len()));
+        assert!(back.access_log.iter().any(|l| l.event.contains("restablecida")));
+        // un nombre que no es de Dirección: se dice y no se toca nada
+        let before = std::fs::read(&path).unwrap();
+        assert!(reset_director_at(&path, Some("Recepción"), false).unwrap_err().contains("Hay: «Dirección»"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Con la carpeta compartida se guarda como lo hacen los puestos (con su
+    /// bloqueo y combinando), sin dejar un diario que ellos no usan.
+    #[test]
+    fn the_director_is_reset_in_a_shared_folder() {
+        let path = dir("restablecer_compartida");
+        let mut db = Db::sample(NaiveDate::from_ymd_opt(2026, 11, 4).unwrap());
+        db.set_pin(1, "olvidada9").unwrap();
+        std::fs::write(&path, serde_json::to_string(&db).unwrap()).unwrap();
+        reset_director_at(&path, None, true).unwrap();
+        assert!(!sync::journal_path(&path).exists());
+        let back: Db = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(crate::users::pin_matches(back.user(1).unwrap(), "0000"));
+        assert_eq!(back.patients.len(), db.patients.len());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

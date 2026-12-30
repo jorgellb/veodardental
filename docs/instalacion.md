@@ -12,7 +12,9 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 
 ## 1. El servidor
 - [ ] Instale el programa con su instalador.
-- [ ] Abra el programa y entre con el usuario de Dirección.
+- [ ] Abra el programa y entre con el usuario de Dirección. La contraseña inicial de todos los usuarios es 0000.
+- [ ] Elija la contraseña de Dirección y pulse «Guardar». Con «Ahora no» sigue siendo 0000.
+- [ ] Apunte en papel el «Código de recuperación» que aparece y guárdelo fuera del ordenador. Es la forma de volver a entrar si se olvida la contraseña de Dirección.
 - [ ] Configuración › «Trabajo en red» › «Hacer de este ordenador el servidor».
   - También se puede arrancar solo el servidor: `veodardental --servidor`. En un servidor Linux propio o alquilado (en la nube), ver `despliegue_nube.md`.
   - Apunte la **clave de la clínica** y la **huella** que enseña (la verán los puestos).
@@ -49,3 +51,20 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 - [ ] Desde un puesto: «Nueva cita», «Guardar cita», «Registrar cobro» y «Cerrar caja con este arqueo». Lo que tardan queda en las «Medidas del piloto».
 - [ ] Desconecte un momento el servidor. El puesto avisa, y lo que no pudo enviar se guarda en su bandeja y se envía al volver.
 - [ ] Anote en el registro de instalación: fecha, versión, ordenadores, quién hizo cada paso y la huella del servidor.
+
+## Dirección ha olvidado la contraseña
+No reinstale el programa ni borre nada: los datos de la clínica siguen ahí. A los demás usuarios les asigna otra contraseña Dirección, en Configuración › Usuarios › «Asignar contraseña».
+
+1. **Pruebe con 0000.** Si la entrada dice que Dirección «todavía tiene la contraseña inicial», nunca llegó a cambiarse. Tras varios fallos hay que esperar los minutos que indica el aviso: mientras tanto tampoco vale la contraseña buena.
+2. **Con el código de recuperación:** en la entrada, elija Dirección y pulse «¿Ha olvidado la contraseña?». Escriba el código y la contraseña nueva, y pulse «Cambiar la contraseña». El programa le da otro código: apúntelo, porque el anterior ya no vale.
+3. **Sin el código:** en el ordenador que guarda los datos (en red, el servidor), con el mismo usuario del sistema con el que se abre VeodarDental.
+   1. En la entrada, «¿Ha olvidado la contraseña?» › «No tengo el código» enseña la orden de ese ordenador, con «Copiar la orden». Cierre VeodarDental. Si ese ordenador es el servidor de la clínica, párelo también: la misma orden de abajo, con `--parar-servidor`.
+   2. Ejecute el programa con la opción `--restablecer-direccion`:
+      - **Windows:** pulse Windows+R, pegue la orden copiada y acepte. El programa se abre y la entrada dice si se ha restablecido.
+      - **macOS**, en la app Terminal: `/Applications/VeodarDental.app/Contents/MacOS/veodardental --restablecer-direccion`
+      - **Linux**, en una terminal: `veodardental --restablecer-direccion`
+   3. Entre en Dirección con 0000, elija una contraseña nueva y apunte su código de recuperación.
+
+   Si hay varios usuarios de Dirección, añada el nombre del que quiere restablecer, entre comillas. También se quita su código del móvil. Los demás usuarios y los datos quedan igual, y el cambio se anota en el «Registro de accesos».
+
+Quien pueda usar ese ordenador con ese usuario del sistema puede restablecer la contraseña: proteja la sesión del sistema con su propia contraseña.

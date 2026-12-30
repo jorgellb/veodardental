@@ -71,6 +71,12 @@ pub struct User {
     pub failed_logins: u32,
     #[serde(default)]
     pub last_failed: Option<NaiveDateTime>,
+    /// Código de recuperación de Dirección (sal y huella; el código solo se
+    /// enseña al crearlo). Vacío: no lo ha creado.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub recovery_salt: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub recovery_hash: String,
     /// Centros en los que trabaja (vacío: todos). En los demás no da citas,
     /// no cobra ni lleva la caja, y no recibe sus cajas (lo comprueba el
     /// servidor; ver `vista` y D-25).
@@ -171,9 +177,51 @@ pub fn check_new_pin(pin: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Letras y cifras del código de recuperación (Crockford: sin I, L, O ni U,
+/// que se confunden al copiarlo de un papel).
+const CODE_CHARS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// Código de recuperación nuevo: 16 caracteres al azar (80 bits), de 4 en 4.
+fn make_recovery_code() -> Result<String, String> {
+    use ring::rand::SecureRandom;
+    let mut b = [0u8; 16];
+    ring::rand::SystemRandom::new().fill(&mut b).map_err(|_| "Sin generador de números aleatorios.")?;
+    let c: Vec<String> = b.chunks(4).map(|g| g.iter().map(|x| CODE_CHARS[(x % 32) as usize] as char).collect()).collect();
+    Ok(c.join("-"))
+}
+
+/// El código como se escribió, sin guiones ni espacios y con las letras que
+/// se confunden en su cifra (O es 0; I y L son 1).
+pub fn clean_code(code: &str) -> String {
+    code.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        })
+        .collect()
+}
+
 pub fn new_user(id: u32, name: &str, profile: Profile, doctor_id: Option<u32>, pin: &str) -> User {
     let salt = make_salt(id);
-    User { id, name: name.into(), profile, doctor_id, pin_hash: hash_pin(&salt, pin), salt, must_change: true, active: true, totp_secret: String::new(), totp_last: 0, failed_logins: 0, last_failed: None, centers: vec![] }
+    User {
+        id,
+        name: name.into(),
+        profile,
+        doctor_id,
+        pin_hash: hash_pin(&salt, pin),
+        salt,
+        must_change: true,
+        active: true,
+        totp_secret: String::new(),
+        totp_last: 0,
+        failed_logins: 0,
+        last_failed: None,
+        recovery_salt: String::new(),
+        recovery_hash: String::new(),
+        centers: vec![],
+    }
 }
 
 /// Usuarios de una clínica nueva, todos con la contraseña inicial 0000 (que
@@ -211,8 +259,14 @@ impl Db {
         (now() - last < chrono::Duration::minutes(minutes)).then_some(minutes)
     }
 
-    fn wait_msg(minutes: i64) -> String {
-        format!("Demasiados intentos fallidos: espere {minutes} minutos y vuelva a probar.")
+    fn wait_msg(u: &User, minutes: i64) -> String {
+        format!("Demasiados intentos fallidos: espere {minutes} minutos y vuelva a probar.{}", Self::initial_hint(u))
+    }
+
+    /// Quien falla con un usuario que nunca cambió la contraseña inicial cree
+    /// que sí lo hizo: se le dice (la inicial ya la enseña la pantalla).
+    fn initial_hint(u: &User) -> &'static str {
+        if u.must_change { " Este usuario todavía no ha elegido su contraseña: tiene la inicial (0000, o la que le asignó Dirección)." } else { "" }
     }
 
     /// Un fallo más del usuario: tras 5 seguidos queda bloqueado (Dirección solo espera).
@@ -226,7 +280,7 @@ impl Db {
         }
         if x.profile == Profile::Direccion {
             let minutes = Self::admin_wait_minutes(x).unwrap_or(5);
-            return Err(Self::wait_msg(minutes));
+            return Err(Self::wait_msg(x, minutes));
         }
         x.active = false;
         self.log_access(&u.name, "Usuario bloqueado por 5 intentos fallidos", false);
@@ -264,10 +318,10 @@ impl Db {
             return Err("Usuario bloqueado. Pida a Dirección que lo reactive.".into());
         }
         if let Some(m) = Self::admin_wait_minutes(&u) {
-            return Err(Self::wait_msg(m));
+            return Err(Self::wait_msg(&u, m));
         }
         if !pin_matches(&u, pin) {
-            return self.fail(&u, "Contraseña incorrecta", "Contraseña incorrecta.");
+            return self.fail(&u, "Contraseña incorrecta", &format!("Contraseña incorrecta.{}", Self::initial_hint(&u)));
         }
         self.upgrade_hash(id, pin);
         if !u.totp_secret.is_empty() {
@@ -286,7 +340,7 @@ impl Db {
             return Err("Usuario bloqueado. Pida a Dirección que lo reactive.".into());
         }
         if let Some(m) = Self::admin_wait_minutes(&u) {
-            return Err(Self::wait_msg(m));
+            return Err(Self::wait_msg(&u, m));
         }
         match crate::totp::verify(&u.totp_secret, code, unix, u.totp_last) {
             Some(step) => {
@@ -335,7 +389,7 @@ impl Db {
         let hidden = crate::server::HIDDEN;
         let initial = new_user(0, "", Profile::Recepcion, None, "0000");
         let mut names = vec![];
-        for u in self.users.iter_mut().filter(|u| u.pin_hash == hidden || u.totp_secret == hidden) {
+        for u in self.users.iter_mut().filter(|u| u.pin_hash == hidden || u.totp_secret == hidden || u.recovery_hash == hidden) {
             if u.pin_hash == hidden {
                 u.salt = initial.salt.clone();
                 u.pin_hash = initial.pin_hash.clone();
@@ -344,6 +398,10 @@ impl Db {
             if u.totp_secret == hidden {
                 u.totp_secret.clear();
                 u.totp_last = 0;
+            }
+            if u.recovery_hash == hidden {
+                u.recovery_salt.clear();
+                u.recovery_hash.clear();
             }
             names.push(u.name.clone());
         }
@@ -383,6 +441,79 @@ impl Db {
         };
         self.log_access(&name, "Cambio de contraseña", true);
         Ok(())
+    }
+
+    /// Código de recuperación nuevo para un usuario de Dirección (el anterior
+    /// deja de valer). Solo se puede enseñar ahora: se guarda su huella.
+    pub fn new_recovery_code(&mut self, id: u32) -> Result<String, String> {
+        let code = make_recovery_code()?;
+        let salt = make_salt(id);
+        let name = {
+            let u = self.users.iter_mut().find(|u| u.id == id).ok_or("Usuario no encontrado")?;
+            if u.profile != Profile::Direccion {
+                return Err("El código de recuperación es de Dirección: a los demás les asigna ella la contraseña.".into());
+            }
+            u.recovery_hash = hash_pin(&salt, &clean_code(&code));
+            u.recovery_salt = salt;
+            u.name.clone()
+        };
+        self.log_access(&name, "Código de recuperación nuevo", true);
+        Ok(code)
+    }
+
+    /// Dirección ha olvidado la contraseña: con su código de recuperación pone
+    /// otra y vuelve a entrar sin esperar. El código se gasta: devuelve el
+    /// siguiente. Con 80 bits al azar no hace falta bloquear por fallos (así
+    /// nadie puede dejar a Dirección sin recuperación a base de fallar).
+    pub fn recover(&mut self, id: u32, code: &str, new: &str) -> Result<String, String> {
+        let u = self.user(id).cloned().ok_or("Usuario no encontrado")?;
+        if u.profile != Profile::Direccion {
+            return Err("Pida a Dirección que le asigne otra contraseña (Configuración › Usuarios).".into());
+        }
+        if !u.active {
+            return Err("Usuario desactivado: tiene que activarlo otro usuario de Dirección.".into());
+        }
+        if u.recovery_hash.is_empty() {
+            return Err("Este usuario no tiene código de recuperación.".into());
+        }
+        let as_pin = User { salt: u.recovery_salt.clone(), pin_hash: u.recovery_hash.clone(), ..u.clone() };
+        if !pin_matches(&as_pin, &clean_code(code)) {
+            self.log_access(&u.name, "Código de recuperación incorrecto", false);
+            return Err("El código de recuperación no es correcto.".into());
+        }
+        self.set_pin(id, new)?;
+        self.log_access(&u.name, "Contraseña cambiada con el código de recuperación", true);
+        self.new_recovery_code(id)
+    }
+
+    /// Sin código de recuperación, desde el ordenador que guarda los datos
+    /// (`--restablecer-direccion`): el usuario de Dirección vuelve a la
+    /// contraseña inicial 0000, que tendrá que cambiar, sin código del móvil.
+    /// Con varios, `name` dice cuál. Devuelve su nombre.
+    pub fn reset_director(&mut self, name: Option<&str>) -> Result<String, String> {
+        let all: Vec<&User> = self.users.iter().filter(|u| u.profile == Profile::Direccion).collect();
+        let found: Vec<&User> = match name.map(|n| fold(n.trim())) {
+            Some(n) => all.iter().copied().filter(|u| fold(u.name.trim()) == n).collect(),
+            None if all.iter().any(|u| u.active) => all.iter().copied().filter(|u| u.active).collect(),
+            None => all.clone(),
+        };
+        let id = match found[..] {
+            [u] => u.id,
+            _ => {
+                let names: Vec<String> = all.iter().map(|u| format!("«{}»", u.name)).collect();
+                return Err(match (names.is_empty(), name) {
+                    (true, _) => "No hay ningún usuario de Dirección en estos datos.".into(),
+                    (_, Some(n)) => format!("No hay un usuario de Dirección que se llame «{}». Hay: {}.", n.trim(), names.join(", ")),
+                    _ => format!("Hay varios usuarios de Dirección: añada a la orden el nombre de uno, entre comillas. Hay: {}.", names.join(", ")),
+                });
+            }
+        };
+        let initial = new_user(id, "", Profile::Direccion, None, "0000");
+        let Some(u) = self.users.iter_mut().find(|u| u.id == id) else { return Err("Usuario no encontrado".into()) };
+        *u = User { name: u.name.clone(), doctor_id: u.doctor_id, centers: u.centers.clone(), ..initial };
+        let name = u.name.clone();
+        self.log_access(&name, "Contraseña restablecida desde el ordenador de los datos (--restablecer-direccion)", true);
+        Ok(name)
     }
 }
 
@@ -554,5 +685,141 @@ mod tests {
         assert_ne!(a.salt, b.salt);
         assert_ne!(a.pin_hash, b.pin_hash);
         assert_eq!(a.salt.len(), 32);
+    }
+
+    /// Dirección olvida la contraseña: con su código de recuperación pone otra,
+    /// aunque esté en la espera por los fallos. El código sirve una vez y
+    /// deja uno nuevo.
+    #[test]
+    fn the_recovery_code_sets_a_new_password_once() {
+        let mut d = db();
+        d.set_pin(1, "olvidada9").unwrap();
+        let code = d.new_recovery_code(1).unwrap();
+        for _ in 0..5 {
+            let _ = d.login(1, "9999");
+        }
+        assert!(d.login(1, "olvidada9").unwrap_err().contains("espere"));
+        let next = d.recover(1, &code, "nueva4821").unwrap();
+        assert_eq!(d.login(1, "nueva4821"), Ok(LoginStep::Done), "entra sin esperar");
+        assert!(!d.user(1).unwrap().must_change);
+        assert_ne!(next, code);
+        assert!(d.recover(1, &code, "otra48213").is_err(), "el usado ya no sirve");
+        assert!(d.recover(1, &next, "otra48213").is_ok(), "y el nuevo sí");
+        assert!(d.access_log.iter().any(|l| l.ok && l.event.contains("código de recuperación")));
+        // en los datos no queda el código, solo su huella
+        assert!(!serde_json::to_string(&*d.users).unwrap().contains(&next));
+    }
+
+    /// Se copia a mano de un papel: minúsculas, espacios, sin guiones y la O
+    /// por el 0 o la I por el 1 valen igual.
+    #[test]
+    fn the_recovery_code_is_forgiving_when_typed() {
+        assert_eq!(clean_code(" ab0i-lo9z "), "AB01109Z");
+        let mut d = db();
+        let code = d.new_recovery_code(1).unwrap();
+        assert_eq!(clean_code(&code).len(), 16, "80 bits: {code}");
+        let typed = code.to_lowercase().replace('-', " ").replace('0', "o").replace('1', "l");
+        assert!(d.recover(1, &typed, "nueva4821").is_ok());
+    }
+
+    #[test]
+    fn a_wrong_code_or_a_weak_password_changes_nothing() {
+        let mut d = db();
+        d.set_pin(1, "olvidada9").unwrap();
+        let code = d.new_recovery_code(1).unwrap();
+        assert!(d.recover(1, "AAAA-AAAA-AAAA-AAAA", "nueva4821").is_err());
+        assert!(d.recover(1, "", "nueva4821").is_err());
+        assert!(d.access_log.iter().any(|l| !l.ok && l.event.contains("recuperación")), "queda apuntado");
+        assert!(d.recover(1, &code, "123456").unwrap_err().contains("evidente"));
+        assert_eq!(d.login(1, "olvidada9"), Ok(LoginStep::Done), "la contraseña sigue siendo la misma");
+        assert!(d.recover(1, &code, "nueva4821").is_ok(), "y el código no se ha gastado");
+    }
+
+    /// Solo recupera Dirección, y no quien otro de Dirección ha desactivado.
+    #[test]
+    fn only_an_active_director_recovers_with_a_code() {
+        let mut d = db();
+        assert!(d.new_recovery_code(2).is_err());
+        assert!(d.recover(2, "", "nueva4821").unwrap_err().contains("Dirección"));
+        assert!(d.recover(1, "", "nueva4821").unwrap_err().contains("no tiene código"), "aún no lo ha creado");
+        let code = d.new_recovery_code(1).unwrap();
+        d.users.iter_mut().find(|u| u.id == 1).unwrap().active = false;
+        assert!(d.recover(1, &code, "nueva4821").is_err());
+        assert!(!d.user(1).unwrap().active);
+        // quien deja de ser de Dirección tampoco
+        let u = d.users.iter_mut().find(|u| u.id == 1).unwrap();
+        (u.active, u.profile) = (true, Profile::Recepcion);
+        assert!(d.recover(1, &code, "nueva4821").is_err());
+    }
+
+    /// El código no salta el segundo factor: después se pide el del móvil.
+    #[test]
+    fn recovering_keeps_the_phone_code() {
+        let mut d = db();
+        d.users.iter_mut().find(|u| u.id == 1).unwrap().totp_secret = crate::totp::base32_encode(b"12345678901234567890");
+        let code = d.new_recovery_code(1).unwrap();
+        d.recover(1, &code, "nueva4821").unwrap();
+        assert_eq!(d.login(1, "nueva4821"), Ok(LoginStep::NeedCode));
+    }
+
+    /// El caso que nos escribieron: se creía que Dirección tenía la contraseña
+    /// nueva y seguía con la inicial. El fallo lo dice, también en la espera.
+    #[test]
+    fn a_failure_says_when_the_initial_password_was_never_changed() {
+        let mut d = db();
+        assert!(d.login(1, "9999").unwrap_err().contains("0000"));
+        for _ in 0..4 {
+            let _ = d.login(1, "9999");
+        }
+        let e = d.login(1, "9999").unwrap_err();
+        assert!(e.contains("espere") && e.contains("0000"), "{e}");
+        // quien ya ha elegido la suya no recibe la pista
+        d.set_pin(2, "739154").unwrap();
+        assert!(!d.login(2, "9999").unwrap_err().contains("0000"));
+    }
+
+    /// `--restablecer-direccion`: Dirección vuelve a la contraseña inicial, sin
+    /// código del móvil ni espera, y los demás usuarios quedan como estaban.
+    #[test]
+    fn resetting_the_director_leaves_the_rest_alone() {
+        let mut d = db();
+        d.set_pin(1, "olvidada9").unwrap();
+        d.set_pin(2, "739154").unwrap();
+        let old = d.new_recovery_code(1).unwrap();
+        d.users.iter_mut().find(|u| u.id == 1).unwrap().totp_secret = "ABC".into();
+        for _ in 0..7 {
+            let _ = d.login(1, "9999");
+        }
+        let others = |d: &Db| serde_json::to_string(&d.users.iter().filter(|u| u.id != 1).collect::<Vec<_>>()).unwrap();
+        let before = others(&d);
+        assert_eq!(d.reset_director(None).unwrap(), "Dirección");
+        assert_eq!(others(&d), before);
+        assert_eq!(d.login(1, "0000"), Ok(LoginStep::Done));
+        assert!(d.user(1).unwrap().must_change);
+        assert!(d.recover(1, &old, "nueva4821").is_err(), "el código anterior ya no vale");
+        assert!(d.access_log.iter().any(|l| l.event.contains("restablecida")), "queda apuntado");
+    }
+
+    #[test]
+    fn with_several_directors_the_reset_asks_which() {
+        let mut d = db();
+        d.users.push(new_user(20, "Marta Gil", Profile::Direccion, None, "0000"));
+        let e = d.reset_director(None).unwrap_err();
+        assert!(e.contains("Marta Gil") && e.contains("Dirección"), "{e}");
+        assert_eq!(d.reset_director(Some("marta gil")).unwrap(), "Marta Gil");
+        assert!(d.reset_director(Some("Recepción")).is_err(), "solo a Dirección");
+        // si solo queda uno activo, ese
+        d.users.iter_mut().find(|u| u.id == 20).unwrap().active = false;
+        assert_eq!(d.reset_director(None).unwrap(), "Dirección");
+    }
+
+    /// Una copia hecha en un puesto lleva «oculto» en lugar del código.
+    #[test]
+    fn a_hidden_recovery_code_is_not_kept_as_a_real_one() {
+        let mut d = db();
+        d.users.iter_mut().find(|u| u.id == 1).unwrap().recovery_hash = crate::server::HIDDEN.into();
+        assert_eq!(d.reset_hidden_credentials(), 1);
+        assert!(d.user(1).unwrap().recovery_hash.is_empty());
+        assert_eq!(d.login(1, "0000"), Ok(LoginStep::Done), "su contraseña no se toca");
     }
 }

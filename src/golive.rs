@@ -490,10 +490,12 @@ pub fn checks(db: &Db, f: &Facts) -> Vec<Check> {
             "Usuarios y contraseñas",
             true,
             Goto::Cfg(CfgTab::Usuarios),
-            if initial.is_empty() {
-                (Listo, format!("{active} usuarios activos, cada uno con su contraseña."))
-            } else {
+            if !initial.is_empty() {
                 (Pendiente, format!("Con la contraseña inicial: {}. Cada uno elige la suya al entrar; desactive los que no se vayan a usar.", join_es(&initial)))
+            } else if !db.users.iter().any(|u| u.active && u.profile == crate::users::Profile::Direccion && !u.recovery_hash.is_empty()) {
+                (Pendiente, "Dirección no tiene código de recuperación: si olvida la contraseña, no podrá cambiarla desde la entrada. Lo crea ella misma en Usuarios y permisos.".into())
+            } else {
+                (Listo, format!("{active} usuarios activos, cada uno con su contraseña."))
             },
         );
     }
@@ -802,6 +804,11 @@ mod tests {
         db.verifactu.enabled = true;
         db.verifactu.env = crate::verifactu::Env::Produccion;
         let f = ready_facts();
+        // Dirección sin código de recuperación: si olvida la contraseña, no entra
+        let v = checks(&db, &f);
+        assert_eq!(get(&v, "usuarios").status, Status::Pendiente);
+        assert!(get(&v, "usuarios").detail.contains("código de recuperación"));
+        db.new_recovery_code(1).unwrap();
         let v = checks(&db, &f);
         assert_eq!(pending(&v), 1, "solo falta la revisión legal: {:?}", v.iter().filter(|c| c.essential && c.status != Status::Listo).map(|c| (c.key, &c.detail)).collect::<Vec<_>>());
         db.golive.push(Tick { key: LEGAL.into(), when: day(), user: "Dirección".into() });

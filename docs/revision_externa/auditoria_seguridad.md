@@ -60,8 +60,9 @@ propia con revisiones automáticas de cada commit; no sustituye la auditoría
 |---|---|---|---|
 | `GET /prueba` | sí | sí | Firma un reto con la clave de la clínica. Limitada por ordenador. |
 | `GET /grupo/resumen` | sí, con la clave de grupo | sí | Clave de grupo en uso; solo cifras (D-25). Limitada por ordenador. |
-| `GET /acceso`, `POST /registro` | no | sí | La clave de la clínica. Los usuarios van sin contraseñas ni claves del móvil. |
+| `GET /acceso`, `POST /registro` | no | sí | La clave de la clínica. Los usuarios van sin contraseñas, claves del móvil ni códigos de recuperación. |
 | `POST /entrar`, `POST /codigo` | no | sí | Contraseña y código del móvil. Bloqueo por intentos fallidos. |
+| `POST /recuperar` | no | sí | Código de recuperación de Dirección (80 bits, un solo uso) y contraseña nueva. No salta el código del móvil; cierra las sesiones de ese usuario. Hasta 30 intentos por minuto y ordenador, sumados a los de entrada. |
 | `POST /parar` | no | sí | Solo desde el propio ordenador servidor. |
 | `GET /estado` | no | no | — |
 | `GET /datos`, `GET /cambios` | no | no | Lo que ve el perfil (`vista`): sin lo clínico para recepción, sin las cajas de otros centros. |
@@ -71,6 +72,7 @@ propia con revisiones automáticas de cada commit; no sustituye la auditoría
 | `GET /historia` | no | no | Solo Dirección. |
 | `POST /contrasena` | no | no | La propia, con la actual; la de otro, solo Dirección. |
 | `POST /movil` | no | no | Solo Dirección. |
+| `POST /codigo-recuperacion` | no | no | Solo Dirección, y solo el suyo. |
 
 - **Matriz de escrituras directas** (`server::tests::the_server_applies_each_write_rule_to_each_profile`): con Dirección, Recepción, Doctor e Higienista se prueba:
   - un cobro en negativo y cambiar el importe de un cobro;

@@ -135,6 +135,181 @@ fn after_login_app_is_usable() {
     h.step();
 }
 
+fn steps(h: &mut Harness<'static, App>, n: usize) {
+    for _ in 0..n {
+        h.step();
+    }
+}
+
+/// Dirección elige su contraseña al entrar por primera vez y el programa le da
+/// el código de recuperación; con él, otro día, pone otra contraseña desde la
+/// pantalla de entrada.
+#[test]
+fn direction_gets_a_recovery_code_and_uses_it_from_the_login_screen() {
+    let mut h = harness();
+    h.state_mut().login.selected = Some(1);
+    steps(&mut h, 2);
+    h.event(egui::Event::Text("0000".into()));
+    h.step();
+    h.get_by_label("Entrar").click();
+    steps(&mut h, 4);
+    assert_eq!(h.state().user_id, Some(1), "{}", h.state().login.error);
+    h.state_mut().login.new_pin = "olvidada9".into();
+    h.state_mut().login.new_pin2 = "olvidada9".into();
+    h.step();
+    h.get_by_label("Guardar").click();
+    steps(&mut h, 4);
+    let code = h.state().login.recovery_code.clone().expect("no da el código de recuperación").1;
+    h.get_by_label(&code);
+    assert!(!h.state().db.user(1).unwrap().recovery_hash.is_empty());
+    // con la pantalla bloqueada no se ve
+    h.state_mut().user_id = None;
+    steps(&mut h, 3);
+    assert!(h.query_by_label(&code).is_none(), "el código se ve sin haber entrado");
+    h.state_mut().user_id = Some(1);
+    steps(&mut h, 3);
+    h.get_by_label("Ya lo he apuntado").click();
+    steps(&mut h, 3);
+    assert!(h.state().login.recovery_code.is_none());
+
+    // otro día: no se acuerda
+    h.state_mut().user_id = None;
+    steps(&mut h, 3);
+    h.get_by_label("¿Ha olvidado la contraseña?").click();
+    steps(&mut h, 3);
+    // quien también ha perdido el código ve qué hacer; los demás, solo el código
+    assert!(h.query_by_label_contains("--restablecer-direccion").is_none());
+    h.get_by_label("No tengo el código").click();
+    steps(&mut h, 3);
+    h.get_by_label_contains("--restablecer-direccion");
+    h.get_by_label("Tengo el código").click();
+    steps(&mut h, 3);
+    {
+        let l = &mut h.state_mut().login;
+        (l.rec_code, l.new_pin, l.new_pin2) = (code.to_lowercase(), "nueva4821".into(), "nueva4822".into());
+    }
+    h.get_by_label("Cambiar la contraseña").click();
+    steps(&mut h, 3);
+    assert!(h.state().login.error.contains("no coinciden"), "{}", h.state().login.error);
+    h.state_mut().login.new_pin2 = "nueva4821".into();
+    h.get_by_label("Cambiar la contraseña").click();
+    steps(&mut h, 4);
+    let next = h.state().login.recovery_code.clone().unwrap_or_else(|| panic!("no la cambia: {}", h.state().login.error)).1;
+    assert_ne!(next, code);
+    h.get_by_label(&next);
+    h.get_by_label("Ya lo he apuntado").click();
+    steps(&mut h, 3);
+    assert!(h.state().user_id.is_none(), "todavía tiene que entrar");
+    assert!(!h.state().login.forgot);
+    h.state_mut().login.pin = "nueva4821".into();
+    h.get_by_label("Entrar").click();
+    steps(&mut h, 4);
+    assert_eq!(h.state().user_id, Some(1), "{}", h.state().login.error);
+    assert!(!h.state().login.show_change && !h.state().login.offer_recovery, "ya tiene contraseña y código");
+}
+
+/// Quien ya usaba el programa no tiene código: a Dirección se le ofrece al
+/// entrar, una vez; a los demás no.
+#[test]
+fn an_existing_director_is_offered_the_code_once() {
+    let mut h = harness();
+    h.state_mut().db.set_pin(1, "olvidada9").unwrap();
+    h.state_mut().db.set_pin(2, "739154").unwrap();
+    let enter = |h: &mut Harness<'static, App>, id: u32, pin: &str| {
+        h.state_mut().user_id = None;
+        h.state_mut().login.selected = Some(id);
+        steps(h, 2);
+        h.state_mut().login.pin = pin.into();
+        h.get_by_label("Entrar").click();
+        steps(h, 4);
+        assert_eq!(h.state().user_id, Some(id), "{}", h.state().login.error);
+    };
+    enter(&mut h, 2, "739154");
+    assert!(!h.state().login.offer_recovery, "Recepción no lo necesita");
+    enter(&mut h, 1, "olvidada9");
+    assert!(h.state().login.offer_recovery);
+    h.get_by_label("Más tarde").click();
+    steps(&mut h, 3);
+    assert!(!h.state().login.offer_recovery);
+    enter(&mut h, 1, "olvidada9");
+    assert!(!h.state().login.offer_recovery, "no insiste cada vez que se bloquea la pantalla");
+    // y lo puede crear cuando quiera en Usuarios
+    crate::screens::config::open(h.state_mut(), crate::screens::config::CfgTab::Usuarios);
+    h.state_mut().login.edit_user = Some(1);
+    steps(&mut h, 3);
+    h.get_by_label("Crear código de recuperación").click();
+    steps(&mut h, 3);
+    assert!(h.state().login.recovery_code.is_some());
+}
+
+/// El caso que nos escribieron: «Ahora no» dejaba a Dirección con la inicial
+/// sin decirlo. Ahora lo dice al cerrar, en la entrada y en «he olvidado».
+#[test]
+fn staying_with_the_initial_password_is_said_clearly() {
+    let mut h = harness();
+    h.state_mut().login.selected = Some(1);
+    steps(&mut h, 2);
+    h.get_by_label_contains("todavía tiene la contraseña inicial");
+    h.event(egui::Event::Text("0000".into()));
+    h.step();
+    h.key_press(egui::Key::Enter);
+    steps(&mut h, 5);
+    h.get_by_label("Ahora no").click();
+    steps(&mut h, 3);
+    let toast = h.state().toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(toast.contains("sigue siendo la inicial"), "{toast}");
+    h.state_mut().user_id = None;
+    steps(&mut h, 3);
+    h.get_by_label("¿Ha olvidado la contraseña?").click();
+    steps(&mut h, 3);
+    h.get_by_label_contains("Pruebe primero con 0000");
+    // en un portátil (1366 × 768) los pasos enteros caben sin desplazarse
+    h.set_size(egui::vec2(1366.0, 768.0));
+    steps(&mut h, 3);
+    let last = h.get_by_label_contains("No reinstale el programa").rect();
+    assert!(last.bottom() < 768.0, "se corta en un portátil: {last:?}");
+    // con la orden de este ordenador, para copiarla
+    h.get_by_label_contains("--restablecer-direccion");
+    // Recepción: se la asigna Dirección
+    h.get_by_label("← Volver a la contraseña").click();
+    steps(&mut h, 3);
+    h.state_mut().db.set_pin(2, "739154").unwrap();
+    h.state_mut().login.selected = Some(2);
+    steps(&mut h, 3);
+    assert!(h.query_by_label_contains("todavía tiene la contraseña inicial").is_none());
+    h.get_by_label("¿Ha olvidado la contraseña?").click();
+    steps(&mut h, 3);
+    h.get_by_label_contains("Pida a Dirección");
+}
+
+/// Los pasos para restablecer Dirección sin el código, según el ordenador.
+#[test]
+fn the_reset_steps_are_the_ones_of_this_computer() {
+    use crate::screens::login::reset_steps;
+    let exe = std::path::Path::new("/opt/Mi clínica/veodardental");
+    let (steps, order) = reset_steps(None, exe);
+    assert_eq!(order.as_deref(), Some("\"/opt/Mi clínica/veodardental\" --restablecer-direccion"));
+    assert!(steps.iter().any(|s| s.contains("Cierre VeodarDental")) && !steps.iter().any(|s| s.contains("--parar-servidor")), "{steps:?}");
+    // este ordenador es el servidor: sigue en marcha aunque se cierre la ventana
+    let (steps, order) = reset_steps(Some("127.0.0.1:8443"), exe);
+    assert!(order.is_some() && steps.iter().any(|s| s.contains("--parar-servidor")), "{steps:?}");
+    // un puesto: aquí no hay nada que restablecer
+    let (steps, order) = reset_steps(Some("192.168.1.10:8443"), exe);
+    assert!(order.is_none() && steps.concat().contains("servidor de la clínica"), "{steps:?}");
+}
+
+/// Si los datos no se pueden guardar, no se enseña un código que no valdría.
+#[test]
+fn no_recovery_code_is_shown_when_it_cannot_be_saved() {
+    let mut h = harness();
+    let a = h.state_mut();
+    a.db.set_pin(1, "olvidada9").unwrap();
+    a.user_id = Some(1);
+    a.save_error = Some("disco lleno".into());
+    assert!(a.new_recovery_code().unwrap_err().contains("disco lleno"));
+    assert!(a.db.user(1).unwrap().recovery_hash.is_empty());
+}
+
 /// Una cita nueva con «Repetir cada semana» crea la serie al guardar.
 #[test]
 fn weekly_repeat_creates_series() {

@@ -3,7 +3,9 @@
 Para el día a día de recepción y de los profesionales. Entre «» va lo que se ve en pantalla.
 
 ## Entrar
-- Elija su usuario y escriba su código. Si lo tiene activado, escriba también el código del móvil.
+- Elija su usuario y escriba su contraseña. Si lo tiene activado, escriba también el código del móvil.
+- La primera vez la contraseña es 0000 y el programa le pide otra: escríbala dos veces y pulse «Guardar».
+- **Si la olvida:** pídale otra a Dirección. Si es Dirección quien la ha olvidado, «¿Ha olvidado la contraseña?» en la entrada, con su «Código de recuperación». Sin el código, vea el final de `docs/instalacion.md`.
 - El programa se bloquea solo tras 15 minutos sin usarlo.
 
 ## Recepción

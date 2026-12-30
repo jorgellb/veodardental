@@ -26,18 +26,54 @@ pub struct LoginState {
     pub previous: String,
     /// Activación del código del móvil en curso: (usuario, clave nueva, código escrito).
     pub enroll: Option<(u32, String, String)>,
+    /// Aviso que no es un error (contraseña restablecida).
+    pub notice: String,
+    /// «¿Ha olvidado la contraseña?» abierto.
+    pub forgot: bool,
+    /// Dentro de él, ha perdido también el código: los pasos para restablecerla.
+    pub no_code: bool,
+    /// Código de recuperación escrito en la entrada.
+    pub rec_code: String,
+    /// Código de recuperación recién creado, para apuntarlo, y quién había
+    /// entrado (nadie: en la pantalla de entrada). Solo lo ve quien lo creó.
+    pub recovery_code: Option<(Option<u32>, String)>,
+    /// Dirección ha entrado y no tiene código de recuperación: se le ofrece,
+    /// una vez cada vez que se abre el programa.
+    pub offer_recovery: bool,
+    pub recovery_offered: bool,
+}
+
+impl LoginState {
+    /// Deja la entrada en la contraseña (al elegir otro usuario o volver atrás).
+    fn back_to_password(&mut self) {
+        self.pin.clear();
+        self.pending_code = None;
+        self.code.clear();
+        self.error.clear();
+        self.notice.clear();
+        self.forgot = false;
+        self.no_code = false;
+        self.rec_code.clear();
+        self.new_pin.clear();
+        self.new_pin2.clear();
+        self.focus_pin = true;
+    }
 }
 
 fn finish_login(app: &mut App, id: u32, time: f64, second_factor: bool) {
     app.user_id = Some(id);
     app.second_factor = second_factor;
-    app.login.pending_code = None;
-    app.login.code.clear();
-    app.login.error.clear();
+    app.login.back_to_password();
     app.last_activity = time;
     app.login.show_change = app.db.user(id).map(|u| u.must_change).unwrap_or(false);
-    app.login.focus_pin = true;
+    app.login.offer_recovery = !app.login.show_change && !app.login.recovery_offered && app.save_error.is_none() && needs_recovery_code(app, id);
+    app.login.recovery_offered |= app.login.offer_recovery;
     local_changed(app);
+}
+
+/// ¿Es de Dirección y no tiene código de recuperación?
+fn needs_recovery_code(app: &App, id: u32) -> bool {
+    app.db.user(id).is_some_and(|u| u.profile == Profile::Direccion && u.recovery_hash.is_empty())
 }
 
 /// Sin servidor, la entrada y los fallos (registro de accesos, cuenta de
@@ -55,6 +91,7 @@ fn try_login(app: &mut App, time: f64) {
         return;
     };
     let pin = std::mem::take(&mut app.login.pin);
+    app.login.notice.clear();
     match app.check_login(id, &pin) {
         Ok(LoginStep::Done) => finish_login(app, id, time, false),
         Ok(LoginStep::NeedCode) => {
@@ -116,11 +153,14 @@ pub fn login_screen(app: &mut App, ui: &mut Ui) {
                                 ui.label(RichText::new(&app.db.config.name).font(mdf(13.0)).color(MUTED()));
                             });
                         });
-                        ui.add_space(26.0);
-                        ui.label(RichText::new("Bienvenido de nuevo").font(crate::theme::df(27.0)).color(HEADING));
-                        ui.add_space(2.0);
-                        ui.label(RichText::new("Elija su usuario e introduzca la contraseña para entrar.").font(mdf(14.0)).color(MUTED()));
-                        ui.add_space(18.0);
+                        ui.add_space(if app.login.forgot { 18.0 } else { 26.0 });
+                        // (con la contraseña olvidada, el sitio es para los pasos: que quepan en un portátil)
+                        if !app.login.forgot {
+                            ui.label(RichText::new("Bienvenido de nuevo").font(crate::theme::df(27.0)).color(HEADING));
+                            ui.add_space(2.0);
+                            ui.label(RichText::new("Elija su usuario e introduzca la contraseña para entrar.").font(mdf(14.0)).color(MUTED()));
+                            ui.add_space(18.0);
+                        }
                         let cols = 3usize;
                         let gap = 10.0;
                         let tile_w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).floor();
@@ -130,17 +170,17 @@ pub fn login_screen(app: &mut App, ui: &mut Ui) {
                                 for u in row {
                                     if user_tile(ui, app, u, tile_w) {
                                         app.login.selected = Some(u.id);
-                                        app.login.pin.clear();
-                                        app.login.pending_code = None;
-                                        app.login.code.clear();
-                                        app.login.error.clear();
-                                        app.login.focus_pin = true;
+                                        app.login.back_to_password();
                                     }
                                 }
                             });
                             ui.add_space(gap - ui.spacing().item_spacing.y);
                         }
                         ui.add_space(14.0);
+                        if app.login.forgot {
+                            forgot_panel(app, ui);
+                            return;
+                        }
                         let who = app.login.selected.and_then(|id| app.db.user(id)).map(|u| u.name.clone()).unwrap_or_default();
                         // segundo paso: el código de 6 cifras de la app del móvil
                         let coding = app.login.pending_code.is_some();
@@ -161,6 +201,10 @@ pub fn login_screen(app: &mut App, ui: &mut Ui) {
                             app.login.focus_pin = false;
                         }
                         let enter = (r.has_focus() || r.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if !app.login.notice.is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(&app.login.notice).font(mdf(13.5)).color(ACCENT_DARK));
+                        }
                         if !app.login.error.is_empty() {
                             ui.add_space(4.0);
                             ui.label(RichText::new(&app.login.error).font(mdf(13.5)).color(DANGER));
@@ -202,24 +246,201 @@ pub fn login_screen(app: &mut App, ui: &mut Ui) {
                         }
                         ui.add_space(14.0);
                         if coding {
-                            if ui.link("← Volver a la contraseña").clicked() {
-                                app.login.pending_code = None;
-                                app.login.code.clear();
-                                app.login.error.clear();
-                                app.login.focus_pin = true;
+                            if ui.link(BACK).clicked() {
+                                app.login.back_to_password();
                             }
                         } else {
-                            ui.horizontal(|ui| {
-                                let (d, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                                ui.painter().circle_filled(d.center(), 3.0, SUBTLE());
-                                ui.label(RichText::new("Contraseña inicial de todos los usuarios: 0000 (se pedirá cambiarla al entrar).").font(mdf(12.5)).color(SUBTLE()));
-                            });
+                            // de este usuario, no de todos: quien cree que ya la cambió ve que no
+                            if app.login.selected.and_then(|id| app.db.user(id)).is_some_and(|u| u.must_change) {
+                                ui.label(RichText::new(format!("{who} todavía tiene la contraseña inicial: 0000, o la que le asignó Dirección. Se pedirá cambiarla al entrar.")).font(mdf(12.5)).color(SUBTLE()));
+                                ui.add_space(4.0);
+                            }
+                            if ui.link("¿Ha olvidado la contraseña?").clicked() {
+                                app.login.back_to_password();
+                                app.login.forgot = true;
+                            }
                         }
                     });
                 },
             );
         });
     });
+    let ctx = ui.ctx().clone();
+    recovery_dialogs(app, &ctx);
+}
+
+const BACK: &str = "← Volver a la contraseña";
+
+/// «¿Ha olvidado la contraseña?»: Dirección pone otra con su código de
+/// recuperación; sin él, y a los demás, se les dice quién puede hacerlo.
+fn forgot_panel(app: &mut App, ui: &mut Ui) {
+    let Some(u) = app.login.selected.and_then(|id| app.db.user(id)).cloned() else {
+        app.login.forgot = false;
+        return;
+    };
+    let text = |ui: &mut Ui, t: &str| {
+        ui.label(RichText::new(t).font(mdf(14.0)).color(TEXT));
+        ui.add_space(8.0);
+    };
+    if ui.link(BACK).clicked() {
+        app.login.back_to_password();
+        return;
+    }
+    ui.add_space(8.0);
+    ui.label(RichText::new(format!("{} ha olvidado la contraseña", u.name)).font(sbf(16.0)).color(HEADING));
+    ui.add_space(6.0);
+    if u.profile != Profile::Direccion {
+        text(ui, "Pida a Dirección que le asigne otra: Configuración › Usuarios › «Asignar contraseña». Tendrá que cambiarla al entrar.");
+    } else if u.recovery_hash.is_empty() {
+        if u.must_change {
+            text(ui, "Este usuario todavía no ha elegido su contraseña. Pruebe primero con 0000, la inicial.");
+        }
+        text(ui, "No tiene código de recuperación: la contraseña se restablece con una orden.");
+        reset_help(app, ui);
+    } else if app.login.no_code {
+        reset_help(app, ui);
+        if ui.link("Tengo el código").clicked() {
+            app.login.no_code = false;
+        }
+    } else {
+        text(ui, "Escriba el código de recuperación que apuntó al crearlo y elija otra contraseña.");
+        let field = |ui: &mut Ui, label: &str, edit: egui::TextEdit<'_>| {
+            let l = ui.label(RichText::new(label).font(mdf(13.0)).color(MUTED()));
+            ui.add_sized([ui.available_width(), 40.0], edit.font(sbf(16.0)).margin(vec2(12.0, 9.0))).labelled_by(l.id);
+            ui.add_space(4.0);
+        };
+        field(ui, "Código de recuperación", egui::TextEdit::singleline(&mut app.login.rec_code).id_salt("rec_code").char_limit(40).hint_text("XXXX-XXXX-XXXX-XXXX"));
+        field(ui, "Nueva contraseña", egui::TextEdit::singleline(&mut app.login.new_pin).id_salt("rec_new").password(true));
+        field(ui, "Repita la nueva contraseña", egui::TextEdit::singleline(&mut app.login.new_pin2).id_salt("rec_new2").password(true));
+        if !app.login.error.is_empty() {
+            ui.label(RichText::new(&app.login.error).font(mdf(13.5)).color(DANGER));
+        }
+        ui.add_space(8.0);
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        // con el código nuevo ya en pantalla, Intro no lo repite
+        if (primary(ui, "Cambiar la contraseña").clicked() || enter) && app.login.recovery_code.is_none() {
+            if app.login.new_pin != app.login.new_pin2 {
+                app.login.error = "Las contraseñas no coinciden.".into();
+            } else {
+                let (code, new) = (app.login.rec_code.clone(), app.login.new_pin.clone());
+                match app.recover_password(u.id, &code, &new) {
+                    Ok(next) => {
+                        app.login.back_to_password();
+                        app.login.notice = "Contraseña cambiada: entre con la nueva.".into();
+                        app.login.recovery_code = Some((None, next));
+                    }
+                    Err(e) => {
+                        app.login.error = e;
+                        local_changed(app);
+                    }
+                }
+            }
+        }
+        ui.add_space(10.0);
+        if ui.link("No tengo el código").clicked() {
+            app.login.no_code = true;
+            app.login.error.clear();
+        }
+    }
+}
+
+/// Cómo se restablece Dirección sin el código: los pasos y, si los datos están
+/// en este ordenador, la orden. `server`: el del puesto, si trabaja en red.
+pub fn reset_steps(server: Option<&str>, exe: &std::path::Path) -> (Vec<String>, Option<String>) {
+    if server.is_some_and(|s| !crate::server::is_local(s)) {
+        return (vec!["Se hace en el servidor de la clínica, no en este ordenador: abra allí VeodarDental y pulse «¿Ha olvidado la contraseña?».".into()], None);
+    }
+    let mut steps = vec!["Copie la orden de abajo.".to_string(), "Cierre VeodarDental.".into()];
+    let run = if cfg!(windows) { "Pulse las teclas Windows y R, pegue la orden y pulse Aceptar." } else { "Abra una terminal, pegue la orden y pulse Intro." };
+    if server.is_some() {
+        steps.push("Este ordenador es el servidor de la clínica: párelo con esa misma orden, cambiando --restablecer-direccion por --parar-servidor.".into());
+    }
+    steps.push(run.into());
+    steps.push("Entre en Dirección con 0000 y elija otra contraseña.".into());
+    (steps, Some(format!("\"{}\" --restablecer-direccion", exe.display())))
+}
+
+fn reset_help(app: &mut App, ui: &mut Ui) {
+    // en un AppImage, el fichero que se abrió (lo de dentro está en una carpeta temporal)
+    let exe = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "veodardental".into());
+    let (steps, order) = reset_steps(app.remote.as_ref().map(|r| r.address()), &exe);
+    for (i, s) in steps.iter().enumerate() {
+        let n = if steps.len() > 1 { format!("{}. ", i + 1) } else { String::new() };
+        ui.label(RichText::new(format!("{n}{s}")).font(mdf(14.0)).color(TEXT));
+        ui.add_space(2.0);
+    }
+    ui.add_space(6.0);
+    if let Some(order) = order {
+        egui::Frame::new().fill(ROW_ALT).stroke(Stroke::new(1.0, HAIRLINE())).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(&order).monospace().size(13.0).color(HEADING));
+        });
+        ui.add_space(6.0);
+        if secondary(ui, "Copiar la orden").clicked() {
+            ui.ctx().copy_text(order);
+            app.notify("Orden copiada.");
+        }
+        ui.add_space(6.0);
+    }
+    ui.label(RichText::new("No reinstale el programa ni borre nada: los datos de la clínica siguen ahí.").font(mdf(14.0)).color(TEXT));
+    ui.add_space(8.0);
+}
+
+/// El código de recuperación recién creado, para apuntarlo, y el aviso a
+/// Dirección de que no tiene.
+pub fn recovery_dialogs(app: &mut App, ctx: &egui::Context) {
+    if app.login.show_change {
+        return;
+    }
+    if let Some((who, code)) = app.login.recovery_code.clone() {
+        // con la pantalla bloqueada, o si ha entrado otro, no se enseña
+        if who != app.user_id {
+            return;
+        }
+        crate::theme::modal("reccode").show(ctx, |ui| {
+            ui.set_width(440.0);
+            title(ui, "Código de recuperación", "Si Dirección olvida la contraseña, con este código podrá elegir otra desde la pantalla de entrada.");
+            ui.add_space(6.0);
+            egui::Frame::new().fill(ACCENT_SOFT).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(16, 14)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.vertical_centered(|ui| ui.label(RichText::new(&code).monospace().size(23.0).color(HEADING)));
+            });
+            ui.add_space(8.0);
+            ui.label(RichText::new("Apúntelo en papel y guárdelo fuera de este ordenador, donde solo llegue Dirección. No se volverá a mostrar, y sirve una sola vez: al usarlo se le dará otro.").color(TEXT));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if primary(ui, "Ya lo he apuntado").clicked() {
+                    app.login.recovery_code = None;
+                }
+                if secondary(ui, "Copiar").clicked() {
+                    ui.ctx().copy_text(code.clone());
+                }
+            });
+        });
+    } else if app.login.offer_recovery && app.user_id.is_some() {
+        crate::theme::modal("recoffer").show(ctx, |ui| {
+            ui.set_width(440.0);
+            title(ui, "Dirección no tiene código de recuperación", "Si olvida la contraseña, nadie de la clínica podrá asignarle otra. Con el código podrá elegir una nueva desde la pantalla de entrada.");
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if primary(ui, "Crear el código").clicked() {
+                    app.login.offer_recovery = false;
+                    create_recovery_code(app);
+                }
+                if secondary(ui, "Más tarde").clicked() {
+                    app.login.offer_recovery = false;
+                    app.notify("Puede crearlo cuando quiera en Configuración › Usuarios.");
+                }
+            });
+        });
+    }
+}
+
+fn create_recovery_code(app: &mut App) {
+    match app.new_recovery_code() {
+        Ok(code) => app.login.recovery_code = Some((app.user_id, code)),
+        Err(e) => app.warn(format!("No se ha creado el código de recuperación. {e}")),
+    }
 }
 
 /// Tarjeta de un usuario en la pantalla de acceso: avatar con iniciales,
@@ -290,8 +511,10 @@ pub fn change_pin_dialog(app: &mut App, ctx: &egui::Context) {
             ui.label(RichText::new(&app.login.error).color(DANGER));
         }
         ui.add_space(8.0);
+        // Intro también guarda: si no, parece guardada y no lo está
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter)) && !app.login.new_pin2.is_empty();
         ui.horizontal(|ui| {
-            if primary(ui, "Guardar").clicked() {
+            if primary(ui, "Guardar").clicked() || enter {
                 if app.login.new_pin != app.login.new_pin2 {
                     app.login.error = "Las contraseñas no coinciden.".into();
                 } else {
@@ -304,6 +527,10 @@ pub fn change_pin_dialog(app: &mut App, ctx: &egui::Context) {
                             app.login.new_pin.clear();
                             app.login.new_pin2.clear();
                             app.notify("Contraseña cambiada.");
+                            // Dirección sale de aquí con cómo recuperarla
+                            if needs_recovery_code(app, uid) {
+                                create_recovery_code(app);
+                            }
                         }
                         Err(e) => app.login.error = e,
                     }
@@ -312,6 +539,12 @@ pub fn change_pin_dialog(app: &mut App, ctx: &egui::Context) {
             if ui.button(if must { "Ahora no" } else { "Cancelar" }).clicked() {
                 app.login.show_change = false;
                 app.login.error.clear();
+                app.login.old_pin.clear();
+                app.login.new_pin.clear();
+                app.login.new_pin2.clear();
+                if must {
+                    app.warn("La contraseña no se ha cambiado: sigue siendo la inicial (0000, o la que le asignó Dirección).");
+                }
             }
         });
     });
@@ -413,6 +646,7 @@ pub fn users_admin(app: &mut App, ui: &mut Ui) {
             ui.separator();
             let mut reset = false;
             let (mut totp_on, mut totp_off) = (false, false);
+            let mut new_code = false;
             if let Some(u) = app.db.users.iter_mut().find(|u| u.id == id) {
                 let before = serde_json::to_string(u).unwrap_or_default();
                 ui.horizontal(|ui| {
@@ -488,6 +722,19 @@ pub fn users_admin(app: &mut App, ui: &mut Ui) {
                         }
                     }
                 });
+                // contraseña olvidada: Dirección la cambia con su código (a los demás se la asigna ella)
+                if u.profile == Profile::Direccion {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Código de recuperación").family(sb()));
+                        let has = !u.recovery_hash.is_empty();
+                        pill(ui, if has { "Creado" } else { "Sin crear" }, if has { OK } else { WARN });
+                        if Some(u.id) != me {
+                            muted(ui, "Lo crea este usuario cuando entra.");
+                        } else if ui.button(if has { "Crear otro código" } else { "Crear código de recuperación" }).on_hover_text("Para elegir otra contraseña desde la pantalla de entrada si la olvida. El anterior deja de valer.").clicked() {
+                            new_code = true;
+                        }
+                    });
+                }
                 let perms: Vec<&str> = [
                     (Perm::Economia, "cobros y presupuestos"),
                     (Perm::Caja, "caja"),
@@ -505,6 +752,9 @@ pub fn users_admin(app: &mut App, ui: &mut Ui) {
                 if serde_json::to_string(u).unwrap_or_default() != before {
                     app.dirty = true;
                 }
+            }
+            if new_code {
+                create_recovery_code(app);
             }
             if totp_off {
                 app.login.enroll = None;

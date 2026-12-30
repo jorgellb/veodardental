@@ -153,6 +153,23 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    // Dirección sin contraseña ni código de recuperación
+    let mut reset = None;
+    if let Some(i) = args.iter().position(|a| a == "--restablecer-direccion") {
+        let r = local::reset_director_cli(args.get(i + 1).map(|s| s.as_str()).filter(|s| !s.starts_with("--")));
+        match r {
+            // en Windows el programa no escribe en la consola: se abre y lo dice en la entrada
+            r if cfg!(windows) => reset = Some(r),
+            Ok(m) => {
+                println!("{m}");
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1)
+            }
+        }
+    }
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     if args.iter().any(|a| a == "--servidor") {
         let port = match value("--puerto").map(|p| p.parse::<u16>()) {
@@ -296,6 +313,11 @@ fn main() -> eframe::Result<()> {
             let mut a = app::App::new(cc, shot, screen, patient, tab);
             if login_flag {
                 a.user_id = None;
+            }
+            match reset {
+                Some(Ok(m)) => a.login.notice = m,
+                Some(Err(e)) => a.login.error = e,
+                None => {}
             }
             if let Some(u) = arg("--user") {
                 a.user_id = a.db.users.iter().find(|x| model::fold(&x.name).starts_with(&model::fold(&u))).map(|x| x.id);
@@ -448,6 +470,27 @@ fn main() -> eframe::Result<()> {
                     c.hours = Some(nav);
                 }
                 a.lists.collab_sel = Some(2);
+            }
+            // contraseña olvidada: «--recuperar» abre «¿Ha olvidado la contraseña?» de
+            // Dirección; «--recuperar inicial», sin haberla cambiado nunca;
+            // «--recuperar codigo», el código que se da al crearlo
+            if shot_mode
+                && let Some(i) = std::env::args().position(|x| x == "--recuperar")
+                && let Some(id) = a.db.users.iter().find(|u| u.profile == users::Profile::Direccion).map(|u| u.id)
+            {
+                let mode = std::env::args().nth(i + 1).unwrap_or_default();
+                if mode == "codigo" {
+                    a.user_id = Some(id);
+                    a.login.recovery_code = Some((a.user_id, "7K2M-9XQ4-PD3T-V8HB".into()));
+                } else {
+                    if mode != "inicial" {
+                        let _ = a.db.set_pin(id, "captura-4821");
+                        let _ = a.db.new_recovery_code(id);
+                    }
+                    a.user_id = None;
+                    a.login.selected = Some(id);
+                    a.login.forgot = true;
+                }
             }
             // código del móvil: «--doble-factor» abre su activación para la Dra. Ruiz;
             // «--doble-factor entrar», el segundo paso de la pantalla de acceso

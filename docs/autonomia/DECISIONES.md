@@ -290,3 +290,15 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 - Después, también con su permiso, se ha quitado de los 36 commits de `main`, anteriores a este encargo. `ade418b` es hoy `69e33dc`, con el mismo contenido. La rama cuelga de ella y sus identificadores han vuelto a cambiar. Los documentos citan los nuevos, salvo dos sitios: el encargo (`VEODARDENTAL_GOAL.md`, que no se modifica) y el texto de su requisito en `TAREAS.json`, que cita `ade418b` tal cual. Copias locales: `respaldo/main-dental-con-coautores` y `respaldo/fases-0-6-antes-de-limpiar-main`.
 - Con su permiso expreso, `main` y la rama se suben a un repositorio privado de GitHub (`jorgellb/veodardental`). El objetivo es lanzar el flujo «Instaladores» y probar en Windows y macOS (B-24). No se fusiona ni se publica ninguna versión.
 
+## D-32 Dirección recupera la contraseña con un código o desde el ordenador de los datos
+**Contexto.** Una clínica escribió que Dirección no reconocía su contraseña y no tenía forma de cambiarla. Lo más probable es que siguiera con la inicial, porque «Ahora no» la dejaba así sin decirlo. A los demás usuarios les asigna otra Dirección, pero a Dirección nadie.
+
+**Decisión:**
+- Al elegir su contraseña, Dirección recibe un código de recuperación de 80 bits al azar. Solo se guarda su huella (PBKDF2, como la contraseña). Sirve una vez y da el siguiente.
+- El código no salta el código del móvil, y no reactiva a un usuario desactivado.
+- Los fallos con el código no bloquean: con 80 bits no hace falta, y así nadie deja a Dirección sin recuperación a base de fallar. En red cuentan para el límite de 30 entradas por minuto y ordenador, y se apuntan en el registro de accesos.
+- Sin el código, `--restablecer-direccion` en el ordenador que guarda los datos, con el programa cerrado. No hay ninguna vía por red para hacerlo.
+- La pantalla de entrada enseña esa orden. No abre nada nuevo: quien puede ejecutarla ya puede leer y cambiar los ficheros de datos. Queda apuntada en el registro de accesos.
+- No cambia la versión de los datos: los campos nuevos son opcionales. Un programa anterior que guarde esos datos pierde el código, y hay que crear otro.
+
+**Consecuencia:** quien use la sesión del sistema del ordenador de los datos puede restablecer Dirección. La guía de instalación pide protegerla con contraseña.

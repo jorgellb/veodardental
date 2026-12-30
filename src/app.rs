@@ -929,6 +929,50 @@ impl App {
         Ok(())
     }
 
+    /// Código de recuperación nuevo para quien ha entrado (Dirección). Solo se
+    /// devuelve si ya está guardado: uno sin guardar no valdría.
+    pub fn new_recovery_code(&mut self) -> Result<String, String> {
+        let id = self.user_id.ok_or("Entre antes con su usuario.")?;
+        if let Some(r) = self.remote.clone() {
+            let code = r.new_recovery_code()?;
+            self.sync_with_server();
+            return Ok(code);
+        }
+        self.save_user_now(id, |db| db.new_recovery_code(id))
+    }
+
+    /// Dirección ha olvidado la contraseña: pone otra con su código de
+    /// recuperación. Devuelve el código siguiente.
+    pub fn recover_password(&mut self, id: u32, code: &str, new: &str) -> Result<String, String> {
+        if let Some(r) = self.remote.clone() {
+            let next = r.recover(id, code, new);
+            self.refresh_users();
+            return next;
+        }
+        self.save_user_now(id, |db| db.recover(id, code, new))
+    }
+
+    /// Un cambio en el acceso de un usuario que tiene que quedar en el disco
+    /// antes de seguir; si no se puede guardar, el usuario queda como estaba.
+    fn save_user_now<T>(&mut self, id: u32, f: impl FnOnce(&mut Db) -> Result<T, String>) -> Result<T, String> {
+        if let Some(e) = &self.save_error {
+            return Err(format!("Ahora no se puede guardar: {e}"));
+        }
+        let before = self.db.user(id).cloned();
+        let out = f(&mut self.db);
+        self.changed();
+        if out.is_ok() && self.persist {
+            if let Err(e) = self.save_now() {
+                if let (Some(u), Some(b)) = (self.db.users.iter_mut().find(|u| u.id == id), before) {
+                    *u = b;
+                }
+                return Err(format!("No se ha podido guardar: {e}"));
+            }
+            self.dirty = false;
+        }
+        out
+    }
+
     /// Activa el código del móvil de un usuario (comprobando un código de la app).
     pub fn enable_user_totp(&mut self, id: u32, secret: &str, code: &str) -> Result<(), String> {
         if let Some(r) = self.remote.clone() {
@@ -2195,6 +2239,7 @@ impl eframe::App for App {
         screens::comunicaciones::outbox_tick(self, &ctx);
         screens::campanas::tick(self);
         screens::login::change_pin_dialog(self, &ctx);
+        screens::login::recovery_dialogs(self, &ctx);
         self.toast(&ctx);
         self.poll_shared(time);
         self.autosave(time);
