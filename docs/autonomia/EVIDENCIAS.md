@@ -2483,6 +2483,7 @@ Pedido: recorrer todo el programa en busca de mejoras antes de publicar. Se hizo
   - En la pizarra a pantalla completa no se puede pasar de iniciales a nombres.
   - Los CSV de facturas, cobros y pacientes no pueden llevar fórmulas, tampoco entre comillas.
 - **Ensayos con el programa compilado**, en carpetas aisladas y en Linux: recuperación de la contraseña de Dirección, servidor en la nube y «Hacer de este ordenador el servidor» (con el puerto ocupado, sin poder guardar el ajuste y cuando sale bien).
+- **Publicación parada en el AppImage** (ejecución 52810341693, sin publicar nada): la herramienta que lo crea se descarga siempre en su última versión, y la nueva exige que `AppRun` lo pueda ejecutar cualquiera; `cargo-packager` lo deja con permiso 764. `tools/paquetes_linux.sh` lo prepara antes con 755 y comprueba su huella. Reproducido y corregido en Linux con descargas limpias; el AppImage creado arranca con `--comprobar`.
 - **Pendiente de validar por un odontólogo:** las familias de medicamentos de `finance::rx_warnings`.
 - **Sin probar:** el cierre con el disco lleno de verdad; y nada de esto en Windows ni en macOS.
 - **Batería:**

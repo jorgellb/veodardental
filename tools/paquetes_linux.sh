@@ -18,6 +18,19 @@ if [ ! -x "$bin" ]; then
 fi
 mkdir -p dist
 
+# AppRun arranca el AppImage. cargo-packager lo descarga con permiso 764, y la
+# herramienta que crea el AppImage exige que lo pueda ejecutar cualquiera. Si ya
+# está no lo descarga: se deja aquí con el permiso bueno y fijado por su huella.
+appimage_tools="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
+apprun="$appimage_tools/AppRun-x86_64"
+mkdir -p "$appimage_tools"
+if [ ! -f "$apprun" ]; then
+  curl -fsSL --retry 3 -o "$apprun.nuevo" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+  mv "$apprun.nuevo" "$apprun"
+fi
+echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $apprun" | sha256sum -c -
+chmod 755 "$apprun"
+
 # .deb, AppImage y lo que necesita el paquete de Arch (PKGBUILD y su .tar.gz)
 cargo packager --release --formats deb,appimage,pacman
 # .rpm
