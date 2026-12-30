@@ -203,7 +203,7 @@ fn copy_row(app: &mut App, ui: &mut Ui, label: &str, text: &str) {
         lab(ui, 210.0, RichText::new(label).color(MUTED()));
         let w = (ui.available_width() - 100.0).max(200.0);
         lab(ui, w, RichText::new(text).family(sb())).on_hover_text(text);
-        if ui.small_button("Copiar").clicked() {
+        if crate::theme::small(ui, "Copiar").clicked() {
             ui.ctx().copy_text(text.to_string());
             app.notify("Copiado.");
         }
@@ -341,12 +341,12 @@ fn gateway_form(app: &mut App, ui: &mut Ui) {
     let f = &mut app.wa.form;
     ui.horizontal_wrapped(|ui| {
         ui.label("Pausa entre mensajes: de");
-        ui.add(egui::DragValue::new(&mut f.gw_min_pause).range(0..=600).suffix(" s"));
+        ui.add(crate::theme::number(&mut f.gw_min_pause).range(0..=600).suffix(" s"));
         ui.label("a");
-        ui.add(egui::DragValue::new(&mut f.gw_max_pause).range(0..=900).suffix(" s"));
+        ui.add(crate::theme::number(&mut f.gw_max_pause).range(0..=900).suffix(" s"));
         ui.add_space(12.0);
         ui.label("Máximo al día:");
-        ui.add(egui::DragValue::new(&mut f.gw_daily_max).range(1..=1000).suffix(" mensajes"));
+        ui.add(crate::theme::number(&mut f.gw_daily_max).range(1..=1000).suffix(" mensajes"));
     });
     ui.checkbox(&mut f.gw_lan, "La pasarela está en Docker o en otro ordenador (recibir sus avisos desde la red local)");
 }
@@ -398,11 +398,11 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             let f = &mut app.wa.form;
             ui.horizontal_wrapped(|ui| {
                 ui.label("Enviar");
-                ui.add(egui::DragValue::new(&mut f.days_before).range(1..=3));
+                ui.add(crate::theme::number(&mut f.days_before).range(1..=3));
                 ui.label("día(s) laborable(s) antes de la cita, entre las");
-                ui.add(egui::DragValue::new(&mut f.from_hour).range(6..=22).suffix(" h"));
+                ui.add(crate::theme::number(&mut f.from_hour).range(6..=22).suffix(" h"));
                 ui.label("y las");
-                ui.add(egui::DragValue::new(&mut f.until_hour).range(7..=23).suffix(" h"));
+                ui.add(crate::theme::number(&mut f.until_hour).range(7..=23).suffix(" h"));
             });
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut f.auto_reply, "Contestar «gracias» automáticamente");
@@ -582,14 +582,14 @@ pub fn log_tab(app: &mut App, ui: &mut Ui) {
                 lab(ui, 110.0 * s, RichText::new(m.sent_at.map(|d| d.format("%d/%m %H:%M").to_string()).unwrap_or_default()).color(MUTED()));
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if !live && (m.state.waiting() || m.state == WaState::Respuesta) {
-                    if ui.small_button("Simular «Sí»").on_hover_text("Ver qué pasa si el paciente confirma").clicked() {
+                    if crate::theme::small(ui, "Simular «Sí»").on_hover_text("Ver qué pasa si el paciente confirma").clicked() {
                         act = Some((m.id, Some(true)));
                     }
-                    if ui.small_button("Simular «No»").on_hover_text("Ver qué pasa si el paciente no puede venir").clicked() {
+                    if crate::theme::small(ui, "Simular «No»").on_hover_text("Ver qué pasa si el paciente no puede venir").clicked() {
                         act = Some((m.id, Some(false)));
                     }
                 }
-                if live && m.state == WaState::Fallido && ui.small_button("Reintentar").clicked() {
+                if live && m.state == WaState::Fallido && crate::theme::small(ui, "Reintentar").clicked() {
                     retry = Some(m.id);
                 }
             });

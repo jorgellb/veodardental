@@ -272,7 +272,7 @@ fn agents_card(app: &mut App, ui: &mut Ui, ctx: &egui::Context) {
                                 ui.label(RichText::new(format!("{} · {}", a.provider.label(), a.model)).font(mdf(12.3)).color(MUTED()));
                             });
                             right_aligned(ui, |ui| {
-                                if ui.small_button("Editar").clicked() {
+                                if crate::theme::small(ui, "Editar").clicked() {
                                     action = Some((a.id, if editing { "close" } else { "edit" }));
                                 }
                                 let busy = testing.contains(&a.id);
@@ -345,11 +345,11 @@ fn agents_card(app: &mut App, ui: &mut Ui, ctx: &egui::Context) {
             let cfg = &mut app.db.ia;
             ui.horizontal(|ui| {
                 ui.label("Esperar cada respuesta hasta");
-                ui.add(egui::DragValue::new(&mut cfg.timeout_secs).range(20..=300).suffix(" s"));
+                ui.add(crate::theme::number(&mut cfg.timeout_secs).range(20..=300).suffix(" s"));
             });
             ui.horizontal(|ui| {
                 ui.label("Análisis de pago como máximo al mes");
-                ui.add(egui::DragValue::new(&mut cfg.max_paid_month).range(0..=10_000)).on_hover_text("Pasado el máximo, los agentes de pago no se consultan hasta el mes siguiente (0: ninguno). Los gratuitos no cuentan.");
+                ui.add(crate::theme::number(&mut cfg.max_paid_month).range(0..=10_000)).on_hover_text("Pasado el máximo, los agentes de pago no se consultan hasta el mes siguiente (0: ninguno). Los gratuitos no cuentan.");
             });
             ui.checkbox(&mut cfg.send_age, "Enviar la edad del paciente (ayuda a distinguir la dentición temporal)");
             ui.label(RichText::new("Indicaciones para todos los análisis (opcional)").font(mdf(12.8)).color(MUTED()));
@@ -776,7 +776,7 @@ fn report_view(app: &mut App, ui: &mut Ui, r: &IaReport, img: &PatientImage) {
         right_aligned(ui, |ui| {
             // solo un borrador gratuito sin usar: lo revisado o usado es la constancia
             // de dónde salió, y lo de pago cuenta en el límite del mes
-            if crate::ia::protect_report(r, None, None).is_none() && ui.small_button("Borrar este análisis").clicked() {
+            if crate::ia::protect_report(r, None, None).is_none() && crate::theme::small(ui, "Borrar este análisis").clicked() {
                 delete = true;
             }
         });

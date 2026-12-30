@@ -14,13 +14,25 @@ pub struct DocsState {
     pub new_teeth: String,
     pub strokes: Vec<Vec<[f32; 2]>>,
     pub signer: String,
+    /// El documento al que corresponden el firmante y el trazo de arriba.
+    pub signing: Option<u32>,
     /// Revocación que se está anotando: documento, quién revoca y motivo.
     pub revoke: Option<(u32, String, String)>,
 }
 
 impl Default for DocsState {
     fn default() -> Self {
-        DocsState { selected: None, new_template: 1, new_teeth: String::new(), strokes: vec![], signer: String::new(), revoke: None }
+        DocsState { selected: None, new_template: 1, new_teeth: String::new(), strokes: vec![], signer: String::new(), signing: None, revoke: None }
+    }
+}
+
+impl DocsState {
+    /// El firmante y el trazo son de un documento: con otro, se empieza de cero.
+    pub fn leave(&mut self) {
+        self.strokes.clear();
+        self.signer.clear();
+        self.signing = None;
+        self.revoke = None;
     }
 }
 
@@ -120,6 +132,10 @@ fn draw_strokes(p: &egui::Painter, rect: Rect, strokes: &[Vec<[f32; 2]>], col: C
 }
 
 fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
+    if app.docs.signing != Some(id) {
+        app.docs.leave();
+        app.docs.signing = Some(id);
+    }
     let Some(d) = app.db.documents.iter().find(|d| d.id == id).cloned() else { return };
     let vw = ui.available_width();
     // «papel»
@@ -224,6 +240,7 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
                     let signer = app.docs.signer.clone();
                     match app.db.sign_document(id, &signer, strokes.clone()) {
                         Ok(()) => {
+                            app.docs.leave();
                             app.changed();
                             app.notify("Documento firmado y guardado.");
                         }

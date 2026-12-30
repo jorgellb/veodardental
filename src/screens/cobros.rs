@@ -96,8 +96,8 @@ pub fn pay_dialog(app: &mut App, ctx: &egui::Context, mut d: PayDraft) -> Dialog
         let fixed = matches!(d.kind, PayKind::Cuota(..) | PayKind::Anulacion(_));
         ui.horizontal(|ui| {
             ui.label("Importe");
-            ui.add_enabled(!fixed, egui::DragValue::new(&mut d.amount).range(0.0..=100000.0).speed(1.0).suffix(" €"));
-            if d.kind == PayKind::Cobro && bal > 0.005 && ui.small_button("Todo lo pendiente").clicked() {
+            ui.add_enabled(!fixed, crate::theme::number(&mut d.amount).range(0.0..=100000.0).speed(1.0).min_decimals(2).suffix(" €"));
+            if d.kind == PayKind::Cobro && bal > 0.005 && crate::theme::small(ui, "Todo lo pendiente").clicked() {
                 d.amount = bal;
             }
         });

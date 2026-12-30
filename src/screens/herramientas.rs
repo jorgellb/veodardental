@@ -30,6 +30,8 @@ pub struct ToolsState {
     /// Estado de la segunda copia (cuándo se miró, carpeta, texto, ¿todo bien?).
     pub extra_info: Option<(f64, String, String, bool)>,
     pub board_full: bool,
+    /// Desde cuándo está a pantalla completa.
+    pub board_since: f64,
     pub msg_text: String,
     /// Último ensayo de restauración (y la contraseña, si la copia la pide).
     pub drill: Option<Result<crate::tools::Drill, String>>,
@@ -49,6 +51,12 @@ pub fn backups_panel(app: &mut App, ui: &mut Ui) {
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         section(ui, "Copias de seguridad");
+        // un puesto solo tiene lo que puede ver quien ha entrado: una copia suya no
+        // vale para restaurar, y restaurarla aquí cambiaría los datos de todos
+        if crate::shared::remote_mode() && !crate::server::is_local(&crate::shared::station().server) {
+            muted(ui, "Las copias las hace el servidor de la clínica cada día. Para hacer otra, elegir la carpeta de la segunda copia o restaurar, entre en VeodarDental en el ordenador servidor.");
+            return;
+        }
         muted(
             ui,
             "Se hace una copia automática cada día al abrir el programa. Se guardan todas las de las dos últimas semanas, una por semana de los últimos tres meses y una por mes del último año; de las manuales, las 10 últimas. Elija también una carpeta fuera de este ordenador (disco USB, carpeta en la nube…) para tener una segunda copia por si se estropea el disco.",
@@ -62,6 +70,17 @@ pub fn backups_panel(app: &mut App, ui: &mut Ui) {
             }
         });
         second_copy_status(app, ui);
+        ui.add_space(4.0);
+        let pictures = crate::paths::data().join(crate::brand::DIR).join("imagenes");
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("⚠ Las copias no llevan las radiografías, las fotos ni los ficheros adjuntos: copie también su carpeta.").size(13.5).color(WARN));
+            if small(ui, "Abrir la carpeta de imágenes").on_hover_text(pictures.display().to_string()).clicked() {
+                let _ = std::fs::create_dir_all(&pictures);
+                if let Err(e) = crate::screens::imagenes::open_folder(&pictures) {
+                    app.warn(e);
+                }
+            }
+        });
         ui.add_space(4.0);
         // (la carpeta puede ser larga: la fila se parte)
         ui.horizontal_wrapped(|ui| {
@@ -139,8 +158,14 @@ fn data_encryption_card(app: &mut App, ui: &mut Ui) {
             );
         }
         let mut action: Option<(dc::DataKeys, &str)> = None;
+        // sin tener los datos abiertos, cifrar pondría los de ejemplo en su lugar
+        let closed = app.unopened();
+        if closed {
+            ui.label(RichText::new("Los datos de este ordenador no se han podido abrir: el cifrado no se puede cambiar. Si están cifrados, recupere aquí debajo su clave.").color(WARN));
+        }
         ui.horizontal_wrapped(|ui| {
-            if !k.on() {
+            if closed {
+            } else if !k.on() {
                 if primary(ui, "Cifrar los datos").clicked() {
                     action = k.with_new_key().ok().map(|n| (n, "Datos cifrados"));
                 }
@@ -269,7 +294,7 @@ fn password_card(app: &mut App, ui: &mut Ui) {
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         section(ui, "Contraseña de las copias");
-        if crate::shared::remote_mode() {
+        if crate::shared::remote_mode() && !crate::server::is_local(&crate::shared::station().server) {
             muted(ui, "Este puesto está conectado al servidor de la clínica: las copias las hace el servidor, y la contraseña de las copias se pone en ese ordenador.");
             return;
         }
@@ -417,24 +442,22 @@ fn restore_dialog(app: &mut App, ctx: &egui::Context) {
             }
             Ok(db) => {
                 ui.label(RichText::new(format!("La copia contiene: {}", summary(db))).color(OK));
-                ui.label(RichText::new(format!("Datos actuales: {}", summary(&app.db))).color(MUTED()));
-                ui.add_space(6.0);
-                ui.label(RichText::new("Los datos actuales se sustituirán por los de la copia. Antes se guardará automáticamente una copia de los datos actuales.").color(WARN));
+                if app.unopened() {
+                    ui.label(RichText::new("Los datos de este ordenador no se han podido abrir. La copia pasará a ser los datos de la clínica; los ficheros que no se abren se apartan en su misma carpeta, sin borrarlos.").color(WARN));
+                } else {
+                    ui.label(RichText::new(format!("Datos actuales: {}", summary(&app.db))).color(MUTED()));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Los datos actuales se sustituirán por los de la copia. Antes se guardará automáticamente una copia de los datos actuales.").color(WARN));
+                }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if danger(ui, "Restaurar").clicked() {
-                        match create_backup(&app.db, "antes de restaurar") {
-                            Ok(_) => {
-                                app.db = db.clone();
-                                app.db.audit("Restaurar copia", &path.display().to_string());
-                                app.db.measure(crate::medidas::Kind::Restauracion, 0, 0, true, "");
-                                app.changed();
-                                app.patient = app.db.patients.first().map(|p| p.id);
-                                app.user_id = None; // volver a identificarse con los usuarios de la copia
+                        match app.restore(db.clone(), &path.display().to_string()) {
+                            Ok(()) => {
                                 app.notify("Copia restaurada. Vuelva a entrar con su usuario.");
                                 close = true;
                             }
-                            Err(e) => app.warn(format!("No se restauró: no se pudo guardar antes la copia de seguridad ({e})")),
+                            Err(e) => app.warn(format!("No se restauró: {e}")),
                         }
                     }
                     if ui.button("Cancelar").clicked() {
@@ -492,6 +515,13 @@ pub fn pizarra(app: &mut App, ui: &mut Ui) {
         right_aligned(ui, |ui| {
             if ui.button(if app.tools.board_full { "Salir de pantalla completa" } else { "Pantalla completa (TV)" }).clicked() {
                 app.tools.board_full = !app.tools.board_full;
+                let time = ui.input(|i| i.time);
+                if app.tools.board_full {
+                    app.tools.board_since = time;
+                } else if time - app.tools.board_since > 15.0 * 60.0 {
+                    // en la tele no se bloquea sola: al quitarla, hay que identificarse
+                    app.lock("Fin de la pizarra a pantalla completa");
+                }
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(app.tools.board_full));
             }
             if !app.tools.board_full && ui.button("Volver a la agenda").clicked() {
@@ -658,7 +688,7 @@ fn opt_num(ui: &mut Ui, label: &str, v: &mut Option<u32>, max: u32) {
         *v = if on { Some(0) } else { None };
     }
     if let Some(x) = v {
-        ui.add(egui::DragValue::new(x).range(0..=max));
+        ui.add(crate::theme::number(x).range(0..=max));
     }
 }
 
@@ -716,7 +746,7 @@ pub fn consultas(app: &mut App, ui: &mut Ui) {
                 q.min_debt = if on { Some(1.0) } else { None };
             }
             if let Some(d) = &mut q.min_debt {
-                ui.add(egui::DragValue::new(d).range(0.0..=100000.0).suffix(" €"));
+                ui.add(crate::theme::number(d).range(0.0..=100000.0).min_decimals(2).suffix(" €"));
             }
             ui.separator();
             ui.checkbox(&mut q.pending_budget, "Con presupuesto pendiente");
@@ -814,6 +844,7 @@ pub fn consultas(app: &mut App, ui: &mut Ui) {
                         sending: String::new(),
                         sending_since: None,
                         sent_by: String::new(),
+                        about: None,
                     });
                     n += 1;
                 }

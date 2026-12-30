@@ -1524,6 +1524,61 @@ pub fn now() -> NaiveDateTime {
     Local::now().naive_local()
 }
 
+/// Un número tal como se escribe aquí: con coma decimal («45,50»), con punto
+/// («45.50») y con puntos de millar («1.234,56», «1.200»). `None` si no es un
+/// número (o si aún está a medias).
+pub fn parse_number(text: &str) -> Option<f64> {
+    let t: String = text.chars().filter(|c| !c.is_whitespace() && !matches!(c, '€' | '%')).map(|c| if c == '−' { '-' } else { c }).collect();
+    let (sign, t) = match t.strip_prefix('-') {
+        Some(r) => (-1.0, r.to_string()),
+        None => (1.0, t),
+    };
+    if !t.contains(|c: char| c.is_ascii_digit()) || !t.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',')) {
+        return None;
+    }
+    // «1.234.567»: grupos de tres cifras detrás de uno de una a tres
+    let grouped = |s: &str, sep: char| {
+        let mut g = s.split(sep);
+        g.next().is_some_and(|f| (1..=3).contains(&f.len()) && !f.starts_with('0')) && g.all(|x| x.len() == 3)
+    };
+    let plain = match (t.rfind(','), t.rfind('.')) {
+        (Some(c), Some(d)) => {
+            // el último separador es el decimal
+            let (dec, sep) = if c > d { (',', '.') } else { ('.', ',') };
+            let (int, frac) = t.rsplit_once(dec)?;
+            if !grouped(int, sep) {
+                return None;
+            }
+            format!("{}.{frac}", int.replace(sep, ""))
+        }
+        (Some(_), None) => t.replace(',', "."),
+        (None, Some(_)) if grouped(&t, '.') => t.replace('.', ""),
+        _ => t,
+    };
+    plain.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| sign * v)
+}
+
+/// Una fecha tal como se escribe: «03/09/1985», «3-9-1985», «3.9.85». Con dos
+/// cifras, el año más cercano (los cincuenta siguientes son de este siglo); un
+/// año de una o tres cifras es que aún se está escribiendo.
+pub fn parse_day(text: &str) -> Option<NaiveDate> {
+    let parts: Vec<&str> = text.trim().split(['/', '-', '.', ' ']).filter(|p| !p.is_empty()).collect();
+    let [d, m, y] = parts[..] else { return None };
+    if parts.iter().any(|p| !p.chars().all(|c| c.is_ascii_digit())) {
+        return None;
+    }
+    let year: i32 = match (y.len(), y.parse::<i32>().ok()?) {
+        (4, y) if y >= 1800 => y,
+        (2, y) => {
+            let now = today().year();
+            let y = now - now % 100 + y;
+            if y > now + 50 { y - 100 } else { y }
+        }
+        _ => return None,
+    };
+    NaiveDate::from_ymd_opt(year, m.parse().ok()?, d.parse().ok()?)
+}
+
 /// Texto para una celda de un CSV o de un texto que se pega en una hoja de
 /// cálculo: sin separadores ni saltos de línea, y sin que pueda tomarse por
 /// una fórmula (lo que empieza por =, +, -, @ o un tabulador lleva delante un
@@ -1632,11 +1687,16 @@ impl Db {
         // cifrado sin la clave, tocado o sin cifrar cuando se cifra: es un
         // error (nunca «no hay datos»), y no se guarda encima
         let read = crate::datos_cifrados::read_text(&p);
-        if let Err(e) = &read
-            && p.exists()
-            && e.kind() == std::io::ErrorKind::Other
-        {
-            return (Db::sample(today()), Some(format!("No se pudieron abrir los datos de {}: {e}", p.display())));
+        if let Err(e) = &read {
+            // solo «no existe» es no tener datos: sin permiso, con el disco
+            // estropeado o con el fichero dañado, los hay y no se leen
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return (Db::sample(today()), Some(format!("No se pudieron abrir los datos de {}: {e}", p.display())));
+            }
+            let journal = crate::sync::journal_path(&p);
+            if journal.metadata().is_ok_and(|m| m.len() > 0) {
+                return (Db::sample(today()), Some(format!("Falta el fichero de datos {}, pero está su diario de cambios: no se guarda nada encima. Recupere el fichero, o restaure la última copia.", p.display())));
+            }
         }
         if let Ok(txt) = read {
             return match serde_json::from_str::<Db>(&txt) {
@@ -2092,7 +2152,8 @@ impl Db {
         let mut n = 0;
         for r in self.recalls.iter_mut() {
             match (r.state, r.appt_id) {
-                (RecallState::Pendiente, _) => {
+                // también al que ya se llamó y quedó en llamar él
+                (RecallState::Pendiente | RecallState::Contactado, _) => {
                     if let Some((d, id)) = next(r.patient_id, r.date) {
                         r.state = RecallState::Citado;
                         r.appt_id = Some(id);
@@ -2375,6 +2436,9 @@ impl Db {
         if orig.rectified_by.is_some() {
             return Err("Esta factura ya está rectificada.".into());
         }
+        if crate::verifactu::cancelled(self, id) {
+            return Err("Esta factura está anulada: ya no tiene efecto y no hay nada que rectificar.".into());
+        }
         if reason.trim().is_empty() {
             return Err("Indique el motivo de la rectificación.".into());
         }
@@ -2431,10 +2495,29 @@ impl Db {
     /// Nuevo periodontograma: copia el anterior (si lo hay) o empieza en blanco,
     /// marcando como ausentes las piezas extraídas o ausentes del odontograma.
     pub fn new_perio(&mut self, pid: u32, doctor_id: u32) -> u32 {
-        let gone: Vec<u8> = self.entries.iter().filter(|e| e.patient_id == pid && matches!(e.odg, OdgKind::Ausente | OdgKind::Extraccion) && e.state != TxState::Previsto).flat_map(|e| e.teeth.clone()).collect();
-        let prev = self.patient_perio(pid).last().map(|c| c.teeth.clone());
+        let prev = self.patient_perio(pid).last().map(|c| (c.date, c.teeth.clone()));
+        let done = |e: &&MedEntry| e.patient_id == pid && e.state != TxState::Previsto;
+        // con un implante puesto después, la pieza vuelve a tener bolsas que medir
+        let implanted = |t: u8, since: NaiveDate| self.entries.iter().filter(done).any(|e| e.odg == OdgKind::Implante && e.date >= since && e.teeth.contains(&t));
+        // lo de antes del sondaje anterior ya se decidió entonces
+        let since = prev.as_ref().map_or(NaiveDate::MIN, |(d, _)| *d);
+        let gone: Vec<u8> = self
+            .entries
+            .iter()
+            .filter(done)
+            .filter(|e| matches!(e.odg, OdgKind::Ausente | OdgKind::Extraccion) && e.date >= since)
+            .flat_map(|e| e.teeth.iter().map(|t| (*t, e.date)).collect::<Vec<_>>())
+            .filter(|(t, d)| !implanted(*t, *d))
+            .map(|(t, _)| t)
+            .collect();
         let teeth = match prev {
-            Some(t) => t,
+            // las extraídas desde el sondaje anterior ya no tienen bolsas que medir
+            Some((_, mut t)) => {
+                for x in t.iter_mut().filter(|x| gone.contains(&x.tooth)) {
+                    x.missing = true;
+                }
+                t
+            }
             None => {
                 crate::screens::odontograma::UPPER_ADULT.iter().chain(crate::screens::odontograma::LOWER_ADULT.iter()).map(|&t| PerioTooth { tooth: t, depth: [2; 6], recession: [0; 6], missing: gone.contains(&t), ..Default::default() }).collect()
             }

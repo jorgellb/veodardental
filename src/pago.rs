@@ -563,6 +563,10 @@ pub enum Applied {
     Review(String),
 }
 
+fn deposit_concept(a: &Appointment) -> String {
+    format!("Señal de la cita del {} a las {}", fmt_date(a.date), a.start.format("%H:%M"))
+}
+
 impl Db {
     pub fn pay_request(&self, id: u32) -> Option<&PayRequest> {
         self.pay_requests.iter().find(|r| r.id == id)
@@ -603,8 +607,85 @@ impl Db {
                 if amount <= 0 {
                     return Err("La clínica no pide señal (Configuración › Pago por internet).".into());
                 }
-                Ok((pid, amount, format!("Señal de la cita del {} a las {}", fmt_date(a.date), a.start.format("%H:%M"))))
+                Ok((pid, amount, deposit_concept(a)))
             }
+        }
+    }
+
+    /// ¿Ya no hay que pagarlo? Una cuota cobrada en la clínica o enviada al
+    /// banco, o la señal de una cita anulada. (Un presupuesto cerrado puede
+    /// seguir debiéndose: no cuenta.)
+    fn moot(&self, what: PayFor) -> bool {
+        match what {
+            PayFor::Budget(_) => false,
+            PayFor::Installment(..) => self.expected(what).is_err(),
+            // (que la clínica deje de pedir señal no anula las ya pedidas)
+            PayFor::Deposit(aid) => !self.appointments.iter().any(|a| a.id == aid && !a.state.is_cancelled()),
+        }
+    }
+
+    /// Un cobro que sobra: queda para devolver, con su porqué.
+    fn mark_extra(&mut self, idx: usize, twice: bool) {
+        let p = &mut self.pay_requests[idx];
+        p.refund_due = true;
+        p.note = if twice { "Pagado dos veces: devuelva el segundo cobro." } else { "Ya no hacía falta pagarlo (cobrado en la clínica, o cita anulada): devuelva este cobro." }.into();
+    }
+
+    /// Una cita se da para otro día al mismo paciente: su señal y el enlace que
+    /// tiene pasan a la nueva (el viejo decía «anulada», y la señal se perdía).
+    /// La que se retuvo o ya se devolvió se queda donde estaba.
+    pub fn move_to_appointment(&mut self, old: u32, new: u32) {
+        let who = |id: u32| self.appointments.iter().find(|a| a.id == id).and_then(|a| a.patient_id);
+        if who(old).is_none() || who(old) != who(new) {
+            return;
+        }
+        for r in self.pay_requests.iter_mut().filter(|r| r.what == PayFor::Deposit(old)) {
+            let go = match r.state {
+                PayState::Pendiente => true,
+                PayState::Pagado => !r.charges.iter().any(|c| c.refund_uncertain),
+                _ => false,
+            };
+            if go {
+                r.what = PayFor::Deposit(new);
+            }
+        }
+        self.deposit_back(new);
+        if let Some(a) = self.appointments.iter().find(|a| a.id == new) {
+            let concept = deposit_concept(a);
+            for r in self.pay_requests.iter_mut().filter(|r| r.what == PayFor::Deposit(new)) {
+                r.concept = concept.clone();
+            }
+        }
+        for l in self.appt_links.iter_mut().filter(|l| l.appointment_id == old) {
+            l.appointment_id = new;
+            (l.confirmed, l.cancelled) = (None, None);
+        }
+    }
+
+    /// La cita sigue adelante: la señal pagada una vez y sin devolver vuelve a
+    /// contar para ella. Devuelve si ha cambiado algo.
+    fn deposit_back(&mut self, appt_id: u32) -> bool {
+        let mut n = 0;
+        for r in self.pay_requests.iter_mut().filter(|r| r.what == PayFor::Deposit(appt_id)) {
+            let once = r.charges.len() == 1 && r.charges.iter().all(|c| c.refunded == 0 && !c.refund_uncertain);
+            if once && (r.state == PayState::Retenido || (r.state == PayState::Pagado && r.refund_due)) {
+                (r.state, r.refund_due) = (PayState::Pagado, false);
+                r.note.clear();
+                n += 1;
+            }
+        }
+        n > 0
+    }
+
+    /// Tras cambiar la situación de una cita que estaba `was`: qué pasa con su
+    /// señal pagada. Al anularla se devuelve o se conserva; si se recupera,
+    /// vuelve a contar. Devuelve lo decidido, para decirlo.
+    pub fn deposit_follow(&mut self, appt_id: u32, was: ApptState, by_patient: bool, now: NaiveDateTime) -> Option<String> {
+        let st = self.appointments.iter().find(|a| a.id == appt_id)?.state;
+        match (was.is_cancelled(), st.is_cancelled()) {
+            (false, true) => self.deposit_on_cancel(appt_id, by_patient || st == ApptState::NoAcude, now),
+            (true, false) => self.deposit_back(appt_id).then(|| "La señal que pagó vuelve a contar para esta cita.".to_string()),
+            _ => None,
         }
     }
 
@@ -698,11 +779,11 @@ impl Db {
         set(self, n.response, "");
         let method = if n.bizum || a.method == Method::Bizum { Method::Bizum } else { Method::Tarjeta };
         let twice = r.state == PayState::Pagado || !r.charges.is_empty();
+        // mientras pagaba, se cobró en la clínica o se anuló la cita
+        let late = !twice && self.moot(r.what);
         let payment_id = self.charge(idx, &n.order, n.amount, method, &n.auth, now);
-        if twice {
-            let p = &mut self.pay_requests[idx];
-            p.refund_due = true;
-            p.note = "Pagado dos veces: devuelva el segundo cobro.".into();
+        if twice || late {
+            self.mark_extra(idx, twice);
             Ok(Applied::PaidTwice { payment_id })
         } else {
             Ok(Applied::Paid { payment_id })
@@ -715,6 +796,7 @@ impl Db {
         let pid = self.add_payment(r.patient_id, amount as f64 / 100.0, method.label(), &format!("{} · pago por internet, pedido {order}", r.concept));
         if let PayFor::Installment(bid, i) = r.what
             && r.charges.is_empty()
+            && self.expected(r.what).is_ok()
         {
             if let Some(p) = self.payments.iter_mut().find(|p| p.id == pid) {
                 p.installment = Some((bid, i));
@@ -746,14 +828,15 @@ impl Db {
         }
         let amount = self.pay_requests[idx].amount;
         let twice = !self.pay_requests[idx].charges.is_empty();
+        let late = !twice && self.moot(self.pay_requests[idx].what);
         let pid = self.charge(idx, order, amount, a.method, "", now);
-        if twice {
-            self.pay_requests[idx].refund_due = true;
+        if twice || late {
+            self.mark_extra(idx, twice);
         }
         Ok(Some(pid))
     }
 
-    /// Al anular una cita con señal pagada: se devuelve (la anula la clínica,
+    /// Al anular o borrar una cita con señal pagada: se devuelve (la anula la clínica,
     /// o el paciente con la antelación de la política) o se retiene. Devuelve
     /// lo decidido, para avisar.
     pub fn deposit_on_cancel(&mut self, appt_id: u32, by_patient: bool, now: NaiveDateTime) -> Option<String> {
@@ -802,8 +885,10 @@ impl Db {
                     r.refund_due = false;
                 }
                 let (pid, concept) = (r.patient_id, r.concept.clone());
+                // (si la cuota se cobró en la clínica, lo devuelto era de más y sigue pagada)
                 if let PayFor::Installment(bid, i) = self.pay_requests[idx].what
                     && self.pay_requests[idx].paid() <= 0
+                    && self.pay_requests[idx].charges.iter().any(|c| self.payments.iter().any(|p| p.id == c.payment_id && p.installment == Some((bid, i))))
                 {
                     self.set_installment_paid(bid, i, false);
                 }
@@ -872,7 +957,9 @@ pub fn publish_pays(db: &Db, now: NaiveDateTime) -> HashMap<String, PubPay> {
         .map(|r| {
             let policy = matches!(r.what, PayFor::Deposit(_)).then(|| db.config.pay_online.deposit.text());
             let first = db.patient(r.patient_id).map(|p| p.first_name.clone()).unwrap_or_default();
-            (r.token.clone(), PubPay { id: r.id, first_name: first, concept: r.concept.clone(), amount: r.amount, state: r.state, policy, bizum: db.config.pay_online.bizum })
+            // ya cobrado en la clínica, o de una cita anulada: no se deja pagar otra vez
+            let state = if r.state == PayState::Pendiente && db.moot(r.what) { PayState::Anulado } else { r.state };
+            (r.token.clone(), PubPay { id: r.id, first_name: first, concept: r.concept.clone(), amount: r.amount, state, policy, bizum: db.config.pay_online.bizum })
         })
         .collect()
 }
@@ -1161,5 +1248,104 @@ pub(crate) mod tests {
         // sin conexión: no ha salido
         let out = send_refund(&TpvSettings { endpoint: "http://127.0.0.1:9".into(), ..settings() }, "0005aaaaaaaa", 100);
         assert!(matches!(out, RefundOutcome::NotSent(_)), "{out:?}");
+    }
+
+    /// Lo que ya se cobró en la clínica no se deja pagar otra vez por internet;
+    /// si el pago ya estaba en marcha, queda para devolver. Y la señal de una
+    /// cita que se da para otro día pasa a la nueva.
+    #[test]
+    fn a_link_that_is_no_longer_due_is_not_payable() {
+        let (mut db, b, now) = clinic();
+        let bud = db.budgets.iter_mut().find(|x| x.id == b).unwrap();
+        bud.plan = Some(FinancePlan { down_payment: 0.0, installments: 3, first_date: now.date(), every_months: 1, paid: vec![false; 3], exact: true });
+        let id = db.create_pay_request(PayFor::Installment(b, 0), None, now).unwrap();
+        let (token, amount) = db.pay_request(id).map(|r| (r.token.clone(), r.amount)).unwrap();
+        assert_eq!(publish_pays(&db, now)[&token].state, PayState::Pendiente);
+        db.pay_started(&token, "0004bbbbbbbb", Method::Tarjeta, now);
+        db.set_installment_paid(b, 0, true);
+        assert_eq!(publish_pays(&db, now)[&token].state, PayState::Anulado);
+        db.apply_notice(&Notice { order: "0004bbbbbbbb".into(), amount, response: 0, auth: "1".into(), bizum: false }, now).unwrap();
+        assert!(db.pay_request(id).unwrap().refund_due, "se cobró de más");
+        // un presupuesto terminado se puede seguir debiendo
+        let whole = db.create_pay_request(PayFor::Budget(b), None, now).unwrap();
+        let t = db.pay_request(whole).unwrap().token.clone();
+        db.budgets.iter_mut().find(|x| x.id == b).unwrap().state = BudgetState::Cerrado;
+        assert_eq!(publish_pays(&db, now)[&t].state, PayState::Pendiente);
+        // la señal sigue a la cita
+        let mut a = db.appointments.iter().find(|a| a.patient_id.is_some()).unwrap().clone();
+        (a.id, a.date, a.state) = (db.new_id(), now.date() + chrono::Duration::days(3), ApptState::Confirmada);
+        let old = a.id;
+        db.appointments.push(a.clone());
+        let dep = db.create_pay_request(PayFor::Deposit(old), None, now).unwrap();
+        (a.id, a.date) = (db.new_id(), a.date + chrono::Duration::days(7));
+        db.appointments.push(a.clone());
+        db.appointments.iter_mut().find(|x| x.id == old).unwrap().state = ApptState::Reprogramada;
+        db.move_to_appointment(old, a.id);
+        assert_eq!(db.pay_request(dep).unwrap().what, PayFor::Deposit(a.id));
+        let t = db.pay_request(dep).unwrap().token.clone();
+        assert_eq!(publish_pays(&db, now)[&t].state, PayState::Pendiente);
+    }
+
+    /// Un pago por internet que sobraba se devuelve sin tocar la cuota que ya
+    /// se cobró en la clínica; y uno apuntado a mano también dice que sobra.
+    #[test]
+    fn refunding_an_extra_payment_keeps_the_installment_paid() {
+        for by_hand in [false, true] {
+            let (mut db, b, now) = clinic();
+            let bud = db.budgets.iter_mut().find(|x| x.id == b).unwrap();
+            bud.plan = Some(FinancePlan { down_payment: 0.0, installments: 3, first_date: now.date(), every_months: 1, paid: vec![false; 3], exact: true });
+            let id = db.create_pay_request(PayFor::Installment(b, 0), None, now).unwrap();
+            let (token, amount) = db.pay_request(id).map(|r| (r.token.clone(), r.amount)).unwrap();
+            db.pay_started(&token, "0004bbbbbbbb", Method::Tarjeta, now);
+            db.set_installment_paid(b, 0, true);
+            if by_hand {
+                db.settle_by_hand(id, "0004bbbbbbbb", true, now).unwrap();
+            } else {
+                db.apply_notice(&Notice { order: "0004bbbbbbbb".into(), amount, response: 0, auth: "1".into(), bizum: false }, now).unwrap();
+            }
+            assert!(db.pay_request(id).unwrap().refund_due, "a mano: {by_hand}");
+            db.record_refund(id, "0004bbbbbbbb", amount, &RefundOutcome::Done { auth: "2".into() }).unwrap();
+            assert!(db.budgets.iter().find(|x| x.id == b).unwrap().plan.as_ref().unwrap().paid[0], "sigue cobrada en la clínica");
+        }
+    }
+
+    /// La señal acompaña a la cita: si se recupera o se da para otro día vuelve
+    /// a contar, pero no pasa a otro paciente ni se anula al dejar de pedirla.
+    #[test]
+    fn the_deposit_follows_its_appointment() {
+        let (mut db, _, now) = clinic();
+        let mut a = db.appointments.iter().find(|a| a.patient_id.is_some()).unwrap().clone();
+        let start = now + chrono::Duration::hours(5);
+        (a.id, a.date, a.start, a.state) = (db.new_id(), start.date(), start.time(), ApptState::Confirmada);
+        let old = a.id;
+        db.appointments.push(a.clone());
+        let id = db.create_pay_request(PayFor::Deposit(old), None, now).unwrap();
+        let token = db.pay_request(id).unwrap().token.clone();
+        db.config.pay_online.deposit.amount = 0;
+        assert_eq!(publish_pays(&db, now)[&token].state, PayState::Pendiente, "ya estaba pedida");
+        db.pay_started(&token, "0004dddddddd", Method::Tarjeta, now);
+        db.apply_notice(&Notice { order: "0004dddddddd".into(), amount: 3000, response: 0, auth: "1".into(), bizum: false }, now).unwrap();
+        let set = |db: &mut Db, st: ApptState| db.appointments.iter_mut().find(|x| x.id == old).unwrap().state = st;
+        let see = |db: &Db| db.pay_request(id).map(|r| (r.state, r.refund_due)).unwrap();
+        // anula tarde (se conserva) y se arrepiente: cuenta otra vez
+        set(&mut db, ApptState::Anulada);
+        assert!(db.deposit_follow(old, ApptState::Confirmada, true, now).unwrap().contains("conserva"));
+        assert_eq!(see(&db), (PayState::Retenido, false));
+        set(&mut db, ApptState::Confirmada);
+        assert!(db.deposit_follow(old, ApptState::Anulada, true, now).is_some());
+        assert_eq!(see(&db), (PayState::Pagado, false));
+        // la anula la clínica (a devolver) y le da otro día: ya no se devuelve
+        set(&mut db, ApptState::Anulada);
+        assert!(db.deposit_follow(old, ApptState::Confirmada, false, now).unwrap().contains("devolver"));
+        let mut other = a.clone();
+        (other.id, other.patient_id) = (db.new_id(), db.patients.iter().map(|p| p.id).find(|p| Some(*p) != a.patient_id));
+        db.appointments.push(other.clone());
+        db.move_to_appointment(old, other.id);
+        assert_eq!(db.pay_request(id).unwrap().what, PayFor::Deposit(old), "es de otro paciente");
+        (a.id, a.date) = (db.new_id(), a.date + chrono::Duration::days(7));
+        db.appointments.push(a.clone());
+        db.move_to_appointment(old, a.id);
+        assert_eq!((db.pay_request(id).unwrap().what, see(&db)), (PayFor::Deposit(a.id), (PayState::Pagado, false)));
+        assert!(db.pay_request(id).unwrap().concept.contains(&fmt_date(a.date)));
     }
 }

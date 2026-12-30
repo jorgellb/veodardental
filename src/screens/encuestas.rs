@@ -44,7 +44,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
         });
         ui.horizontal(|ui| {
             ui.label("Días sin otra encuesta al mismo paciente");
-            ui.add(egui::DragValue::new(&mut c.min_days).range(7..=365));
+            ui.add(crate::theme::number(&mut c.min_days).range(7..=365));
         });
         if !c.review_url.trim().is_empty() && !c.review_url.trim().starts_with("https://") {
             ui.label(RichText::new("El enlace tiene que empezar por https://").color(WARN));

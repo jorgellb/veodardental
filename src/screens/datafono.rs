@@ -29,7 +29,7 @@ pub struct CardUi {
 }
 
 fn parse_eur(s: &str) -> Option<Cents> {
-    s.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).map(Cents::from_eur)
+    crate::model::parse_number(s).filter(|v| *v > 0.0).map(Cents::from_eur)
 }
 
 fn settings(app: &mut App) -> crate::datafono::Settings {
@@ -190,7 +190,7 @@ fn financing_card(app: &mut App, ui: &mut Ui, pid: u32) {
         ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut app.card.fin_provider).desired_width(160.0).hint_text("Entidad"));
             ui.add(egui::TextEdit::singleline(&mut app.card.fin_amount).desired_width(90.0).hint_text("Importe"));
-            ui.add(egui::DragValue::new(&mut app.card.fin_months).range(1..=120).suffix(" meses"));
+            ui.add(crate::theme::number(&mut app.card.fin_months).range(1..=120).suffix(" meses"));
             if ui.button("Apuntar solicitud").clicked() {
                 let r = match parse_eur(&app.card.fin_amount) {
                     Some(a) => app.db.fin_new(pid, None, &app.card.fin_provider, a, app.card.fin_months, now),

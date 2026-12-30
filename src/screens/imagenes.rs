@@ -795,7 +795,7 @@ pub fn patient_tab(app: &mut App, ui: &mut Ui, pid: u32) {
                 if ui.add(egui::Button::new(RichText::new(format!("{}  {}", kind_icon(k), n))).corner_radius(CornerRadius::same(18))).on_hover_text("Abre el programa del equipo con los datos de este paciente, para una toma nueva").clicked() {
                     launch(app, id, pid, crate::enlaces::Action::Capture);
                 }
-                if view.contains(&id) && ui.small_button("Ver").on_hover_text(format!("Abre las imágenes de este paciente en el programa de {n}")).clicked() {
+                if view.contains(&id) && crate::theme::small(ui, "Ver").on_hover_text(format!("Abre las imágenes de este paciente en el programa de {n}")).clicked() {
                     launch(app, id, pid, crate::enlaces::Action::View);
                 }
             }
@@ -943,9 +943,19 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
     let vw = ui.available_width();
     card(ui, |ui| {
         ui.set_width(vw - 40.0);
-        ui.horizontal(|ui| {
+        // con poco sitio, los botones van debajo del título
+        let tight = vw < 700.0;
+        let head = |ui: &mut Ui| {
             ui.label(RichText::new(img.kind.label()).family(sb()).size(17.0));
             pill(ui, &fmt_date(img.date), INFO);
+        };
+        if tight {
+            ui.horizontal(head);
+        }
+        ui.horizontal(|ui| {
+            if !tight {
+                head(ui);
+            }
             right_aligned(ui, |ui| {
                 if ui.button("Restablecer").clicked() {
                     app.img.adjust = Adjust::default();
@@ -1042,9 +1052,17 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
                     ui.selectable_value(&mut m.kind, k, k.label());
                 }
             });
-            let mut t: String = m.teeth.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(" ");
+            // se guarda lo escrito mientras se escribe: el «1» de «16» aún no es una pieza
+            let key = ui.scope_id().with(("piezas", id));
+            let mut t: String = ui.data(|d| d.get_temp(key)).unwrap_or_else(|| m.teeth.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(" "));
             ui.label(RichText::new("Piezas").color(MUTED()));
-            if ui.add_sized([110.0, 32.0], egui::TextEdit::singleline(&mut t)).changed() {
+            let r = ui.add_sized([110.0, 32.0], egui::TextEdit::singleline(&mut t)).on_hover_text("Números de las piezas (16 21)");
+            if r.has_focus() {
+                ui.data_mut(|d| d.insert_temp(key, t.clone()));
+            } else {
+                ui.data_mut(|d| d.remove::<String>(key));
+            }
+            if r.changed() {
                 m.teeth = t.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse().ok()).filter(|t| crate::screens::pacientes::valid_tooth(*t)).collect();
             }
             ui.label(RichText::new("Notas").color(MUTED()));

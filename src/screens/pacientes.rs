@@ -70,7 +70,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let part = PatTab::ALL.iter().find(|(t, _)| *t == app.pat_tab).map(|(_, n)| *n).unwrap_or("Ficha");
     app.note_access(pid, part);
     history_log(app, ui, pid);
-    ui.add_space(8.0);
+    ui.add_space(crate::theme::dense(8.0, 2.0));
     // las pestañas van en una bandeja (un carril del esmalte, algo más hondo) y
     // la abierta sube como una pieza blanca en relieve
     let track = ui.painter().add(egui::Shape::Noop);
@@ -85,7 +85,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             for (tab, name) in tabs {
                 let name = crate::i18n::t(lang, name);
                 let sel = app.pat_tab == tab;
-                let (rect, resp) = ui.allocate_exact_size(vec2(ui.fonts_mut(|f| f.layout_no_wrap(name.into(), FontId::proportional(fs), TEXT).size().x) + pad, 40.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.fonts_mut(|f| f.layout_no_wrap(name.into(), FontId::proportional(fs), TEXT).size().x) + pad, crate::theme::dense(40.0, 34.0)), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, true, name));
                 let piece = rect.shrink(3.0);
                 if sel {
@@ -102,7 +102,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .response
         .rect;
     ui.painter().set(track, egui::Shape::rect_filled(tabs_rect.expand(3.0), CornerRadius::same(12), crate::theme::SIDEBAR));
-    ui.add_space(8.0);
+    ui.add_space(crate::theme::dense(8.0, 3.0));
     let mut sa = egui::ScrollArea::vertical().id_salt("pat_scroll").auto_shrink([false, false]);
     if let Some(y) = app.lists.scroll_to.take() {
         sa = sa.vertical_scroll_offset(y);
@@ -145,21 +145,23 @@ fn tab_body(app: &mut App, ui: &mut Ui, pid: u32) {
     }
 }
 
+/// Dirección: abre o cierra el registro de accesos a esta historia.
+fn history_button(app: &mut App, ui: &mut Ui, pid: u32) {
+    let open = app.history_view.as_ref().is_some_and(|(p, _)| *p == pid);
+    if crate::theme::small(ui, if open { "Ocultar los accesos" } else { "🔍 Accesos a esta historia" }).on_hover_text("Quién la ha consultado o modificado").clicked() {
+        if open {
+            app.history_view = None;
+        } else {
+            app.load_history_log(pid);
+        }
+    }
+}
+
 /// Dirección: quién ha consultado o modificado esta historia (sin su contenido).
-fn history_log(app: &mut App, ui: &mut Ui, pid: u32) {
+fn history_log(app: &App, ui: &mut Ui, pid: u32) {
     if !app.can(crate::users::Perm::Configuracion) {
         return;
     }
-    let open = app.history_view.as_ref().is_some_and(|(p, _)| *p == pid);
-    ui.horizontal(|ui| {
-        if ui.small_button(if open { "Ocultar los accesos" } else { "🔍 Accesos a esta historia" }).clicked() {
-            if open {
-                app.history_view = None;
-            } else {
-                app.load_history_log(pid);
-            }
-        }
-    });
     let Some((_, r)) = app.history_view.as_ref().filter(|(p, _)| *p == pid) else { return };
     match r {
         Err(e) => {
@@ -254,67 +256,112 @@ fn balance_badge(ui: &mut Ui, bal: f64) {
     });
 }
 
+/// Cabecera de la ficha: quién es, cómo va su cuenta, qué se puede hacer y los
+/// avisos. En una ventana baja, lo mismo en tres líneas: la ficha es donde más
+/// se trabaja, y el sitio es para la pestaña abierta.
 fn header(app: &mut App, ui: &mut Ui, pid: u32) {
     let p = app.db.patient(pid).cloned().unwrap();
     let bal = app.db.patient_balance(pid);
-    let mut go_health = false;
+    let low = crate::theme::compact();
+    let age = p.age(app.today).map(|a| format!("{a} años")).unwrap_or_default();
+    let details = format!("{}  ·  {}  ·  Tarifa: {}  ·  Dr.: {}  ·  📞 {}", age, if p.nif.is_empty() { "sin NIF".into() } else { p.nif.clone() }, app.db.tariff_name(p.tariff_id), app.db.doctor_alias(p.doctor_id), p.mobile);
     card(ui, |ui| {
         ui.set_width(ui.available_width());
-        let narrow = ui.available_width() < 1040.0;
-        ui.horizontal(|ui| {
-            avatar(ui, &p, 56.0);
-            ui.add_space(6.0);
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(p.full_name()).font(crate::theme::df(25.0)).color(HEADING));
-                    pill(ui, &format!("Nº historial {}", p.history_no), INFO);
+        if low {
+            // los botones primero (a la derecha) y el nombre con lo que queda: uno
+            // muy largo acaba en «…» y no los empuja fuera
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 36.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                header_buttons(app, ui, pid);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    avatar(ui, &p, 36.0);
                     if !p.active {
                         pill(ui, "Inactivo", MUTED());
                     }
-                });
-                let age = p.age(app.today).map(|a| format!("{a} años")).unwrap_or_default();
-                muted(ui, format!("{}  ·  {}  ·  Tarifa: {}  ·  Dr.: {}  ·  📞 {}", age, if p.nif.is_empty() { "sin NIF".into() } else { p.nif.clone() }, app.db.tariff_name(p.tariff_id), app.db.doctor_alias(p.doctor_id), p.mobile));
-            });
-            right_aligned(ui, |ui| {
-                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
-                    if !narrow {
-                        ui.horizontal(|ui| header_buttons(app, ui, pid));
-                        ui.add_space(6.0);
-                    }
-                    balance_badge(ui, bal);
+                    let no = format!("Nº {}", p.history_no);
+                    let room = ui.available_width() - 34.0 - 7.5 * no.chars().count() as f32;
+                    ui.scope(|ui| {
+                        ui.set_max_width(room.max(120.0));
+                        crate::theme::line(ui, RichText::new(p.full_name()).font(crate::theme::df(21.0)).color(HEADING));
+                    });
+                    pill(ui, &no, INFO).on_hover_text("Nº de historial");
                 });
             });
-        });
-        // en ventanas estrechas los botones van en su propia fila, para no tapar el nombre
-        if narrow {
-            ui.add_space(4.0);
-            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| header_buttons(app, ui, pid));
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 24.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                balance_badge(ui, bal);
+                if app.can(crate::users::Perm::Configuracion) {
+                    history_button(app, ui, pid);
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    crate::theme::line(ui, RichText::new(&details).color(MUTED()).size(13.8));
+                });
+            });
+        } else {
+            let narrow = ui.available_width() < 1040.0;
+            ui.horizontal(|ui| {
+                avatar(ui, &p, 56.0);
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(p.full_name()).font(crate::theme::df(25.0)).color(HEADING));
+                        pill(ui, &format!("Nº historial {}", p.history_no), INFO);
+                        if !p.active {
+                            pill(ui, "Inactivo", MUTED());
+                        }
+                    });
+                    muted(ui, &details);
+                });
+                right_aligned(ui, |ui| {
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                        if !narrow {
+                            ui.horizontal(|ui| header_buttons(app, ui, pid));
+                            ui.add_space(6.0);
+                        }
+                        balance_badge(ui, bal);
+                    });
+                });
+            });
+            // en ventanas estrechas los botones van en su propia fila, para no tapar el nombre
+            if narrow {
+                ui.add_space(4.0);
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| header_buttons(app, ui, pid));
+            }
         }
-        // avisos clínicos y administrativos, en su propia fila (no se montan sobre el saldo)
-        let any = !p.alerts.is_empty() || !p.allergies.is_empty() || !p.accepts_gdpr || app.db.health_status(pid, app.today).is_some();
-        if any {
-            ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.add_space(68.0);
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                if !p.alerts.is_empty() {
-                    pill(ui, &format!("⚠ {}", p.alerts), DANGER);
-                }
-                if !p.allergies.is_empty() {
-                    pill(ui, &format!("Alergia: {}", p.allergies), DANGER);
-                }
-                if !p.accepts_gdpr {
-                    pill(ui, "Falta firma protección de datos", WARN);
-                }
-                if let Some(s) = app.db.health_status(pid, app.today) {
-                    if !app.can(crate::users::Perm::Clinico) {
-                        // Recepción no abre los cuestionarios: sabe que falta y lo pide
-                        pill(ui, s, WARN).on_hover_text("Pídale que lo rellene con el enlace de su cita, por internet, o en el gabinete.");
-                    } else if pill(ui, s, WARN).on_hover_text("Abrir el cuestionario de salud").interact(egui::Sense::click()).clicked() {
-                        go_health = true;
-                    }
-                }
-            });
+        notices(app, ui, &p, if low { 0.0 } else { 68.0 });
+    });
+}
+
+/// Avisos clínicos y administrativos de la cabecera, en su propia fila (no se
+/// montan sobre el saldo), y el registro de accesos a la historia.
+fn notices(app: &mut App, ui: &mut Ui, p: &Patient, indent: f32) {
+    let health = app.db.health_status(p.id, app.today);
+    let log = app.can(crate::users::Perm::Configuracion) && !crate::theme::compact();
+    if p.alerts.is_empty() && p.allergies.is_empty() && p.accepts_gdpr && health.is_none() && !log {
+        return;
+    }
+    let mut go_health = false;
+    ui.add_space(crate::theme::dense(2.0, 0.0));
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(indent);
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        if !p.alerts.is_empty() {
+            pill(ui, &format!("⚠ {}", p.alerts), DANGER);
+        }
+        if !p.allergies.is_empty() {
+            pill(ui, &format!("Alergia: {}", p.allergies), DANGER);
+        }
+        if !p.accepts_gdpr {
+            pill(ui, "Falta firma protección de datos", WARN);
+        }
+        if let Some(s) = health {
+            if !app.can(crate::users::Perm::Clinico) {
+                // Recepción no abre los cuestionarios: sabe que falta y lo pide
+                pill(ui, s, WARN).on_hover_text("Pídale que lo rellene con el enlace de su cita, por internet, o en el gabinete.");
+            } else if pill(ui, s, WARN).on_hover_text("Abrir el cuestionario de salud").interact(egui::Sense::click()).clicked() {
+                go_health = true;
+            }
+        }
+        if log {
+            history_button(app, ui, p.id);
         }
     });
     if go_health {
@@ -504,6 +551,7 @@ fn entries_table(app: &mut App, ui: &mut Ui, es: &[MedEntry], actions: bool) {
         app.db.realize_entry(id, app.today, 0);
         app.changed();
         app.notify("Tratamiento realizado: se ha cargado en la cuenta del paciente.");
+        crate::screens::odontograma::warn_untraced(app, id);
     }
     if let Some(id) = delete {
         crate::screens::ask_delete_entry(app, id);
@@ -710,6 +758,12 @@ fn filiacion(app: &mut App, ui: &mut Ui, pid: u32) {
     crate::screens::derechos::panel(app, ui, pid);
 }
 
+/// Nadie nace mañana: «40» en alguien nacido en 1940 no es 2040.
+fn born(d: NaiveDate) -> NaiveDate {
+    use chrono::Datelike;
+    if d > crate::model::today() { d.with_year(d.year() - 100).unwrap_or(d) } else { d }
+}
+
 pub fn patient_form(ui: &mut Ui, p: &mut Patient, tariffs: &[(u32, String)], docs: &[(u32, String)]) {
     ui.columns(2, |cols| {
         card(&mut cols[0], |ui| {
@@ -723,9 +777,24 @@ pub fn patient_form(ui: &mut Ui, p: &mut Patient, tariffs: &[(u32, String)], doc
                 field(ui, "NIF / NIE", &mut p.nif, 120.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Fecha de nacimiento").size(13.5).color(MUTED()));
-                    let mut d = p.birth.unwrap_or_else(|| NaiveDate::from_ymd_opt(1990, 1, 1).unwrap());
-                    if crate::screens::date_picker(ui, "birth", &mut d) {
-                        p.birth = Some(d);
+                    match p.birth {
+                        Some(mut d) => {
+                            if crate::screens::date_picker(ui, &format!("birth{}", p.id), &mut d) {
+                                p.birth = Some(born(d));
+                            }
+                        }
+                        // sin fecha no se enseña ninguna: «01/01/1990» parecía la suya
+                        None => {
+                            let key = ui.scope_id().with(("nacimiento", p.id));
+                            let mut t: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+                            let r = ui.add_sized([150.0, 34.0], egui::TextEdit::singleline(&mut t).hint_text("dd/mm/aaaa"));
+                            let day = crate::model::parse_day(&t);
+                            if r.lost_focus() && day.is_some() {
+                                p.birth = day.map(born);
+                                t.clear();
+                            }
+                            ui.data_mut(|d| d.insert_temp(key, t));
+                        }
                     }
                 });
                 ui.vertical(|ui| {
@@ -792,7 +861,7 @@ pub fn patient_form(ui: &mut Ui, p: &mut Patient, tariffs: &[(u32, String)], doc
                 });
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Descuento %").size(13.5).color(MUTED()));
-                    ui.add(egui::DragValue::new(&mut p.discount_pct).range(0.0..=100.0).speed(0.5));
+                    ui.add(crate::theme::quantity(&mut p.discount_pct).range(0.0..=100.0).speed(0.5));
                 });
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Estado").size(13.5).color(MUTED()));
@@ -993,7 +1062,9 @@ fn cuenta(app: &mut App, ui: &mut Ui, pid: u32) {
             });
         });
         // Movimientos: cargos y abonos con saldo acumulado (y el cobro, para anularlo).
-        let mut movs: Vec<(chrono::NaiveDateTime, String, f64, f64, Option<u32>)> = vec![];
+        /// Cuándo, concepto, debe, haber y, si es un cobro, cuál y si se puede anular.
+        type Mov = (chrono::NaiveDateTime, String, f64, f64, Option<(u32, bool)>);
+        let mut movs: Vec<Mov> = vec![];
         for e in app.db.entries.iter().filter(|e| e.patient_id == pid && e.state == TxState::Realizado) {
             let teeth: Vec<String> = e.teeth.iter().map(|t| t.to_string()).collect();
             movs.push((e.date.and_hms_opt(0, 0, 0).unwrap(), format!("{} {}", e.description, teeth.join("-")), e.amount(), 0.0, None));
@@ -1003,14 +1074,14 @@ fn cuenta(app: &mut App, ui: &mut Ui, pid: u32) {
         let cashier = app.can(crate::users::Perm::Caja);
         for p in app.db.payments.iter().filter(|p| p.patient_id == pid) {
             let gone = if cancelled.contains(&p.id) { " (anulado)" } else { "" };
-            let can_cancel = cashier && p.amount > 0.0 && p.cancels.is_none() && !cancelled.contains(&p.id) && p.method != "Domiciliación";
-            movs.push((p.date, format!("{} {} · {} · {}{gone}", if p.amount < 0.0 { "Abono" } else { "Cobro" }, p.receipt_no, p.method, p.concept), 0.0, p.amount, can_cancel.then_some(p.id)));
+            let can_cancel = cashier && p.amount > 0.0 && p.cancels.is_none() && !cancelled.contains(&p.id) && p.method != "Domiciliación" && app.db.refunded_elsewhere(p.id).is_none();
+            movs.push((p.date, format!("{} {} · {} · {}{gone}", if p.amount < 0.0 { "Abono" } else { "Cobro" }, p.receipt_no, p.method, p.concept), 0.0, p.amount, Some((p.id, can_cancel))));
         }
         movs.sort_by_key(|m| m.0);
         let tbl = Table::new("acc", vec![("Fecha", 100.0), ("Concepto", 420.0), ("Debe", 110.0), ("Haber", 110.0), ("Saldo", 110.0)]);
         tbl.header(ui);
         let mut bal = 0.0;
-        let mut cancel = None;
+        let (mut cancel, mut print) = (None, None);
         for (i, (d, c, de, ha, pay)) in movs.iter().enumerate() {
             bal += de - ha;
             // las devoluciones y anulaciones van en negativo en el haber
@@ -1026,9 +1097,17 @@ fn cuenta(app: &mut App, ui: &mut Ui, pid: u32) {
                     cellc(money(bal), if bal > 0.005 { DANGER } else { TEXT }),
                 ],
             );
-            if let Some(id) = pay {
+            if let Some((id, can_cancel)) = pay {
+                let r = r.on_hover_text("Pulse para imprimir el recibo");
+                if r.clicked() {
+                    print = Some(*id);
+                }
                 r.context_menu(|ui| {
-                    if ui.button("✖ Anular este cobro…").clicked() {
+                    if ui.button("🖨 Imprimir el recibo").clicked() {
+                        print = Some(*id);
+                        ui.close();
+                    }
+                    if *can_cancel && ui.button("✖ Anular este cobro…").clicked() {
                         cancel = Some(*id);
                         ui.close();
                     }
@@ -1038,7 +1117,15 @@ fn cuenta(app: &mut App, ui: &mut Ui, pid: u32) {
         if movs.is_empty() {
             empty_state(ui, "Sin movimientos");
         } else if cashier {
-            muted(ui, "Clic derecho en un cobro para anularlo (si se registró por error; los de otro día o de una caja cerrada, solo Dirección).");
+            muted(ui, "Pulse un cobro para imprimir su recibo. Con el botón derecho se anula, si se registró por error (los de otro día o de una caja cerrada, solo Dirección).");
+        } else {
+            muted(ui, "Pulse un cobro para imprimir su recibo.");
+        }
+        if let Some(id) = print {
+            match crate::screens::centros::print_receipt(app, ui.ctx(), id) {
+                Ok(_) => app.notify("Recibo abierto para imprimir."),
+                Err(e) => app.warn(format!("No se pudo abrir el recibo: {e}")),
+            }
         }
         if let Some(d) = cancel.and_then(|id| cobros::PayDraft::cancel(app, id)) {
             app.dialog = Dialog::Payment(d);
@@ -1076,7 +1163,7 @@ fn cuenta(app: &mut App, ui: &mut Ui, pid: u32) {
                             } else if let Some(rid) = app.db.installment_remittance(bid, i) {
                                 ui.label(RichText::new(format!("En remesa #{rid}")).size(13.5).color(INFO))
                                     .on_hover_text("Se ha enviado al banco para cobrarla por domiciliación. Si el banco la devuelve, regístrelo en Remesas SEPA y se podrá cobrar aquí.");
-                            } else if ui.small_button("Cobrar").clicked() {
+                            } else if crate::theme::small(ui, "Cobrar").clicked() {
                                 pay_idx = Some(i);
                             }
                         });

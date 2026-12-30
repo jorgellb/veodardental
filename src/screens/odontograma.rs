@@ -24,13 +24,15 @@ pub struct OdgState {
     /// Ver la boca tal y como estaba en esta fecha (None = hoy).
     pub until: Option<NaiveDate>,
     pub doctor: u32,
+    /// Para qué usuario se ha elegido ese profesional.
+    pub doctor_for: Option<u32>,
     /// Aspecto oscuro tipo radiografía (por defecto, claro).
     pub dark: bool,
 }
 
 impl Default for OdgState {
     fn default() -> Self {
-        Self { tool: OdgKind::Obturacion, code: "0301".into(), state: TxState::Previsto, child: false, faces: [false, false, true, false, false], selected_tooth: None, bridge_start: None, until: None, doctor: 1, dark: false }
+        Self { tool: OdgKind::Obturacion, code: "0301".into(), state: TxState::Previsto, child: false, faces: [false, false, true, false, false], selected_tooth: None, bridge_start: None, until: None, doctor: 1, doctor_for: None, dark: false }
     }
 }
 
@@ -197,6 +199,11 @@ fn options_card(app: &mut App, ui: &mut Ui) {
 pub fn show(app: &mut App, ui: &mut Ui, pid: u32) {
     let today = app.today;
     let until = app.odg.until;
+    // a nombre de quien ha entrado; si no es un profesional, del que lleva al paciente
+    if app.odg.doctor_for.is_none() || app.odg.doctor_for != app.user_id {
+        app.odg.doctor_for = app.user_id;
+        app.odg.doctor = app.user_id.and_then(|u| app.db.user(u)).and_then(|u| u.doctor_id).or_else(|| app.db.patient(pid).map(|p| p.doctor_id)).unwrap_or(1);
+    }
     let entries: Vec<MedEntry> = app.db.entries.iter().filter(|e| e.patient_id == pid && until.map(|d| e.date <= d).unwrap_or(true)).filter(|e| until.is_none() || e.state != TxState::Previsto).cloned().collect();
     let refs: Vec<&MedEntry> = entries.iter().collect();
     let views = build_views(&refs);
@@ -206,7 +213,7 @@ pub fn show(app: &mut App, ui: &mut Ui, pid: u32) {
     let side_w = if avail < 1050.0 { 310.0 } else { 340.0 };
     let draw_w = (avail - side_w - 16.0).max(540.0);
     // con poco ancho, la navegación por visitas baja a su propia fila
-    let narrow = draw_w < 760.0;
+    let narrow = draw_w < 690.0;
     let mut click = None;
     let mut dates: Vec<NaiveDate> = app.db.entries.iter().filter(|e| e.patient_id == pid).map(|e| e.date).collect();
     dates.sort();
@@ -231,7 +238,7 @@ pub fn show(app: &mut App, ui: &mut Ui, pid: u32) {
                         ui.label(RichText::new(weekday_es(d)).font(crate::theme::sbf(14.5)).color(sk.text));
                         ui.label(RichText::new(format!("{} {}", month_es(chrono::Datelike::month(&d)), chrono::Datelike::year(&d))).font(crate::theme::mdf(12.5)).color(sk.muted));
                     });
-                    ui.add_space(12.0);
+                    ui.add_space(crate::theme::dense(12.0, 4.0));
                     let (lbl, col) = match app.odg.until {
                         Some(_) => ("Evolución · visita anterior", WARN),
                         None => ("Estado actual de la boca", OK),
@@ -323,24 +330,29 @@ pub fn show(app: &mut App, ui: &mut Ui, pid: u32) {
 
 /// Botones para recorrer la evolución por visitas (en un diseño de derecha a izquierda).
 fn visit_nav(app: &mut App, ui: &mut Ui, dates: &[NaiveDate], sk: &Skin) {
+    // junto a la fecha, en un portátil, más estrechos: así no gastan otra fila
+    let w = if ui.available_width() < 220.0 { 30.0 } else { 36.0 };
+    if w < 36.0 {
+        ui.spacing_mut().item_spacing.x = 5.0;
+    }
     let idx = app.odg.until.and_then(|d| dates.iter().position(|x| *x == d));
-    if nav_button(ui, false, true, "Estado actual", sk).clicked() {
+    if nav_button(ui, w, false, true, "Estado actual", sk).clicked() {
         app.odg.until = None;
     }
-    if nav_button(ui, false, false, "Visita siguiente", sk).clicked() {
+    if nav_button(ui, w, false, false, "Visita siguiente", sk).clicked() {
         app.odg.until = match idx {
             Some(i) if i + 1 < dates.len() => dates.get(i + 1).copied(),
             _ => None,
         };
     }
-    if nav_button(ui, true, false, "Visita anterior", sk).clicked() {
+    if nav_button(ui, w, true, false, "Visita anterior", sk).clicked() {
         app.odg.until = match idx {
             Some(0) => dates.first().copied(),
             Some(i) => dates.get(i - 1).copied(),
             None => dates.last().copied(),
         };
     }
-    if nav_button(ui, true, true, "Primera visita", sk).clicked() {
+    if nav_button(ui, w, true, true, "Primera visita", sk).clicked() {
         app.odg.until = dates.first().copied();
     }
 }
@@ -451,13 +463,13 @@ fn side_panel(app: &mut App, ui: &mut Ui, pid: u32, entries: &[MedEntry]) {
                             muted(ui, format!("{} · {}{} · {}", fmt_date(e.date), e.state.label(), f, money(e.amount())));
                         });
                         right_aligned(ui, |ui| {
-                            if ui.small_button("✖").on_hover_text("Borrar").clicked() {
+                            if crate::theme::small(ui, "✖").on_hover_text("Borrar").clicked() {
                                 delete = Some(e.id);
                             }
-                            if e.state == TxState::Previsto && ui.small_button("✔").on_hover_text("Marcar como realizado hoy").clicked() {
+                            if e.state == TxState::Previsto && crate::theme::small(ui, "✔").on_hover_text("Marcar como realizado hoy").clicked() {
                                 realize = Some(e.id);
                             }
-                            if e.state == TxState::Realizado && e.invoice_id.is_none() && !e.settled_elsewhere && ui.small_button("↶").on_hover_text("Volver a previsto (se marcó por error)").clicked() {
+                            if e.state == TxState::Realizado && e.invoice_id.is_none() && !e.settled_elsewhere && crate::theme::small(ui, "↶").on_hover_text("Volver a previsto (se marcó por error)").clicked() {
                                 undo = Some(e.id);
                             }
                         });
@@ -478,10 +490,11 @@ fn side_panel(app: &mut App, ui: &mut Ui, pid: u32, entries: &[MedEntry]) {
                 if let Some(id) = realize
                     && crate::screens::alertas::allow(app, pid, app.db.entries.iter().find(|e| e.id == id).map(|e| e.odg).unwrap_or(OdgKind::Ninguno))
                 {
-                    let doc = app.odg.doctor;
-                    app.db.realize_entry(id, app.today, doc);
+                    // de quien lo tenía previsto (0: no se cambia)
+                    app.db.realize_entry(id, app.today, 0);
                     app.changed();
                     app.notify("Tratamiento realizado y cargado en la cuenta del paciente.");
+                    warn_untraced(app, id);
                 }
                 if let Some(id) = delete {
                     crate::screens::ask_delete_entry(app, id);
@@ -536,4 +549,13 @@ fn side_panel(app: &mut App, ui: &mut Ui, pid: u32, entries: &[MedEntry]) {
             }
         });
     });
+}
+
+/// Tras realizar un tratamiento: si puso un implante (o algo con lote) y no se
+/// sabe de qué lote, lo dice en el momento, con la caja todavía delante.
+pub fn warn_untraced(app: &mut App, entry: u32) {
+    let v = app.db.untraced_products(entry);
+    if !v.is_empty() {
+        app.warn(format!("Falta el lote de «{}»: apúntelo en el Historial del paciente.", v.join("», «")));
+    }
 }

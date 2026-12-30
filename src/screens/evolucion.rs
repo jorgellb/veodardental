@@ -38,6 +38,13 @@ pub fn card_for(app: &mut App, ui: &mut Ui, pid: u32) {
         return;
     }
     poll(app);
+    // la nota abierta en otra ficha no estorba en esta
+    let unconfirmed = |app: &App| app.db.evo_notes.iter().filter(|n| n.patient_id == pid && !n.is_confirmed()).cloned().collect::<Vec<_>>();
+    let waiting = unconfirmed(app);
+    let mine = app.evo.draft.is_some_and(|id| waiting.iter().any(|n| n.id == id));
+    if app.evo.draft.is_some() && !mine && app.evo.job.is_none() {
+        app.evo = EvoUi::default();
+    }
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -54,6 +61,19 @@ pub fn card_for(app: &mut App, ui: &mut Ui, pid: u32) {
         if let Some(id) = app.evo.draft.filter(|id| app.db.evo_notes.iter().any(|n| n.id == *id && n.patient_id == pid && !n.is_confirmed())) {
             editor(app, ui, id);
             ui.separator();
+        }
+        // las que se quedaron a medias (se cerró el programa, o se pasó a otra
+        // ficha): si no se ven, lo escrito se da por perdido
+        let open = app.evo.draft;
+        for n in waiting.iter().filter(|n| Some(n.id) != open) {
+            ui.horizontal_wrapped(|ui| {
+                pill(ui, "Sin confirmar", WARN);
+                let start: String = n.text.chars().take(60).collect();
+                ui.label(RichText::new(format!("{} · {}", n.created.format("%d/%m/%Y %H:%M"), if start.trim().is_empty() { "nota vacía" } else { start.trim() })).size(13.5));
+                if app.evo.draft.is_none() && small(ui, "Seguir con esta nota").clicked() {
+                    app.evo = EvoUi { draft: Some(n.id), ..Default::default() };
+                }
+            });
         }
         let mut notes: Vec<crate::evolucion::EvoNote> = app.db.evo_notes.iter().filter(|n| n.patient_id == pid && n.is_confirmed()).cloned().collect();
         notes.sort_by_key(|n| std::cmp::Reverse(n.confirmed.as_ref().map(|c| c.0)));
@@ -72,7 +92,7 @@ pub fn card_for(app: &mut App, ui: &mut Ui, pid: u32) {
                 if let Some(c) = n.corrects {
                     pill(ui, &format!("Corrige la nota #{c}"), WARN);
                 }
-                if app.evo.draft.is_none() && ui.small_button("Corregir").on_hover_text("Una nota confirmada no se cambia: se escribe una corrección que la cita").clicked() {
+                if app.evo.draft.is_none() && crate::theme::small(ui, "Corregir").on_hover_text("Una nota confirmada no se cambia: se escribe una corrección que la cita").clicked() {
                     match app.db.evo_correct(n.id, now()) {
                         Ok(d) => {
                             app.evo = EvoUi { draft: Some(d), ..Default::default() };
@@ -136,7 +156,7 @@ fn editor(app: &mut App, ui: &mut Ui, id: u32) {
         for t in &templates {
             // primero las de los tratamientos de hoy
             let hit = today.iter().find(|(_, k, _)| t.kinds.contains(k));
-            if ui.small_button(if hit.is_some() { format!("★ {}", t.name) } else { t.name.clone() }).clicked() {
+            if crate::theme::small(ui, if hit.is_some() { format!("★ {}", t.name) } else { t.name.clone() }).clicked() {
                 let text = crate::evolucion::fill_template(t, hit.map(|h| h.2.as_slice()).unwrap_or(&[]));
                 let joined = if n.text.trim().is_empty() { text } else { format!("{}\n{text}", n.text) };
                 let p = Provenance { origin: Origin::Plantilla, detail: t.name.clone(), at: now(), source_hash: String::new() };

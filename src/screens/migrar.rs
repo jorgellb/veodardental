@@ -271,7 +271,7 @@ fn sheet_row(app: &mut App, ui: &mut Ui, ctx: &egui::Context, (i, e, w): (usize,
                 if ui.selectable_label(m.open == Some(i), "Columnas").clicked() {
                     m.open = if m.open == Some(i) { None } else { Some(i) };
                 }
-                if ui.small_button("✖").on_hover_text("Quitar esta hoja").clicked() {
+                if crate::theme::small(ui, "✖").on_hover_text("Quitar esta hoja").clicked() {
                     m.tables[i] = None;
                     *dirty = true;
                 }

@@ -218,7 +218,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                 lab(ui, 150.0, RichText::new(label).color(MUTED()));
                 let w = (ui.available_width() - 100.0).max(220.0);
                 lab(ui, w, RichText::new(&text).family(sb())).on_hover_text(&text);
-                if ui.small_button("Copiar").clicked() {
+                if crate::theme::small(ui, "Copiar").clicked() {
                     ui.ctx().copy_text(text.clone());
                     app.notify("Copiado: péguelo en el programa de teléfono.");
                 }

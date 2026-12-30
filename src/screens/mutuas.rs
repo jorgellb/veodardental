@@ -154,16 +154,40 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     }
                 }
                 if c.pending() > 0.0 {
-                    if ui.button("✔ Cobrada").on_hover_text("La compañía ha pagado todo lo pendiente").clicked()
-                        && let Err(e) = app.chain_op(crate::app::ChainOp::ClaimPaid { claim: c.id, amount: crate::cents::Cents::from_eur(c.pending()).0 })
-                    {
-                        app.warn(e);
+                    if ui.button("✔ Cobro…").on_hover_text("La compañía ha pagado (todo o una parte)").clicked() {
+                        app.lists.claim_pay = Some((c.id, c.pending()));
                     }
                     if c.paid == 0.0 && ui.button("Anular").on_hover_text("Los actos vuelven a quedar pendientes").clicked() {
                         del = Some(c.id);
                     }
                 }
             });
+        }
+        if let Some((id, mut amount)) = app.lists.claim_pay {
+            ui.add_space(8.0);
+            let c = list.iter().find(|c| c.id == id).filter(|c| c.pending() > 0.0);
+            let mut done = c.is_none();
+            if let Some(c) = c {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("Cobro de la liquidación {}", c.number)).family(sb()));
+                    ui.label("Importe ingresado");
+                    ui.add(crate::theme::number(&mut amount).range(0.01..=c.pending()).speed(1.0).min_decimals(2).suffix(" €"));
+                    muted(ui, format!("de {} pendientes", money(c.pending())));
+                    if primary(ui, "✔ Apuntar el cobro").clicked() {
+                        match app.chain_op(crate::app::ChainOp::ClaimPaid { claim: id, amount: crate::cents::Cents::from_eur(amount).0 }) {
+                            Ok(_) => {
+                                app.notify(format!("Cobro de {} apuntado en la liquidación {}.", money(amount), c.number));
+                                done = true;
+                            }
+                            Err(e) => app.warn(e),
+                        }
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        done = true;
+                    }
+                });
+            }
+            app.lists.claim_pay = (!done).then_some((id, amount));
         }
         if let Some(id) = del {
             let reason = format!("Anulada por {}", app.db.config.current_user);

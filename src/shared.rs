@@ -341,7 +341,9 @@ pub fn save_synced_as<R>(db: &mut Db, base: &mut Value, path: &Path, who: &str, 
     }
     let disk: Option<Value> = match std::fs::read_to_string(path) {
         Ok(t) => Some(serde_json::from_str(&t).map_err(|e| format!("El fichero de datos compartido está dañado: {e}"))?),
-        Err(_) => None,
+        // (solo «no existe» es empezar de cero: lo que no se puede leer no se pisa)
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("No se puede leer el fichero de datos {}: {e}", path.display())),
     };
     // cada ordenador, su número de puesto: de él salen los identificadores y
     // los recibos (sin él, o con el de otro, dos puestos sacarían los mismos)
@@ -1106,5 +1108,20 @@ mod big_clinic_timings {
         st.close(&db).unwrap();
         println!("ahora · al cerrar (fichero completo): {:?}", t.elapsed());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Un fichero que está pero no se puede leer (cifrado, sin permiso) no es
+    /// «no hay fichero»: no se escribe encima.
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_replaced() {
+        let dir = std::env::temp_dir().join(format!("ds_ilegible_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clinica.json");
+        let bytes = [0xff, 0xfe, 0x00, 0xc3, 0x28];
+        std::fs::write(&path, bytes).unwrap();
+        let mut db = Db::sample(crate::model::today());
+        assert!(save_synced_as(&mut db, &mut Value::Null, &path, "PC", |_| ()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

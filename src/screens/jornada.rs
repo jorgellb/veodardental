@@ -25,23 +25,26 @@ impl JornadaState {
     }
 }
 
-/// Inicio: fichar (lo de hoy de quien ha entrado).
+/// Inicio: fichar (lo de hoy de quien ha entrado). En una línea: es un gesto
+/// de dos veces al día, y el sitio de arriba es para las citas.
 pub fn punch_card(app: &mut App, ui: &mut Ui) {
     let Some(me) = app.user_id else { return };
     card(ui, |ui| {
         ui.set_width(ui.available_width());
-        section(ui, "Registro de jornada");
         let mine: Vec<crate::jornada::Punch> = app.db.punches_for(me, false).into_iter().cloned().collect();
         let today = effective(&mine, me, app.today);
+        let (_, _, paused, worked, _) = day_summary(&today);
         ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Registro de jornada").font(sbf(15.5)).color(HEADING));
             for p in &today {
                 pill(ui, &format!("{} {}", p.kind.label(), p.at.format("%H:%M")), MUTED());
             }
             if today.is_empty() {
                 muted(ui, "Hoy aún no ha fichado.");
+            } else {
+                let done = format!("{} h {:02} min de trabajo y {paused} min de pausa (hasta la última marca)", worked / 60, worked % 60);
+                ui.label(RichText::new(done).color(MUTED()).size(13.8)).on_hover_text("Para corregir algo, dígaselo a Dirección.");
             }
-        });
-        ui.horizontal_wrapped(|ui| {
             for k in next_allowed(&today) {
                 if primary(ui, &format!("Fichar: {}", k.label())).clicked() {
                     match app.db.punch(me, k, crate::model::now()) {
@@ -54,8 +57,6 @@ pub fn punch_card(app: &mut App, ui: &mut Ui) {
                 }
             }
         });
-        let (_, _, paused, worked, _) = day_summary(&today);
-        muted(ui, format!("Hoy: {} h {:02} min de trabajo y {paused} min de pausa (hasta la última marca). Para corregir algo, dígaselo a Dirección.", worked / 60, worked % 60));
     });
 }
 

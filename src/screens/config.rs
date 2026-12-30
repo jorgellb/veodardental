@@ -414,12 +414,12 @@ fn billing_tab(app: &mut App, ui: &mut Ui) {
                 field(ui, "Serie de recibos", &mut c.receipt_series, 120.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Siguiente nº").size(13.5).color(MUTED()));
-                    ui.add(egui::DragValue::new(&mut c.next_receipt).range(1..=999_999));
+                    ui.add(crate::theme::number(&mut c.next_receipt).range(1..=999_999));
                 });
             });
             ui.vertical(|ui| {
                 ui.label(RichText::new("Validez de los presupuestos").size(13.5).color(MUTED()));
-                ui.add(egui::DragValue::new(&mut c.budget_valid_days).range(1..=730).suffix(" días"));
+                ui.add(crate::theme::number(&mut c.budget_valid_days).range(1..=730).suffix(" días"));
             });
             ui.label(RichText::new("Las facturas se numeran solas, sin huecos.").font(mdf(12.8)).color(MUTED()));
             ui.add_space(8.0);
@@ -603,7 +603,7 @@ pub fn collaborators(app: &mut App, ui: &mut Ui) {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Comisión");
-                ui.add(egui::DragValue::new(&mut c.commission_pct).range(0.0..=100.0).suffix(" %"));
+                ui.add(crate::theme::quantity(&mut c.commission_pct).range(0.0..=100.0).suffix(" %"));
                 ui.checkbox(&mut c.deduct_lab, "descontando el laboratorio").on_hover_text("La comisión se calcula sobre lo producido menos el coste de laboratorio de sus tratamientos");
                 ui.checkbox(&mut c.commission_on_insurer, "también sobre lo que paga la mutua").on_hover_text("Sin marcar, la comisión es solo sobre lo que paga el paciente; marcada, cuenta también el baremo que paga la mutua por sus actos");
             });
@@ -632,7 +632,7 @@ pub fn collaborators(app: &mut App, ui: &mut Ui) {
 
 /// Mapa de módulos del programa original y su estado en esta versión.
 pub fn modules(app: &mut App, ui: &mut Ui) {
-    title(ui, "Más módulos", "Áreas del programa original y su estado en esta versión");
+    title(ui, "Más módulos", "Todo lo que hace VeodarDental, área por área");
     let done = [
         ("Pacientes / filiación", "Ficha completa, alertas médicas, protección de datos, búsqueda tolerante a acentos y aviso de duplicados"),
         ("Agenda (book diario y semanal)", "Columnas por doctor, bloqueos, arrastrar para mover, huecos libres, lista de espera, situaciones de cita"),
@@ -870,7 +870,7 @@ fn books_card(app: &mut App, ui: &mut Ui) {
             });
             ui.vertical(|ui| {
                 ui.label(RichText::new("Año").size(13.0).color(MUTED()));
-                ui.add(egui::DragValue::new(&mut app.lists.books_year).range(2000..=2100));
+                ui.add(crate::theme::number(&mut app.lists.books_year).range(2000..=2100));
             });
         });
         if before != (app.db.config.iae_epigrafe.clone(), app.db.config.actividad_tipo.clone()) {

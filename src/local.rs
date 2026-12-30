@@ -43,6 +43,10 @@ pub struct LocalStore {
     journal: Option<File>,
     lines: usize,
     bytes: usize,
+    /// Falló al escribir en el diario (disco lleno): puede haber quedado media
+    /// línea, y lo que se pegara detrás no se leería. Lo siguiente se guarda
+    /// reescribiendo el fichero entero.
+    broken: bool,
     /// Historias tocadas en el último guardado (para el registro de accesos).
     pub touched: std::collections::BTreeMap<u32, std::collections::BTreeSet<String>>,
     /// Revisión de lo que hay en el disco (fichero y diario).
@@ -60,7 +64,10 @@ impl LocalStore {
         }
         let synced = Snapshot::from_db(db);
         sync::mark_synced(db);
-        Ok(LocalStore { path, _lock: lock, journal: None, lines: 0, bytes: 0, rev: db.rev, synced, touched: Default::default() })
+        // un diario que no se pudo borrar al abrir puede acabar en media línea:
+        // no se pega nada detrás, lo primero reescribe el fichero entero
+        let broken = sync::journal_path(&path).metadata().is_ok_and(|m| m.len() > 0);
+        Ok(LocalStore { path, _lock: lock, journal: None, lines: 0, bytes: 0, broken, rev: db.rev, synced, touched: Default::default() })
     }
 
     /// Guarda lo que ha cambiado en `db` (si nada, no escribe nada). Devuelve
@@ -75,13 +82,23 @@ impl LocalStore {
         // la revisión nunca baja (aunque se haya restaurado una copia antigua):
         // si no, al abrir se descartaría lo apuntado
         let rev = self.rev.max(db.rev) + 1;
-        let mut line = crate::datos_cifrados::line_to_disk(&sync::journal_line_of(rev, &changes))?;
-        line.push('\n');
-        if self.journal.is_none() {
-            self.journal = Some(crate::paths::append_private(&sync::journal_path(&self.path)).map_err(|e| format!("No se puede abrir el diario de cambios: {e}"))?);
-        }
-        if let Some(f) = self.journal.as_mut() {
-            f.write_all(line.as_bytes()).and_then(|_| f.sync_data()).map_err(|e| format!("No se pudo guardar: {e}"))?;
+        let whole = self.broken;
+        if whole {
+            let before = std::mem::replace(&mut db.rev, rev);
+            if let Err(e) = self.rewrite(db) {
+                db.rev = before;
+                return Err(format!("No se pudo guardar: {e}"));
+            }
+        } else {
+            let mut line = crate::datos_cifrados::line_to_disk(&sync::journal_line_of(rev, &changes))?;
+            line.push('\n');
+            if let Err(e) = self.append(line.as_bytes()) {
+                self.journal = None;
+                self.broken = true;
+                return Err(format!("No se pudo guardar: {e}"));
+            }
+            self.lines += 1;
+            self.bytes += line.len();
         }
         db.rev = rev;
         self.rev = rev;
@@ -89,12 +106,20 @@ impl LocalStore {
             self.synced.set(&ch.field, ch.key.as_deref(), ch.after.clone());
         }
         sync::mark_synced(db);
-        self.lines += 1;
-        self.bytes += line.len();
         if self.lines >= REWRITE_LINES || self.bytes > REWRITE_BYTES {
             self.rewrite(db)?;
         }
         Ok(changes.len())
+    }
+
+    /// Añade una línea al diario (y al disco antes de darla por guardada).
+    fn append(&mut self, line: &[u8]) -> std::io::Result<()> {
+        let f = match self.journal.as_mut() {
+            Some(f) => f,
+            None => self.journal.insert(crate::paths::append_private(&sync::journal_path(&self.path))?),
+        };
+        f.write_all(line)?;
+        f.sync_data()
     }
 
     /// Reescribe el fichero de datos entero y vacía el diario.
@@ -103,12 +128,66 @@ impl LocalStore {
         self.journal = Some(crate::paths::create_private(&sync::journal_path(&self.path)).map_err(|e| format!("No se puede vaciar el diario de cambios: {e}"))?);
         self.lines = 0;
         self.bytes = 0;
+        self.broken = false;
         Ok(())
     }
 
     /// Al cerrar: el fichero queda completo (si había algo en el diario).
     pub fn close(&mut self, db: &Db) -> Result<(), String> {
         if self.lines > 0 { self.rewrite(db) } else { Ok(()) }
+    }
+}
+
+/// Vuelve a abrir para guardar los datos que esta ventana había soltado para el
+/// servidor. Espera a que se cierre y, si llegó a escribir, manda lo del disco.
+pub fn reopen(path: &Path, db: &mut Db) -> Result<LocalStore, String> {
+    let mut tries = 0;
+    let l = loop {
+        match lock(path) {
+            Err(e) if e == IN_USE && tries < 40 => tries += 1,
+            r => break r?,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let (disk, err) = Db::load_from(path, true);
+    if let Some(e) = err {
+        return Err(e);
+    }
+    if disk.rev != db.rev {
+        let (user, center) = (db.config.current_user.clone(), db.config.current_center);
+        *db = disk;
+        (db.config.current_user, db.config.current_center) = (user, center);
+    }
+    LocalStore::new(path.to_path_buf(), l, db)
+}
+
+/// Restaura una copia cuando los datos de `path` no se han podido abrir: los
+/// ficheros que hay se apartan con otro nombre, sin borrarlos, y `db` pasa a
+/// ser los datos de este ordenador. Si algo falla, todo queda como estaba.
+/// Devuelve también dónde han quedado los apartados.
+pub fn restore_over(path: &Path, db: &mut Db) -> Result<(LocalStore, Vec<PathBuf>), String> {
+    let l = lock(path)?;
+    let stamp = crate::model::now().format("%Y%m%d_%H%M%S");
+    let mut moved: Vec<(PathBuf, PathBuf)> = vec![];
+    let undo = |moved: &[(PathBuf, PathBuf)]| moved.iter().for_each(|(from, to)| drop(std::fs::rename(to, from)));
+    for p in [path.to_path_buf(), sync::journal_path(path), path.with_extension("json.nuevo")] {
+        if !p.exists() {
+            continue;
+        }
+        let to = p.with_file_name(format!("{}.apartado_{stamp}", p.file_name().unwrap_or_default().to_string_lossy()));
+        if let Err(e) = std::fs::rename(&p, &to) {
+            undo(&moved);
+            return Err(format!("No se puede apartar {}: {e}", p.display()));
+        }
+        moved.push((p, to));
+    }
+    match LocalStore::new(path.to_path_buf(), l, db) {
+        Ok(st) => Ok((st, moved.into_iter().map(|(_, to)| to).collect())),
+        Err(e) => {
+            let _ = std::fs::remove_file(path);
+            undo(&moved);
+            Err(e)
+        }
     }
 }
 
@@ -362,5 +441,133 @@ mod tests {
         let on_file: Db = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(on_file.patients[0].mobile, "600000000");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Con el disco lleno puede quedar media línea en el diario. Lo siguiente
+    /// no se pega detrás (al abrir no se leería nada más): se reescribe entero.
+    #[test]
+    fn nothing_is_lost_after_a_failed_write() {
+        let dir = std::env::temp_dir().join(format!("ds_diario_roto_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clinica.json");
+        let _ = std::fs::remove_file(sync::journal_path(&path));
+        let mut db = Db::sample(chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap());
+        let mut st = LocalStore::new(path.clone(), lock(&path).unwrap(), &mut db).unwrap();
+        db.config.name = "Uno".into();
+        st.save(&mut db).unwrap();
+        // como si se hubiera llenado el disco a media línea
+        st.journal.as_mut().unwrap().write_all(br#"{"rev":99,"camb"#).unwrap();
+        st.journal = None;
+        st.broken = true;
+        db.config.name = "Dos".into();
+        st.save(&mut db).unwrap();
+        db.config.name = "Tres".into();
+        st.save(&mut db).unwrap();
+        assert_eq!(sync::on_disk(&path).config.name, "Tres");
+        // y si el diario no se puede abrir, lo dice, y se guarda cuando se puede
+        st.journal = None;
+        let j = sync::journal_path(&path);
+        let aside = dir.join("aparte");
+        std::fs::rename(&j, &aside).unwrap();
+        std::fs::create_dir(&j).unwrap();
+        db.config.name = "Cuatro".into();
+        assert!(st.save(&mut db).is_err());
+        std::fs::remove_dir(&j).unwrap();
+        std::fs::rename(&aside, &j).unwrap();
+        st.save(&mut db).unwrap();
+        assert_eq!(sync::on_disk(&path).config.name, "Cuatro");
+    }
+
+    /// Unos datos que están y no se leen nunca son «no hay datos»: si no, el
+    /// programa empezaría con los de ejemplo y guardaría encima.
+    #[test]
+    fn data_that_cannot_be_read_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("ds_ilegibles_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // no hay nada: datos de ejemplo, sin error
+        let none = dir.join("nada.json");
+        assert!(Db::load_from(&none, false).1.is_none());
+        // no se puede leer (es una carpeta)
+        let folder = dir.join("carpeta.json");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(Db::load_from(&folder, false).1.is_some());
+        // falta el fichero, pero está su diario
+        let lost = dir.join("perdido.json");
+        std::fs::write(sync::journal_path(&lost), "algo\n").unwrap();
+        assert!(Db::load_from(&lost, true).1.is_some_and(|e| e.contains("diario de cambios")));
+        assert!(sync::journal_path(&lost).exists(), "el diario no se toca");
+        // el diario no se puede leer
+        let mut db = Db::sample(chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap());
+        let odd = dir.join("diario.json");
+        Db::write_full(&db, &odd).unwrap();
+        std::fs::create_dir_all(sync::journal_path(&odd)).unwrap();
+        assert!(Db::load_from(&odd, false).1.is_some());
+        assert!(sync::replay_journal(&mut db, &odd).is_err());
+    }
+
+    /// Con los datos dañados, restaurar una copia aparta los ficheros que hay
+    /// (sin borrarlos) y a partir de ahí se guarda; si no puede, nada cambia.
+    #[test]
+    fn a_backup_replaces_data_that_cannot_be_opened_without_deleting_it() {
+        let path = dir("restaurar");
+        let journal = crate::sync::journal_path(&path);
+        std::fs::write(&path, "{ dañado").unwrap();
+        std::fs::write(&journal, "lo apuntado").unwrap();
+        assert!(Db::load_from(&path, true).1.is_some());
+        let mut db = Db::sample(NaiveDate::from_ymd_opt(2026, 11, 4).unwrap());
+        // con los datos abiertos en otra ventana no se toca nada
+        let other = lock(&path).unwrap();
+        assert_eq!(restore_over(&path, &mut db).err().as_deref(), Some(IN_USE));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ dañado");
+        drop(other);
+        let (mut st, aside) = restore_over(&path, &mut db).unwrap();
+        let kept: Vec<String> = aside.iter().map(|p| std::fs::read_to_string(p).unwrap()).collect();
+        assert_eq!(kept, ["{ dañado", "lo apuntado"]);
+        // el trabajo de después se guarda
+        db.patients[0].notes = "después de restaurar".into();
+        st.save(&mut db).unwrap();
+        drop(st);
+        let (read, err) = Db::load_from(&path, true);
+        assert_eq!((err, read.patients[0].notes.as_str()), (None, "después de restaurar"));
+    }
+
+    /// Al volver a abrir los datos que se soltaron para el servidor manda lo del
+    /// disco, y si no se pueden leer no se escribe encima.
+    #[test]
+    fn reopening_never_writes_over_what_it_cannot_read() {
+        let path = dir("reabrir");
+        let mut db = Db::sample(NaiveDate::from_ymd_opt(2026, 11, 4).unwrap());
+        let mut st = LocalStore::new(path.clone(), lock(&path).unwrap(), &mut db).unwrap();
+        db.patients[0].notes = "guardado".into();
+        st.save(&mut db).unwrap();
+        st.close(&db).unwrap();
+        drop(st);
+        // el servidor llegó a guardar algo antes de cerrarse
+        let (mut theirs, _) = Db::load_from(&path, true);
+        let mut st = LocalStore::new(path.clone(), lock(&path).unwrap(), &mut theirs).unwrap();
+        theirs.patients[0].notes = "del servidor".into();
+        st.save(&mut theirs).unwrap();
+        drop(st);
+        let st = reopen(&path, &mut db).unwrap();
+        assert_eq!(db.patients[0].notes, "del servidor");
+        drop(st);
+        std::fs::write(&path, "{ dañado").unwrap();
+        assert!(reopen(&path, &mut db).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ dañado");
+    }
+
+    /// Un diario que no se pudo borrar y acaba en media línea no se traga lo siguiente.
+    #[test]
+    fn nothing_is_added_after_a_journal_left_behind() {
+        let path = dir("resto");
+        let mut db = Db::sample(NaiveDate::from_ymd_opt(2026, 11, 4).unwrap());
+        Db::write_full(&db, &path).unwrap();
+        std::fs::write(crate::sync::journal_path(&path), "{\"rev\": 1, \"cam").unwrap();
+        let mut st = LocalStore::new(path.clone(), lock(&path).unwrap(), &mut db).unwrap();
+        db.patients[0].notes = "no se pierde".into();
+        st.save(&mut db).unwrap();
+        drop(st);
+        let (read, err) = Db::load_from(&path, false);
+        assert_eq!((err, read.patients[0].notes.as_str()), (None, "no se pierde"));
     }
 }

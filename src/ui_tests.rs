@@ -390,7 +390,9 @@ fn generate_insurer_claim_from_screen() {
         h.step();
     }
     assert_eq!(h.state().db.claims.len(), 1, "no se generó la liquidación");
-    h.get_by_label("✔ Cobrada").click();
+    h.get_by_label("✔ Cobro…").click();
+    steps(&mut h, 4);
+    h.get_by_label("✔ Apuntar el cobro").click();
     for _ in 0..3 {
         h.step();
     }
@@ -2375,7 +2377,7 @@ fn first_visit_appointment_creates_the_patient_file() {
         (x.id, x.patient_id, x.free_name, x.phone, x.first_visit) = (a.db.new_id(), None, "Nuria Prieto Gil".into(), "655 444 333".into(), true);
         a.db.appointments.push(x.clone());
         a.screen = crate::app::Screen::Agenda;
-        a.dialog = crate::app::Dialog::Appointment(crate::screens::agenda::ApptDraft { a: x, is_new: false, search: String::new(), repeat: 0, repeat_count: 4, from_id: None });
+        a.dialog = crate::app::Dialog::Appointment(crate::screens::agenda::ApptDraft { a: x, is_new: false, search: String::new(), repeat: 0, repeat_count: 4, from_id: None, wait_id: None });
         a
     });
     for _ in 0..4 {
@@ -3010,8 +3012,11 @@ fn a_dictated_probing_is_reviewed_and_only_the_safe_part_applied() {
         sel = a.db.patient_perio(pid).last().unwrap().id;
         a.lists.perio_sel = Some(sel);
         a.open_patient(pid, crate::app::PatTab::Periodontograma);
-        a.perio_dictation = "dieciséis, vestibular 4 5 6; veintiséis vestibular tres tren tres".into();
     }
+    for _ in 0..3 {
+        h.step();
+    }
+    h.state_mut().perio_dictation = "dieciséis, vestibular 4 5 6; veintiséis vestibular tres tren tres".into();
     for _ in 0..3 {
         h.step();
     }
@@ -3242,6 +3247,82 @@ fn offscreen(h: &Harness<'static, App>, width: f32) -> Vec<(String, f32)> {
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out.dedup_by(|a, b| a.0 == b.0);
     out
+}
+
+/// Ventana de un portátil corriente (1366 × 768) con Dirección dentro.
+fn laptop() -> Harness<'static, App> {
+    let mut h = Harness::builder().with_size(egui::vec2(1366.0, 768.0)).with_accessibility_check(false).allow_missing_glyphs().build_eframe(|cc| {
+        let mut a = App::new(cc, Some(std::env::temp_dir().join("veodardental_test.png")), None, None, None);
+        a.screenshot = None;
+        a
+    });
+    let a = h.state_mut();
+    a.user_id = a.db.users.iter().find(|u| u.name.starts_with("Dir")).map(|u| u.id);
+    h
+}
+
+/// En un portátil el menú se ve entero, sin desplazarlo: antes se escondían
+/// las siete últimas entradas (de Bancos a Más módulos).
+#[test]
+fn the_whole_menu_shows_on_a_laptop() {
+    let mut h = laptop();
+    steps(&mut h, 3);
+    for (_, _, name) in crate::app::Screen::NAV.iter().filter(|n| n.0 != crate::app::Screen::Pizarra) {
+        let r = h.get_all_by_label(name).map(|n| n.rect()).find(|r| r.min.x < 60.0).unwrap_or_else(|| panic!("falta «{name}» en el menú"));
+        assert!(r.bottom() <= 768.0, "«{name}» no se ve: {r:?}");
+    }
+}
+
+/// Las fechas, los teléfonos y los importes de las tablas no se cortan nunca:
+/// un teléfono sin la última cifra no sirve.
+#[test]
+fn tables_never_cut_dates_phones_or_amounts_on_a_laptop() {
+    let mut h = laptop();
+    crate::theme::cut_cells();
+    let mut bad: Vec<String> = vec![];
+    let mut check = |name: &str| {
+        for (table, text) in crate::theme::cut_cells() {
+            let digits = text.chars().filter(|c| c.is_ascii_digit()).count();
+            let short = text.chars().count() <= 17 && digits * 2 >= text.chars().filter(|c| !c.is_whitespace()).count();
+            if short || text.ends_with('€') {
+                bad.push(format!("{name} ({table}): {text}"));
+            }
+        }
+    };
+    for (screen, _, name) in crate::app::Screen::NAV {
+        h.state_mut().screen = screen;
+        steps(&mut h, 3);
+        crate::theme::cut_cells();
+        steps(&mut h, 1);
+        check(name);
+    }
+    for (tab, name) in crate::app::PatTab::ALL {
+        h.state_mut().open_patient(101, tab);
+        steps(&mut h, 3);
+        crate::theme::cut_cells();
+        steps(&mut h, 1);
+        check(name);
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// En la ficha, en un portátil, queda sitio para trabajar: el contenido de la
+/// pestaña empieza en la mitad de arriba y el odontograma enseña sus dientes.
+#[test]
+fn the_patient_file_leaves_room_to_work_on_a_laptop() {
+    let mut h = laptop();
+    // con alertas clínicas, que es cuando más se aprieta
+    h.state_mut().open_patient(101, crate::app::PatTab::Odontograma);
+    steps(&mut h, 4);
+    let tools = h.get_by_label_contains("Estado actual de la boca").rect();
+    assert!(tools.top() < 345.0, "la cabecera ocupa demasiado: {tools:?}");
+    // y las visitas, en la misma fila que la fecha
+    let nav = h.get_by_label("Primera visita").rect();
+    assert!((nav.center().y - tools.center().y).abs() < 14.0, "las visitas gastan otra fila: {nav:?}");
+    // los botones de cada alerta se pueden pulsar sin apuntar
+    for r in h.get_all_by_label("La he revisado").map(|n| n.rect()) {
+        assert!(r.height() >= 24.0, "botón demasiado bajo: {r:?}");
+    }
 }
 
 /// Todas las pantallas y todas las pestañas de la ficha a 1280×720 y
@@ -3928,4 +4009,529 @@ fn device_images_go_to_the_right_record_or_wait_for_someone() {
     assert!(h.state().db.images.iter().any(|i| i.patient_id == 101 && i.path == dcm && i.kind == crate::model::ImageKind::Tac));
     assert!(!h.state().img.inbox.iter().any(|f| f.path.ends_with("otro.dcm")));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Escribe en el campo de número de la posición `i`, tecla a tecla, como en el teclado.
+fn type_number(h: &mut Harness<'static, App>, label: &str, i: usize, text: &str) {
+    use egui_kittest::kittest::NodeT;
+    h.get_all_by_role(egui::accesskit::Role::SpinButton).filter(|n| n.accesskit_node().label().is_some_and(|l| l.contains(label))).nth(i).expect("campo de número").click();
+    steps(h, 2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    for c in text.chars() {
+        h.event(egui::Event::Text(c.to_string()));
+        steps(h, 1);
+    }
+    h.key_press(egui::Key::Enter);
+    steps(h, 2);
+}
+
+/// Los importes se escriben con coma: «45,50» son 45,50 €, no 45.
+#[test]
+fn amounts_typed_with_a_comma_keep_their_cents() {
+    let mut h = laptop();
+    for (text, amount) in [("45,50", 45.5), ("45.50", 45.5), ("1.234,56", 1234.56), ("1.200", 1200.0), ("7", 7.0)] {
+        let a = h.state_mut();
+        a.dialog = crate::app::Dialog::Payment(crate::screens::cobros::PayDraft::new(a, 101));
+        steps(&mut h, 3);
+        type_number(&mut h, "€", 0, text);
+        let crate::app::Dialog::Payment(d) = &h.state().dialog else { panic!("se cerró el cobro") };
+        assert!((d.amount - amount).abs() < 1e-9, "«{text}» se lee como {}", d.amount);
+    }
+}
+
+/// El programa se queda abierto de un día para otro: al cambiar el día, cambia
+/// la fecha con la que se factura y se apunta, y la agenda pasa al día nuevo.
+#[test]
+fn the_day_changes_with_the_program_open() {
+    let mut h = laptop();
+    let today = crate::model::today();
+    let old = today - chrono::Duration::days(3);
+    let far = today + chrono::Duration::days(20);
+    {
+        let a = h.state_mut();
+        (a.today, a.agenda.date, a.lists.pay_to, a.lists.inv_to, a.jornada.to) = (old, old, old, old, old);
+        a.db.messages.clear();
+        a.db.tasks.clear();
+    }
+    steps(&mut h, 2);
+    let a = h.state_mut();
+    assert_eq!((a.today, a.agenda.date, a.lists.pay_to, a.lists.inv_to, a.jornada.to), (today, today, today, today, today));
+    // lo del día se hace otra vez: avisos de las citas
+    assert!(!a.db.messages.is_empty() || !a.db.tasks.is_empty(), "los avisos y las tareas del día nuevo");
+    // a quien miraba otro día no se le mueve la agenda
+    (a.today, a.agenda.date) = (old, far);
+    steps(&mut h, 2);
+    assert_eq!((h.state().today, h.state().agenda.date), (today, far));
+}
+
+/// Lo que queda a medias en la ficha de una persona no pasa a la siguiente:
+/// ni quién firma, ni la firma, ni el trabajo del laboratorio, ni el puente.
+#[test]
+fn nothing_half_done_moves_to_the_next_patient() {
+    let mut h = laptop();
+    let (doc_b, crown) = {
+        let a = h.state_mut();
+        a.db.documents.retain(|d| ![101, 102].contains(&d.patient_id));
+        a.db.new_document(101, 1, &[]).unwrap();
+        let b = a.db.new_document(102, 1, &[]).unwrap();
+        let code = a.db.treatments.iter().find(|t| t.odg == crate::model::OdgKind::Corona && t.active).unwrap().code.clone();
+        let today = a.today;
+        let crown = a.db.add_entry(101, &code, vec![14], vec![], crate::model::TxState::Previsto, 1, today);
+        a.db.entries.iter_mut().filter(|e| e.patient_id == 102 && e.id != crown).for_each(|e| e.odg = crate::model::OdgKind::Ninguno);
+        (b, crown)
+    };
+    h.state_mut().open_patient(101, crate::app::PatTab::Documentos);
+    steps(&mut h, 3);
+    assert_eq!(h.state().docs.signer, h.state().db.patient_name(101));
+    let a = h.state_mut();
+    a.docs.strokes = vec![vec![[0.1, 0.1], [0.5, 0.5]]];
+    a.odg.bridge_start = Some(14);
+    a.perio_dictation = "dieciséis, vestibular tres".into();
+    a.perio_parsed = Some(crate::perio_voz::parse("dieciséis, vestibular tres dos tres"));
+    a.screen = crate::app::Screen::Laboratorio;
+    steps(&mut h, 3);
+    h.state_mut().open_patient(102, crate::app::PatTab::Documentos);
+    steps(&mut h, 3);
+    let a = h.state();
+    assert_eq!(a.docs.selected, Some(doc_b));
+    assert_eq!(a.docs.signer, a.db.patient_name(102), "firma otra persona");
+    assert!(a.docs.strokes.is_empty(), "el trazo de otra persona");
+    assert_eq!(a.odg.bridge_start, None);
+    assert!(a.perio_parsed.is_none() && a.perio_dictation.is_empty(), "el sondaje de otra persona");
+    // el laboratorio no manda a uno la corona del otro
+    h.state_mut().screen = crate::app::Screen::Laboratorio;
+    steps(&mut h, 3);
+    let before = h.state().db.lab_works.len();
+    h.get_by_label("Enviar al laboratorio").click();
+    steps(&mut h, 3);
+    let a = h.state();
+    assert_eq!(a.db.lab_works.len(), before + 1);
+    let w = a.db.lab_works.last().unwrap();
+    assert_eq!(w.patient_id, 102);
+    assert_ne!(w.entry_id, Some(crown), "la corona es de otra persona");
+}
+
+/// La pieza de una imagen guardada se escribe («16») sin que se borre la
+/// primera cifra al teclearla.
+#[test]
+fn the_tooth_of_a_saved_image_can_be_typed() {
+    let mut h = laptop();
+    h.set_size(egui::vec2(1366.0, 2600.0));
+    let id = {
+        let a = h.state_mut();
+        let i = a.db.images.iter_mut().find(|i| i.patient_id == 101).expect("imagen de ejemplo");
+        i.teeth.clear();
+        i.id
+    };
+    h.state_mut().open_patient(101, crate::app::PatTab::Imagenes);
+    h.state_mut().img.selected = Some(id);
+    steps(&mut h, 4);
+    let label = h.get_by_label("Piezas").rect();
+    let field = h.get_all_by_role(egui::accesskit::Role::TextInput).find(|n| (n.rect().center().y - label.center().y).abs() < 14.0 && n.rect().left() >= label.right() - 2.0).expect("casilla de las piezas");
+    field.click();
+    steps(&mut h, 2);
+    for c in "16 21".chars() {
+        h.event(egui::Event::Text(c.to_string()));
+        steps(&mut h, 1);
+    }
+    h.key_press(egui::Key::Tab);
+    steps(&mut h, 2);
+    assert_eq!(h.state().db.images.iter().find(|i| i.id == id).unwrap().teeth, vec![16, 21]);
+}
+
+/// Una nota de evolución a medias se vuelve a encontrar al abrir la ficha
+/// (después de cerrar el programa, por ejemplo), y no estorba en otra ficha.
+#[test]
+fn an_unconfirmed_note_is_found_again() {
+    let mut h = laptop();
+    h.set_size(egui::vec2(1366.0, 2600.0));
+    let a = h.state_mut();
+    a.user_id = a.db.users.iter().find(|u| u.name.contains("Ruiz")).map(|u| u.id).or(a.user_id);
+    let now = crate::model::now();
+    let id = a.db.evo_draft(101, 1, None, "Se retira la sutura.", vec![], now);
+    a.evo = Default::default();
+    a.open_patient(101, crate::app::PatTab::Historial);
+    steps(&mut h, 4);
+    h.get_by_label("Seguir con esta nota").click();
+    steps(&mut h, 3);
+    assert_eq!(h.state().evo.draft, Some(id));
+    h.state_mut().open_patient(102, crate::app::PatTab::Historial);
+    steps(&mut h, 4);
+    h.get_by_label_contains("Nota nueva");
+}
+
+/// Números y fechas tal como se escriben en España.
+#[test]
+fn numbers_and_dates_are_read_as_people_write_them() {
+    use crate::model::{parse_day, parse_number};
+    for (t, v) in [
+        ("45,50", Some(45.5)),
+        ("45.5", Some(45.5)),
+        ("1.234,56 €", Some(1234.56)),
+        ("1,234.56", Some(1234.56)),
+        ("1.200", Some(1200.0)),
+        ("0.125", Some(0.125)),
+        ("-12,5", Some(-12.5)),
+        ("1.234.567", Some(1234567.0)),
+        ("45,", Some(45.0)),
+        ("", None),
+        ("-", None),
+        (",", None),
+        ("1,2,3", None),
+        ("abc", None),
+    ] {
+        assert_eq!(parse_number(t), v, "«{t}»");
+    }
+    let d = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d);
+    for (t, v) in [("03/09/1985", d(1985, 9, 3)), ("3-9-1985", d(1985, 9, 3)), ("03/09/18", d(2018, 9, 3)), ("3.9.85", d(1985, 9, 3)), ("03/09/198", None), ("03/09/1", None), ("31/02/2020", None), ("2020-05-04", None)] {
+        assert_eq!(parse_day(t), v, "«{t}»");
+    }
+    assert_eq!(crate::stock::parse_expiry("15/03/27"), d(2027, 3, 15), "la caducidad de un implante");
+    assert_eq!(crate::stock::parse_expiry("2029-03-15"), d(2029, 3, 15));
+}
+
+/// Si al cerrar no se puede guardar, se dice y se puede volver a intentar.
+#[test]
+fn closing_without_saving_is_never_silent() {
+    let mut h = laptop();
+    h.state_mut().unsaved = Some("No se pudo guardar: disco lleno".into());
+    steps(&mut h, 3);
+    h.get_by_label_contains("disco lleno");
+    h.get_by_label("Cerrar sin guardarlos");
+    h.get_by_label("Seguir trabajando").click();
+    steps(&mut h, 3);
+    assert!(h.state().unsaved.is_none());
+    assert!(h.query_by_label_contains("disco lleno").is_none());
+}
+
+/// Al pasar los datos a otro sitio no se sigue trabajando en esta ventana (lo
+/// que se apuntara se perdería): solo se puede cerrar.
+#[test]
+fn after_moving_the_data_the_program_must_be_reopened() {
+    let mut h = laptop();
+    h.state_mut().restart = Some(vec!["Huella del servidor: AB12".into()]);
+    steps(&mut h, 3);
+    h.get_by_label("Cerrar VeodarDental");
+    h.get_by_label_contains("AB12");
+    assert!(h.query_by_label_contains("Nueva cita").is_none());
+}
+
+/// Que no se está guardando se ve en la entrada y en la barra de abajo.
+#[test]
+fn a_save_error_shows_before_and_after_entering() {
+    let mut h = laptop();
+    h.state_mut().save_error = Some("No se pudieron abrir los datos".into());
+    steps(&mut h, 2);
+    h.get_by_label_contains("No se pudieron abrir los datos");
+    h.state_mut().user_id = None;
+    steps(&mut h, 2);
+    h.get_by_label_contains("No se pudieron abrir los datos");
+}
+
+/// El recibo de un cobro sale a nombre de quien paga, con lo que queda.
+#[test]
+fn a_payment_has_its_receipt() {
+    let mut h = laptop();
+    let a = h.state_mut();
+    let id = a.db.payments.iter().find(|p| p.patient_id == 101 && p.amount > 0.0).unwrap().id;
+    let p = a.db.patients.iter_mut().find(|p| p.id == 101).unwrap();
+    (p.payer.name, p.payer.nif) = ("Marta <Sanz>".into(), "12345678Z".into());
+    let html = crate::screens::centros::receipt_html(a, id).unwrap();
+    let c = a.db.payments.iter().find(|p| p.id == id).unwrap();
+    for t in [&c.receipt_no, "Marta &lt;Sanz&gt;", "12345678Z", "Carlos Martínez Sanz", &crate::model::money(c.amount), "no es una factura"] {
+        assert!(html.contains(t), "falta «{t}»");
+    }
+    assert!(crate::screens::centros::receipt_html(a, 999_999).is_none());
+}
+
+/// Una caja que no cuadra (o sin contar) no se cierra con un solo clic.
+#[test]
+fn an_unbalanced_till_asks_before_closing() {
+    let mut h = laptop();
+    h.set_size(egui::vec2(1366.0, 1600.0));
+    h.state_mut().screen = crate::app::Screen::Caja;
+    steps(&mut h, 4);
+    let open = |h: &Harness<App>| h.state().db.open_cash().is_some();
+    assert!(open(&h));
+    h.get_by_label("Cerrar caja con este arqueo").click();
+    steps(&mut h, 3);
+    assert!(open(&h), "sin contar nada no se cierra");
+    h.get_by_label("Seguir contando").click();
+    steps(&mut h, 3);
+    h.get_by_label("Cerrar caja con este arqueo").click();
+    steps(&mut h, 3);
+    h.get_by_label("Cerrarla con el descuadre").click();
+    steps(&mut h, 3);
+    assert!(!open(&h));
+}
+
+/// Anular con el botón derecho hace lo mismo que en la ficha de la cita, y una
+/// cita que se mueve dentro de mañana tiene su recordatorio con la hora buena.
+#[test]
+fn a_moved_appointment_keeps_its_reminder_and_a_cancelled_one_does_not() {
+    use crate::comms::{MsgKind, MsgState};
+    use crate::model::ApptState;
+    let mut h = laptop();
+    let a = h.state_mut();
+    let day = (1..10).map(|n| a.today + chrono::Duration::days(n)).find(|d| a.db.working_day(*d)).unwrap();
+    let mut x = a.db.appointments.iter().find(|x| x.patient_id == Some(101)).unwrap().clone();
+    (x.id, x.date, x.start, x.state) = (a.db.new_id(), day, chrono::NaiveTime::from_hms_opt(10, 0, 0).unwrap(), ApptState::Planificada);
+    let id = x.id;
+    a.db.appointments = vec![x].into();
+    a.db.messages = vec![].into();
+    a.db.generate_messages(a.today);
+    let waiting = |a: &App| a.db.messages.iter().filter(|m| m.kind == MsgKind::RecordatorioCita && m.state == MsgState::Pendiente).filter_map(|m| m.about).map(|t| t.format("%H:%M").to_string()).collect::<Vec<_>>();
+    assert_eq!(waiting(a), ["10:00"]);
+    a.db.appointments[0].start = chrono::NaiveTime::from_hms_opt(17, 0, 0).unwrap();
+    a.changed();
+    assert_eq!(waiting(a), ["17:00"]);
+    crate::screens::agenda::change_state(a, id, ApptState::Anulada);
+    assert!(waiting(a).is_empty());
+}
+
+/// Con los datos sin abrir, lo que se ve no se guarda en su sitio ni sirve para
+/// hacer de servidor.
+#[test]
+fn unopened_data_is_never_saved_over() {
+    let mut h = laptop();
+    let a = h.state_mut();
+    assert!(!a.unopened(), "las pruebas y las capturas no cuentan");
+    a.save_error = Some("dañado".into());
+    assert_eq!(a.save_now().unwrap_err(), "dañado");
+    a.reopen_local(false);
+    assert!(a.local.is_none() && !a.persist, "no toma como suyos los de ejemplo");
+}
+
+/// La fecha a medio escribir en una ficha no pasa a la siguiente.
+#[test]
+fn a_date_typed_in_one_record_stays_in_it() {
+    use chrono::NaiveDate;
+    let day = |d: u32| NaiveDate::from_ymd_opt(2026, 11, d).unwrap();
+    // (qué ficha se ve, sus fechas)
+    let mut h = Harness::builder().with_accessibility_check(false).build_ui_state(
+        |ui, s: &mut (usize, [NaiveDate; 2])| {
+            let i = s.0;
+            crate::screens::date_picker(ui, &format!("f{i}"), &mut s.1[i]);
+            ui.text_edit_singleline(&mut String::new());
+        },
+        (0, [day(5), day(5)]),
+    );
+    let write = |h: &mut Harness<'_, (usize, [NaiveDate; 2])>, t: &str| {
+        let all = [egui::Key::A];
+        h.get_all_by_role(egui::accesskit::Role::TextInput).next().unwrap().focus();
+        h.step();
+        h.key_press_modifiers(egui::Modifiers::COMMAND, all[0]);
+        h.event(egui::Event::Text(t.into()));
+        h.step();
+        h.step();
+    };
+    write(&mut h, "18/3/26");
+    assert_eq!(h.state().1[0], NaiveDate::from_ymd_opt(2026, 3, 18).unwrap(), "vale sin salir de la casilla");
+    write(&mut h, "18/3/20");
+    assert_eq!(h.state().1[0], NaiveDate::from_ymd_opt(2026, 3, 18).unwrap(), "«20» puede ser el principio de 2026");
+    h.state_mut().0 = 1;
+    for _ in 0..3 {
+        h.step();
+    }
+    assert_eq!(h.state().1[1], day(5), "la otra ficha no cambia");
+    h.state_mut().0 = 0;
+    h.step();
+    write(&mut h, "18/3/20");
+    h.get_all_by_role(egui::accesskit::Role::TextInput).last().unwrap().focus();
+    h.step();
+    h.step();
+    assert_eq!(h.state().1[0], NaiveDate::from_ymd_opt(2020, 3, 18).unwrap(), "al salir de la casilla, sí");
+}
+
+/// Lo escrito en el cuestionario pasa a la ficha aunque se cambie de pestaña
+/// con el cursor en la casilla, y se dice qué se ha quitado.
+#[test]
+fn the_health_form_reaches_the_file_when_leaving_the_tab() {
+    let mut h = laptop();
+    let a = h.state_mut();
+    let id = a.db.new_health(101, a.today, "");
+    {
+        let f = a.db.health.iter_mut().find(|f| f.id == id).unwrap();
+        f.yes.insert("alergia_med".into(), true);
+        f.details.insert("alergia_med".into(), "ibuprofeno".into());
+    }
+    a.db.apply_health(id);
+    a.lists.health_edit = a.db.health.iter().find(|f| f.id == id).cloned();
+    a.db.health.iter_mut().find(|f| f.id == id).unwrap().details.insert("alergia_med".into(), "penicilina".into());
+    a.open_patient(101, crate::app::PatTab::Resumen);
+    h.step();
+    h.step();
+    let p = h.state().db.patient(101).unwrap().allergies.to_lowercase();
+    assert!(p.contains("penicilina") && !p.contains("ibuprofeno"), "{p}");
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.contains("Se ha quitado: ibuprofeno")), "{:?}", h.state().toast.as_ref().map(|t| &t.0));
+}
+
+/// Un sondaje nuevo pone ausentes las piezas extraídas desde el anterior, pero
+/// no la que ya lleva un implante ni lo que se decidió antes.
+#[test]
+fn a_new_probing_respects_implants() {
+    use crate::model::{Db, OdgKind, TxState, today};
+    let day = today();
+    let ago = |d: i64| day - chrono::Duration::days(d);
+    let mut db = Db::sample(day);
+    db.perio.retain(|c| c.patient_id != 101);
+    let base = db.entries[0].clone();
+    db.entries.retain(|e| e.patient_id != 101);
+    let mut add = |tooth: u8, odg: OdgKind, days: i64| {
+        let mut e = base.clone();
+        (e.id, e.patient_id, e.teeth, e.odg, e.date, e.state) = (db.new_id(), 101, vec![tooth], odg, ago(days), TxState::Realizado);
+        db.entries.push(e);
+    };
+    add(36, OdgKind::Extraccion, 900);
+    add(36, OdgKind::Implante, 600);
+    add(46, OdgKind::Extraccion, 900);
+    add(26, OdgKind::Extraccion, 10);
+    let missing = |db: &Db, id: u32| db.perio.iter().find(|c| c.id == id).unwrap().teeth.iter().filter(|t| t.missing).map(|t| t.tooth).collect::<Vec<_>>();
+    let first = db.new_perio(101, 1);
+    let mut m = missing(&db, first);
+    m.sort();
+    assert_eq!(m, [26, 46], "la 36 lleva implante");
+    // el sondaje anterior es de antes de sacar la 26, y en él se midió la 46
+    let c = db.perio.iter_mut().find(|c| c.id == first).unwrap();
+    c.date = ago(100);
+    c.teeth.iter_mut().for_each(|t| t.missing = false);
+    let second = db.new_perio(101, 1);
+    assert_eq!(missing(&db, second), [26]);
+}
+
+/// Ensayo completo con unos datos dañados en su sitio: no se pisan, no se
+/// copian los de ejemplo y, al restaurar una copia, se aparta lo dañado y se
+/// vuelve a guardar. Usa los datos del proceso, así que se ejecuta aparte:
+/// `cargo test damaged_data -- --ignored`.
+#[test]
+#[ignore]
+fn damaged_data_is_recovered_from_a_backup() {
+    use crate::model::Db;
+    let path = Db::path();
+    let dir = path.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut good = Db::sample(crate::model::today());
+    good.patients[0].notes = "de la copia".into();
+    let copy = crate::tools::create_backup_in(&good, &dir.join("usb"), "manual").unwrap();
+    std::fs::write(&path, "{ dañado").unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).with_accessibility_check(false).allow_missing_glyphs().build_eframe(|cc| App::new(cc, None, None, None, None));
+    for _ in 0..5 {
+        h.step();
+    }
+    let a = h.state_mut();
+    assert!(a.unopened() && a.save_error.is_some());
+    a.changed();
+    assert!(a.save_now().is_err());
+    assert!(crate::tools::create_backup(&a.db, "manual").is_err(), "no se copian los de ejemplo");
+    a.reopen_local(false);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ dañado");
+    let db = crate::tools::read_backup(&copy, None).unwrap();
+    a.restore(db, "ensayo").unwrap();
+    assert!(!a.unopened() && a.save_error.is_none());
+    a.db.patients[0].address = "después".into();
+    a.changed();
+    a.save_now().unwrap();
+    assert!(crate::tools::create_backup(&a.db, "manual").is_ok());
+    drop(h);
+    let (read, err) = Db::load_from(&path, false);
+    assert_eq!((err, read.patients[0].notes.as_str(), read.patients[0].address.as_str()), (None, "de la copia", "después"));
+    let aside = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".apartado_")).count();
+    assert_eq!(aside, 1);
+}
+
+/// Ensayo de «Hacer de este ordenador el servidor» con el programa compilado:
+/// con el puerto ocupado y sin poder guardar el ajuste, la ventana sigue
+/// guardando lo suyo; cuando sale bien, los datos quedan en el servidor. Se
+/// ejecuta aparte, con `VEODARDENTAL_PROGRAMA` y `-- --ignored`.
+#[cfg(unix)]
+#[test]
+#[ignore]
+fn this_computer_becomes_the_server() {
+    use crate::{local, model::Db, server};
+    assert!(std::env::var_os("VEODARDENTAL_PROGRAMA").is_some(), "falta VEODARDENTAL_PROGRAMA con la ruta del programa");
+    // el programa busca los datos en su raíz: es la misma carpeta que la de la prueba
+    let path = Db::path();
+    let dir = path.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(crate::paths::data()).unwrap();
+    std::os::unix::fs::symlink(&dir, crate::paths::data().join(crate::brand::DIR)).unwrap();
+    let mut db = Db::sample(crate::model::today());
+    db.patients[0].notes = "de la clínica".into();
+    Db::write_full(&db, &path).unwrap();
+    // un puerto libre, que al principio tiene otro programa
+    let other = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let mut cfg = server::ensure_server_config().unwrap();
+    cfg.port = other.local_addr().unwrap().port();
+    let settings = crate::paths::config().join(crate::brand::DIR);
+    std::fs::write(settings.join("servidor.json"), serde_json::to_string(&cfg).unwrap()).unwrap();
+
+    let mut h = Harness::builder().with_size(egui::vec2(1440.0, 1400.0)).with_accessibility_check(false).allow_missing_glyphs().build_eframe(|cc| App::new(cc, None, None, None, None));
+    {
+        let a = h.state_mut();
+        assert!(a.local.is_some() && a.persist, "{:?}", a.save_error);
+        a.user_id = a.db.users.iter().find(|u| u.name.starts_with("Dir")).map(|u| u.id);
+        a.screen = crate::app::Screen::Config;
+        a.lists.cfg_tab = crate::screens::config::CfgTab::Red;
+    }
+    let press = |h: &mut Harness<'static, App>| {
+        for _ in 0..4 {
+            h.step();
+        }
+        h.get_by_label("Hacer de este ordenador el servidor").click();
+        h.step();
+        h.step();
+    };
+    let on_disk = || Db::load_from(&path, true).0.patients[0].notes.clone();
+    let still_ours = |h: &mut Harness<'static, App>, note: &str| {
+        let a = h.state_mut();
+        assert!(a.restart.is_none(), "{:?}", a.restart);
+        assert!(a.local.is_some() && a.persist && a.save_error.is_none());
+        a.db.patients[0].notes = note.into();
+        a.changed();
+        a.save_now().unwrap();
+        assert_eq!(on_disk(), note);
+    };
+
+    // 1. el puerto lo usa otro programa: no arranca
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = stop.clone();
+    let busy = std::thread::spawn(move || {
+        for c in other.incoming() {
+            drop(c);
+            if seen.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+        }
+    });
+    press(&mut h);
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.contains("No se pudo arrancar")), "{:?}", h.state().toast.as_ref().map(|t| &t.0));
+    still_ours(&mut h, "tras el puerto ocupado");
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = std::net::TcpStream::connect(("127.0.0.1", cfg.port));
+    busy.join().unwrap();
+
+    // 2. arranca, pero el ajuste no se puede guardar: se para y se sigue aquí
+    let blocked = settings.join("puesto.json");
+    std::fs::create_dir_all(&blocked).unwrap();
+    press(&mut h);
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.contains("No se pudo guardar el ajuste")), "{:?}", h.state().toast.as_ref().map(|t| &t.0));
+    still_ours(&mut h, "tras el ajuste");
+    std::fs::remove_dir(&blocked).unwrap();
+
+    // 3. sale bien: pide reabrir y los datos son del servidor
+    press(&mut h);
+    let said = h.state().restart.clone().expect("tiene que pedir que se vuelva a abrir").join(" ");
+    let ended = server::local_remote(&cfg).stop();
+    assert!(said.contains("en marcha"), "{said}");
+    ended.unwrap();
+    assert!(h.state().local.is_none() && !h.state().persist, "esta ventana ya no guarda");
+    assert!(blocked.is_file(), "el ajuste del puesto está guardado");
+    // parado el servidor, está lo último que se guardó
+    let free = (0..100).any(|_| {
+        local::lock(&path).is_ok() || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            false
+        }
+    });
+    assert!(free, "el servidor no ha soltado los datos");
+    assert_eq!(on_disk(), "tras el ajuste");
 }

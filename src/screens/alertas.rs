@@ -37,15 +37,25 @@ pub fn card_for(app: &mut App, ui: &mut Ui, pid: u32) {
     egui::Frame::new().fill(tint(WARN, 0.07)).stroke(egui::Stroke::new(1.0, tint(WARN, 0.4))).corner_radius(10).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("⚠ Alertas clínicas").font(sbf(13.5)).color(HEADING));
+            // en un portátil, que la fila quepa en una línea
+            let low = crate::theme::compact();
+            if low {
+                ui.spacing_mut().item_spacing.x = 7.0;
+            }
+            ui.label(RichText::new(if low { "⚠" } else { "⚠ Alertas clínicas" }).font(sbf(13.5)).color(HEADING)).on_hover_text("Alertas clínicas");
             for r in &rules {
+                // el botón no se separa de su alerta: si no caben los dos, a la línea siguiente
+                let w = ui.painter().layout_no_wrap(r.title.to_string(), egui::FontId::proportional(13.0), HEADING).size().x + 130.0;
+                if ui.available_size_before_wrap().x < w {
+                    ui.end_row();
+                }
                 ui.label(RichText::new(r.title).size(13.0));
                 match app.db.alert_acked_today(pid, r.key, now) {
                     Some(a) => {
                         pill(ui, &format!("revisada por {} a las {}", a.by, a.at.format("%H:%M")), OK);
                     }
                     None => {
-                        if ui.small_button("La he revisado").on_hover_text("Queda anotado quién y cuándo; vale para hoy").clicked() {
+                        if crate::theme::small(ui, "La he revisado").on_hover_text("Queda anotado quién y cuándo; vale para hoy").clicked() {
                             let who = app.db.config.current_user.clone();
                             if app.db.ack_alert(pid, r.key, &who, now).is_ok() {
                                 app.changed();
@@ -54,7 +64,18 @@ pub fn card_for(app: &mut App, ui: &mut Ui, pid: u32) {
                     }
                 }
             }
-            if ui.small_button(if open { "Ocultar detalles" } else { "Detalles y fuentes" }).clicked() {
+            if crate::theme::small(
+                ui,
+                if open {
+                    "Ocultar detalles"
+                } else if low {
+                    "Detalles"
+                } else {
+                    "Detalles y fuentes"
+                },
+            )
+            .clicked()
+            {
                 open = !open;
             }
         });

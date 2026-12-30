@@ -60,7 +60,7 @@ fn tariffs(app: &mut App, ui: &mut Ui) {
             ui.checkbox(&mut t.is_insurer, "Es compañía aseguradora");
             ui.checkbox(&mut t.inactive, "Inactiva");
             ui.label("Descuento general sobre la tarifa privada:");
-            ui.add(egui::DragValue::new(&mut t.discount_pct).range(0.0..=100.0).suffix(" %"));
+            ui.add(crate::theme::quantity(&mut t.discount_pct).range(0.0..=100.0).suffix(" %"));
         });
         field(ui, "Observaciones", &mut t.notes, 440.0);
         ui.add_space(6.0);
@@ -85,11 +85,11 @@ fn tariffs(app: &mut App, ui: &mut Ui) {
                     lab(ui, 76.0, RichText::new(money(tr.price)).color(MUTED()));
                     match specific {
                         Some(i) => {
-                            ui.add_sized([96.0, 32.0], egui::DragValue::new(&mut t.prices[i].price).range(0.0..=100000.0).speed(1.0).fixed_decimals(2).suffix(" €"));
+                            ui.add_sized([96.0, 32.0], crate::theme::number(&mut t.prices[i].price).range(0.0..=100000.0).speed(1.0).fixed_decimals(2).suffix(" €"));
                             if ins {
-                                ui.add_sized([96.0, 32.0], egui::DragValue::new(&mut t.prices[i].insurer_fee).range(0.0..=100000.0).speed(0.5).fixed_decimals(2).suffix(" €"));
+                                ui.add_sized([96.0, 32.0], crate::theme::number(&mut t.prices[i].insurer_fee).range(0.0..=100000.0).speed(0.5).fixed_decimals(2).suffix(" €"));
                             }
-                            if ui.small_button("✖").on_hover_text("Volver al descuento general").clicked() {
+                            if crate::theme::small(ui, "✖").on_hover_text("Volver al descuento general").clicked() {
                                 t.prices.remove(i);
                             }
                         }
@@ -99,7 +99,7 @@ fn tariffs(app: &mut App, ui: &mut Ui) {
                             if ins {
                                 lab(ui, 96.0, RichText::new("—").color(MUTED()));
                             }
-                            if ui.small_button("✎").on_hover_text("Fijar un precio específico (p. ej. 0 € si lo cubre la póliza)").clicked() {
+                            if crate::theme::small(ui, "✎").on_hover_text("Fijar un precio específico (p. ej. 0 € si lo cubre la póliza)").clicked() {
                                 t.prices.push(TariffPrice { code: tr.code.clone(), price: p, insurer_fee: 0.0 });
                             }
                         }
@@ -174,11 +174,11 @@ fn treatments(app: &mut App, ui: &mut Ui) {
         });
         ui.horizontal(|ui| {
             ui.label("Precio privado");
-            ui.add(egui::DragValue::new(&mut t.price).range(0.0..=100000.0).speed(1.0).suffix(" €"));
+            ui.add(crate::theme::number(&mut t.price).range(0.0..=100000.0).speed(1.0).min_decimals(2).suffix(" €"));
             ui.label("Duración");
-            ui.add(egui::DragValue::new(&mut t.minutes).range(0..=480).speed(5).suffix(" min"));
+            ui.add(crate::theme::number(&mut t.minutes).range(0..=480).speed(5).suffix(" min"));
             ui.label("Recall a los");
-            ui.add(egui::DragValue::new(&mut t.recall_months).range(0..=36).suffix(" meses"));
+            ui.add(crate::theme::number(&mut t.recall_months).range(0..=36).suffix(" meses"));
         });
         ui.horizontal(|ui| {
             ui.label("Dibujo en odontograma:");

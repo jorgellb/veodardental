@@ -469,6 +469,9 @@ pub fn create_cancellation(db: &mut Db, invoice_id: u32, reason: &str, user: &st
     if reason.trim().is_empty() {
         return Err("Indique por qué se anula la factura.".into());
     }
+    if inv.rectifies.is_some() {
+        return Err("Una rectificativa no se anula: vuelva a facturar los tratamientos, que ya están libres.".into());
+    }
     if inv.rectified_by.is_some() {
         return Err("La factura ya tiene una rectificativa: no se puede anular.".into());
     }
@@ -1348,5 +1351,32 @@ mod tests {
         let s2 = send_pending(&mut db2, None);
         assert!(!s2.error.is_empty());
         assert_eq!(pending(&db2, &db2.verifactu).len(), db2.invoices.len());
+    }
+
+    /// Una factura anulada ya no es facturación, y ni ella ni una rectificativa
+    /// se vuelven a tocar: si no, el libro y la pantalla no cuadran.
+    #[test]
+    fn a_cancelled_invoice_does_not_count_and_is_final() {
+        let today = crate::model::today();
+        let mut db = Db::sample(today);
+        let pid = db.patients.iter().find(|p| !p.nif.is_empty()).map(|p| p.id).unwrap();
+        let code = db.treatments.iter().find(|t| t.active && t.price > 0.0).map(|t| t.code.clone()).unwrap();
+        let f = crate::informes::Filter { from: today, to: today, center: None, doctor: None };
+        let before = db.report_invoiced(&f);
+        let issue = |db: &mut Db| {
+            let e = db.add_entry(pid, &code, vec![], vec![], crate::model::TxState::Realizado, 1, today);
+            let n = db.issue_invoice(pid, &[e], today).unwrap();
+            db.invoices.iter_mut().find(|i| i.id == n).unwrap().aeat.state = "Correcto".into();
+            n
+        };
+        let n = issue(&mut db);
+        create_cancellation(&mut db, n, "Duplicada", "t").unwrap();
+        let after = db.report_invoiced(&f);
+        assert_eq!((after.net, after.invoices), (before.net, before.invoices), "la anulada no suma");
+        assert!(db.rectify_invoice(n, "otra vez").unwrap_err().contains("anulada"));
+        let m = issue(&mut db);
+        let r = db.rectify_invoice(m, "Importe equivocado").unwrap();
+        db.invoices.iter_mut().find(|i| i.id == r).unwrap().aeat.state = "Correcto".into();
+        assert!(create_cancellation(&mut db, r, "me equivoqué", "t").unwrap_err().contains("rectificativa"));
     }
 }

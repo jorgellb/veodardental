@@ -63,7 +63,7 @@ impl Default for StockState {
 }
 
 fn qty(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-6 { format!("{v:.0}") } else { format!("{v:.2}") }
+    if (v - v.round()).abs() < 1e-6 { format!("{v:.0}") } else { format!("{v:.2}").replace('.', ",") }
 }
 
 pub fn screen(app: &mut App, ui: &mut Ui) {
@@ -109,7 +109,7 @@ fn expiring(app: &mut App, ui: &mut Ui) {
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         section(ui, &format!("Caducan en los próximos {EXPIRY_DAYS} días"));
-        let mut pick = None;
+        let (mut pick, mut out) = (None, None);
         for (pid, l) in &list {
             let name = app.db.product(*pid).map(|p| p.name.clone()).unwrap_or_default();
             let gone = l.expiry.is_some_and(|e| e < app.today);
@@ -118,7 +118,19 @@ fn expiring(app: &mut App, ui: &mut Ui) {
                 if ui.link(format!("{name} · lote {} · {} · quedan {}", l.lot, l.expiry.map(fmt_expiry).unwrap_or_default(), qty(l.qty))).clicked() {
                     pick = Some(*pid);
                 }
+                if gone && small(ui, "Dar de baja").on_hover_text("Sale del almacén y queda anotado como caducado").clicked() {
+                    out = Some((*pid, l.clone()));
+                }
             });
+        }
+        if let Some((pid, l)) = out {
+            match app.db.manual_move(pid, -l.qty, MoveKind::Salida, "Caducado", &l.lot, "") {
+                Ok(()) => {
+                    app.changed();
+                    app.notify(format!("Lote {} dado de baja por caducado.", l.lot));
+                }
+                Err(e) => app.warn(e),
+            }
         }
         if let Some(p) = pick {
             app.stock.product = Some(p);
@@ -168,7 +180,12 @@ fn products(app: &mut App, ui: &mut Ui) {
                 });
                 ui.add_space(6.0);
                 let q = fold(&app.stock.filter);
-                let tbl = Table::new("prods", vec![("Código", 70.0), ("Producto", 230.0), ("Familia", 105.0), ("Stock", 70.0), ("Mínimo", 62.0), ("Pedido", 62.0), ("Coste", 76.0), ("Caduca", 76.0), ("Ubicación", 105.0)]);
+                let tbl = Table::new("prods", vec![("Código", 70.0), ("Producto", 230.0), ("Familia", 105.0), ("Stock", 70.0), ("Mínimo", 62.0), ("Pedido", 62.0), ("Coste", 76.0), ("Caduca", 76.0), ("Ubicación", 105.0)]).optional(&[
+                    "Ubicación",
+                    "Familia",
+                    "Pedido",
+                    "Código",
+                ]);
                 tbl.header(ui);
                 // también por lote (si el fabricante retira uno, se busca aquí)
                 let by_lot: std::collections::HashSet<u32> = if q.len() >= 3 { app.db.stock_moves.iter().filter(|m| fold(&m.lot).contains(&q)).map(|m| m.product_id).collect() } else { Default::default() };
@@ -245,16 +262,16 @@ fn product_panel(app: &mut App, ui: &mut Ui) {
         });
         ui.horizontal_wrapped(|ui| {
             ui.label("Mínimo");
-            ui.add(egui::DragValue::new(&mut p.min_stock).range(0.0..=100000.0));
+            ui.add(crate::theme::number(&mut p.min_stock).range(0.0..=100000.0));
             ui.label("Coste");
-            ui.add(egui::DragValue::new(&mut p.cost).range(0.0..=100000.0).speed(0.1).suffix(" €"));
+            ui.add(crate::theme::number(&mut p.cost).range(0.0..=100000.0).speed(0.1).min_decimals(2).suffix(" €"));
             ui.checkbox(&mut p.active, "Activo");
         });
         ui.horizontal_wrapped(|ui| {
             ui.label("Se compra en");
             ui.add(egui::TextEdit::singleline(&mut p.pack_name).desired_width(120.0).hint_text("caja de 100"));
             ui.label("de");
-            ui.add(egui::DragValue::new(&mut p.pack).range(0.0..=100000.0)).on_hover_text("Unidades del almacén por unidad de compra (0 o 1: por unidades)");
+            ui.add(crate::theme::number(&mut p.pack).range(0.0..=100000.0)).on_hover_text("Unidades del almacén por unidad de compra (0 o 1: por unidades)");
             ui.label("unidades");
         });
         ui.checkbox(&mut p.traced, "Lleva lote (implantes, pilares, injertos…)").on_hover_text("Se apunta el lote y la caducidad al recibirlo, y el lote que lleva cada paciente al colocárselo");
@@ -282,7 +299,7 @@ fn product_panel(app: &mut App, ui: &mut Ui) {
         section(ui, "Movimiento de almacén");
         ui.horizontal(|ui| {
             ui.label("Cantidad");
-            ui.add(egui::DragValue::new(&mut app.stock.qty).range(0.0..=100000.0).speed(0.5));
+            ui.add(crate::theme::number(&mut app.stock.qty).range(0.0..=100000.0).speed(0.5));
             ui.add_sized([110.0, 34.0], egui::TextEdit::singleline(&mut app.stock.lot).hint_text(if traced { "Lote" } else { "Lote (opcional)" }));
             ui.add_sized([90.0, 34.0], egui::TextEdit::singleline(&mut app.stock.expiry).hint_text("Caduca")).on_hover_text("Como en la caja: 03/2029");
         });
@@ -478,20 +495,20 @@ fn orders(app: &mut App, ui: &mut Ui) {
                                 if per > 1.0 {
                                     // en unidades de compra (cajas)
                                     let mut packs = (l.qty / per).round();
-                                    if ui.add(egui::DragValue::new(&mut packs).range(0.0..=10000.0)).on_hover_text(if pack_name.is_empty() { format!("cajas de {per}") } else { pack_name.clone() }).changed() {
+                                    if ui.add(crate::theme::number(&mut packs).range(0.0..=10000.0)).on_hover_text(if pack_name.is_empty() { format!("cajas de {per}") } else { pack_name.clone() }).changed() {
                                         l.qty = packs * per;
                                         touched = true;
                                     }
                                     ui.label(RichText::new(format!("× {per}")).color(MUTED()));
                                 } else {
-                                    touched |= ui.add(egui::DragValue::new(&mut l.qty).range(0.0..=100000.0)).on_hover_text("Cantidad").changed();
+                                    touched |= ui.add(crate::theme::number(&mut l.qty).range(0.0..=100000.0)).on_hover_text("Cantidad").changed();
                                 }
-                                touched |= ui.add(egui::DragValue::new(&mut l.cost).range(0.0..=100000.0).speed(0.1).suffix(" €")).changed();
+                                touched |= ui.add(crate::theme::number(&mut l.cost).range(0.0..=100000.0).speed(0.1).min_decimals(2).suffix(" €")).changed();
                             } else {
                                 ui.label(format!("{} · llegado {}", qty(l.qty), qty(l.received)));
                             }
                             lab(ui, 90.0, RichText::new(money(l.qty * l.cost)).family(sb()));
-                            if editable && ui.small_button("✖").clicked() {
+                            if editable && crate::theme::small(ui, "✖").clicked() {
                                 remove = Some(i);
                             }
                         });
@@ -513,13 +530,13 @@ fn orders(app: &mut App, ui: &mut Ui) {
                         let (_, name, traced, _, _) = pinfo(o.lines.get(row.0).map(|l| l.product_id).unwrap_or(0));
                         ui.horizontal(|ui| {
                             lab(ui, 200.0, name);
-                            ui.add(egui::DragValue::new(&mut row.1).range(0.0..=100000.0)).on_hover_text("Cantidad que llega");
+                            ui.add(crate::theme::number(&mut row.1).range(0.0..=100000.0)).on_hover_text("Cantidad que llega");
                             ui.add_sized([110.0, 30.0], egui::TextEdit::singleline(&mut row.2).hint_text(if traced { "Lote" } else { "Lote (opcional)" }));
                             ui.add_sized([90.0, 30.0], egui::TextEdit::singleline(&mut row.3).hint_text("Caduca")).on_hover_text("Como en la caja: 03/2029");
-                            if ui.small_button("＋ otro lote").on_hover_text("Otra fila de esta línea, con su lote").clicked() {
+                            if crate::theme::small(ui, "＋ otro lote").on_hover_text("Otra fila de esta línea, con su lote").clicked() {
                                 extra = Some(k);
                             }
-                            if ui.small_button("✖").on_hover_text("No ha llegado").clicked() {
+                            if crate::theme::small(ui, "✖").on_hover_text("No ha llegado").clicked() {
                                 drop_row = Some(k);
                             }
                         });
@@ -709,7 +726,7 @@ fn consumptions(app: &mut App, ui: &mut Ui) {
                     ui.selectable_value(&mut app.stock.cons_product, p.id, &p.name);
                 }
             });
-            ui.add(egui::DragValue::new(&mut app.stock.cons_qty).range(0.01..=100.0).speed(0.05));
+            ui.add(crate::theme::quantity(&mut app.stock.cons_qty).range(0.01..=100.0).speed(0.05));
             if primary(ui, "Añadir").clicked() {
                 app.db.consumptions.push(Consumption { code: app.stock.cons_code.clone(), product_id: app.stock.cons_product, qty: app.stock.cons_qty });
                 app.changed();
@@ -792,7 +809,7 @@ fn order_settings(app: &mut App, ui: &mut Ui) {
                 app.db.config.order_approval_from = on.then_some(300.0);
             }
             if let Some(v) = app.db.config.order_approval_from.as_mut() {
-                ui.add(egui::DragValue::new(v).range(0.0..=100000.0).suffix(" €"));
+                ui.add(crate::theme::number(v).range(0.0..=100000.0).min_decimals(2).suffix(" €"));
                 muted(ui, "(0: todos). Los aprueba quien lleva los gastos.");
             }
         });

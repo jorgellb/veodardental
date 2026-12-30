@@ -2,7 +2,7 @@
 //! liquidación de honorarios por colaborador.
 
 use crate::model::*;
-use chrono::{Duration, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -30,6 +30,27 @@ fn esc(s: &str) -> String {
 impl Db {
     pub fn holiday(&self, d: NaiveDate) -> Option<&Holiday> {
         self.holidays.iter().find(|h| h.date == d)
+    }
+
+    /// Pone los festivos nacionales de este año y del que viene si ese año no
+    /// tiene ninguno: la agenda no puede dar citas el 1 de enero porque se
+    /// instaló el año anterior. Un año con alguno ya está puesto (lo que la
+    /// clínica haya quitado no vuelve). Devuelve cuántos ha añadido.
+    pub fn complete_holidays(&mut self, today: NaiveDate) -> usize {
+        // dos puestos que los pusieron a la vez: uno de cada
+        let before = self.holidays.len();
+        let mut seen = std::collections::HashSet::new();
+        self.holidays.retain(|h| seen.insert((h.date, h.name.clone())));
+        let mut n = before - self.holidays.len();
+        for year in [today.year(), today.year() + 1] {
+            let national = default_holidays(year);
+            if national.iter().any(|h| self.holiday(h.date).is_some()) {
+                continue;
+            }
+            n += national.len();
+            self.holidays.extend(national);
+        }
+        n
     }
 
     /// Día laborable para la agenda (ni fin de semana ni festivo).
@@ -262,12 +283,27 @@ impl Db {
     }
 }
 
+/// Domingo de Pascua de un año (algoritmo de Meeus, Jones y Butcher).
+fn easter(year: i32) -> NaiveDate {
+    let (a, b, c) = (year % 19, year / 100, year % 100);
+    let (d, e) = (b / 4, b % 4);
+    let g = (8 * b + 13) / 25;
+    let h = (19 * a + b - d - g + 15) % 30;
+    let (i, k) = (c / 4, c % 4);
+    let l = (32 + 2 * e + 2 * i - h - k) % 7;
+    let m = (a + 11 * h + 19 * l) / 433;
+    let month = (h + l - 7 * m + 90) / 25;
+    let day = (h + l - 7 * m + 33 * month + 19) % 32;
+    NaiveDate::from_ymd_opt(year, month as u32, day as u32).unwrap_or_default()
+}
+
 /// Festivos nacionales de ejemplo para el año indicado (editables).
 pub fn default_holidays(year: i32) -> Vec<Holiday> {
     let h = |m: u32, d: u32, n: &str| Holiday { date: NaiveDate::from_ymd_opt(year, m, d).unwrap(), name: n.into() };
     vec![
         h(1, 1, "Año Nuevo"),
         h(1, 6, "Epifanía del Señor"),
+        Holiday { date: easter(year) - Duration::days(2), name: "Viernes Santo".into() },
         h(5, 1, "Fiesta del Trabajo"),
         h(8, 15, "Asunción de la Virgen"),
         h(10, 12, "Fiesta Nacional de España"),
@@ -457,5 +493,27 @@ mod tests {
         let html = db.settlement_html(2, from, d());
         assert!(html.contains("Base de los honorarios") && html.contains("160,00"), "{html}");
         assert!(db.day_sheet_html(d()).contains("<table>"));
+    }
+
+    #[test]
+    fn good_friday_is_a_holiday() {
+        for (y, m, d) in [(2026, 4, 3), (2027, 3, 26), (2028, 4, 14), (2030, 4, 19)] {
+            let day = NaiveDate::from_ymd_opt(y, m, d).unwrap();
+            assert!(default_holidays(y).iter().any(|h| h.date == day && h.name == "Viernes Santo"), "{day}");
+        }
+    }
+
+    /// Al acabar el año, el 1 y el 6 de enero ya son festivos; lo que la
+    /// clínica quitó de un año que ya tenía no vuelve.
+    #[test]
+    fn next_year_has_its_holidays() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let mut db = Db::sample(d(2026, 12, 30));
+        db.holidays = default_holidays(2026);
+        db.holidays.retain(|h| h.date != d(2026, 12, 8));
+        assert_eq!(db.complete_holidays(d(2026, 12, 30)), default_holidays(2027).len());
+        assert!(db.holiday(d(2027, 1, 1)).is_some() && db.holiday(d(2027, 1, 6)).is_some());
+        assert!(db.holiday(d(2026, 12, 8)).is_none(), "lo quitado no vuelve");
+        assert_eq!(db.complete_holidays(d(2026, 12, 30)), 0, "una sola vez");
     }
 }

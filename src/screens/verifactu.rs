@@ -274,14 +274,15 @@ fn record_actions(app: &mut App, ui: &mut Ui, f: &Invoice) {
     };
     let before = app.db.verifactu.since.map(|s| f.created < s).unwrap_or(false);
     let can_fix = matches!(st.state.as_str(), "AceptadoConErrores" | "Incorrecto");
-    let can_cancel = f.rectified_by.is_none() && (!st.pending() || before);
+    let can_cancel = f.rectifies.is_none() && f.rectified_by.is_none() && (!st.pending() || before);
     if !can_fix && !can_cancel {
         return;
     }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if can_fix && ui.button("Corregir datos y reenviar").on_hover_text("Genera un nuevo registro encadenado con los datos corregidos del destinatario").clicked() {
-            let (name, nif) = app.db.patient(f.patient_id).map(|p| (p.full_name(), p.nif.clone())).unwrap_or((f.client_name.clone(), f.client_nif.clone()));
+            let (name, nif) =
+                app.db.patient(f.patient_id).map(|p| if p.payer.is_empty() { (p.full_name(), p.nif.clone()) } else { (p.payer.name.trim().to_string(), p.payer.nif.trim().to_string()) }).unwrap_or((f.client_name.clone(), f.client_nif.clone()));
             app.vf.fix = Some(f.id);
             app.vf.fix_name = name;
             app.vf.fix_nif = nif;
@@ -311,10 +312,12 @@ fn record_actions(app: &mut App, ui: &mut Ui, f: &Invoice) {
             ui.horizontal(|ui| {
                 if primary(ui, "Generar registro y reenviar").clicked() {
                     let (name, nif) = (app.vf.fix_name.trim().to_string(), app.vf.fix_nif.trim().to_uppercase());
-                    if let Some(inv) = app.db.invoices.iter_mut().find(|i| i.id == f.id) {
-                        inv.client_name = name;
-                        inv.client_nif = nif;
-                    }
+                    let set = |app: &mut App, name: &str, nif: &str| {
+                        if let Some(inv) = app.db.invoices.iter_mut().find(|i| i.id == f.id) {
+                            (inv.client_name, inv.client_nif) = (name.to_string(), nif.to_string());
+                        }
+                    };
+                    set(app, &name, &nif);
                     match app.chain_op(crate::app::ChainOp::Correct { invoice: f.id }) {
                         Ok(_) => {
                             app.db.audit("VERI*FACTU: corrección", &f.code());
@@ -322,7 +325,11 @@ fn record_actions(app: &mut App, ui: &mut Ui, f: &Invoice) {
                             app.changed();
                             app.notify("Registro de corrección generado: se enviará a la AEAT con los pendientes.");
                         }
-                        Err(e) => app.warn(e),
+                        Err(e) => {
+                            // sin registro nuevo, la factura se queda como estaba
+                            set(app, &f.client_name, &f.client_nif);
+                            app.warn(e)
+                        }
                     }
                 }
                 if ui.button("Cancelar").clicked() {
@@ -482,7 +489,7 @@ fn settings_card(app: &mut App, ui: &mut Ui, ctx: &egui::Context) {
         if let Some(s) = cfg.since {
             ui.horizontal_wrapped(|ui| {
                 muted(ui, format!("Se envían las facturas generadas desde el {}.", s.format("%d/%m/%Y %H:%M")));
-                if ui.small_button("Enviar también las anteriores").on_hover_text("Incluye en el envío todas las facturas de la cadena").clicked() {
+                if crate::theme::small(ui, "Enviar también las anteriores").on_hover_text("Incluye en el envío todas las facturas de la cadena").clicked() {
                     cfg.since = None;
                 }
             });
@@ -527,7 +534,7 @@ fn settings_card(app: &mut App, ui: &mut Ui, ctx: &egui::Context) {
         let mut check = false;
         ui.horizontal(|ui| {
             ui.checkbox(&mut c.remember, "Recordar la contraseña en este ordenador");
-            if ui.small_button(if show { "Ocultar" } else { "Ver" }).clicked() {
+            if crate::theme::small(ui, if show { "Ocultar" } else { "Ver" }).clicked() {
                 toggle = true;
             }
             if ui.button("Comprobar certificado").clicked() {

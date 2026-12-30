@@ -454,6 +454,7 @@ impl Db {
             sending: String::new(),
             sending_since: None,
             sent_by: String::new(),
+            about: None,
         });
         id
     }

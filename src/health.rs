@@ -122,8 +122,19 @@ impl HealthForm {
             .iter()
             .filter(|q| q.allergy && self.is(q.key))
             .map(|q| {
+                // «sí, a la penicilina» también se escribe: el «sí» sobra
                 let d = self.detail(q.key).trim();
-                if d.is_empty() { "sí (sin detallar)".to_string() } else { d.to_string() }
+                let yes: String = d.chars().take(2).collect();
+                let d = if fold(&yes) == "si" && !d.chars().nth(2).is_some_and(char::is_alphanumeric) { &d[yes.len()..] } else { d }.trim_matches([' ', ',', '.', ':', ';', '?', '¿', '-']);
+                // «no sé» no es el nombre de un medicamento
+                let unknown = ["", "no se", "no lo se", "no recuerdo", "no lo recuerdo", "no me acuerdo", "no se cual", "no estoy seguro", "no estoy segura", "varios", "varias"].contains(&fold(d).as_str());
+                if !unknown {
+                    d.to_string()
+                } else if q.key == "alergia_med" {
+                    UNKNOWN_DRUG.to_string()
+                } else {
+                    "Otra alergia sin detallar".to_string()
+                }
             })
             .collect()
     }
@@ -147,18 +158,43 @@ impl HealthForm {
     }
 }
 
-/// Añade a `field` (texto separado por « · ») las entradas que falten.
+/// Ha dicho que es alérgico a un medicamento y no a cuál: se pone así en la
+/// ficha, y al recetar se avisa (ver `finance::rx_warnings`).
+pub const UNKNOWN_DRUG: &str = "Alergia a medicamento sin detallar";
+
+/// Quita de `field` las entradas que son exactamente alguna de `items`.
+fn unmerge(field: &mut String, items: &[String]) -> bool {
+    let gone: Vec<String> = items.iter().map(|x| fold(x)).collect();
+    let all: Vec<&str> = field.split(" · ").collect();
+    let left: Vec<&str> = all.iter().copied().filter(|x| !gone.contains(&fold(x.trim()))).collect();
+    let changed = left.len() != all.len();
+    if changed {
+        *field = left.join(" · ");
+    }
+    changed
+}
+
+/// Añade a `field` (texto separado por « · ») las entradas que falten. Si una
+/// ya estaba sin su detalle («Anticoagulado»), se pone la detallada
+/// («Anticoagulado (Sintrom)»).
 fn merge(field: &mut String, items: &[String]) -> bool {
+    let mut parts: Vec<String> = field.split(" · ").map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
     let mut changed = false;
     for it in items {
-        let key = it.split(" (").next().unwrap_or(it).to_lowercase();
-        if !field.to_lowercase().contains(&key) {
-            if !field.trim().is_empty() {
-                field.push_str(" · ");
-            }
-            field.push_str(it);
+        let key = fold(it.split(" (").next().unwrap_or(it).trim());
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(p) = parts.iter_mut().find(|p| fold(p) == key && it.contains(" (")) {
+            *p = it.clone();
+            changed = true;
+        } else if !parts.iter().any(|p| fold(p).contains(&key)) {
+            parts.push(it.clone());
             changed = true;
         }
+    }
+    if changed {
+        *field = parts.join(" · ");
     }
     changed
 }
@@ -207,8 +243,23 @@ impl Db {
         let Some(f) = self.health.iter().find(|h| h.id == form_id).cloned() else { return false };
         let Some(p) = self.patients.iter_mut().find(|p| p.id == f.patient_id) else { return false };
         let a = merge(&mut p.alerts, &f.alerts());
-        let b = merge(&mut p.allergies, &f.allergies().into_iter().filter(|x| !x.starts_with("sí")).collect::<Vec<_>>());
+        let b = merge(&mut p.allergies, &f.allergies());
         a || b
+    }
+
+    /// Al terminar de cambiar un cuestionario: lo que decía `before` y ya no
+    /// dice se quita de la ficha (una casilla marcada por error, otro
+    /// medicamento), y lo nuevo se pone. Devuelve si cambió algo.
+    pub fn health_changed(&mut self, before: &HealthForm) -> bool {
+        let Some(f) = self.health.iter().find(|h| h.id == before.id).cloned() else { return false };
+        let dropped = |old: Vec<String>, new: Vec<String>| old.into_iter().filter(|x| !new.contains(x)).collect::<Vec<_>>();
+        let (alerts, allergies) = (dropped(before.alerts(), f.alerts()), dropped(before.allergies(), f.allergies()));
+        let mut changed = false;
+        if let Some(p) = self.patients.iter_mut().find(|p| p.id == f.patient_id) {
+            changed |= unmerge(&mut p.alerts, &alerts);
+            changed |= unmerge(&mut p.allergies, &allergies);
+        }
+        self.apply_health(f.id) || changed
     }
 
     /// Estado del cuestionario para avisar en la ficha.
@@ -366,5 +417,50 @@ mod tests {
         let v = db.referral_stats(d() - Duration::days(3650), d());
         let total: usize = v.iter().map(|r| r.1).sum();
         assert_eq!(total, db.patients.iter().filter(|p| p.registered.is_some_and(|r| r <= d())).count());
+    }
+
+    /// Lo escrito a medias, lo corregido y lo marcado por error no se quedan en
+    /// la ficha, y un «sí» sin decir a qué también se avisa.
+    #[test]
+    fn the_file_says_what_the_form_says_now() {
+        let mut db = Db::sample(NaiveDate::from_ymd_opt(2026, 11, 4).unwrap());
+        let p = db.patients.iter_mut().find(|p| p.id == 102).unwrap();
+        (p.alerts, p.allergies) = ("Miedo a las agujas".into(), String::new());
+        let id = db.new_health(102, NaiveDate::from_ymd_opt(2026, 11, 4).unwrap(), "Recepción");
+        db.health.iter_mut().find(|h| h.id == id).unwrap().yes.clear();
+        let mut set = |yes: &[&str], details: &[(&str, &str)]| {
+            let f = db.health.iter_mut().find(|h| h.id == id).unwrap();
+            let before = f.clone();
+            f.yes = yes.iter().map(|k| (k.to_string(), true)).collect();
+            f.details = details.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            db.health_changed(&before);
+            let p = db.patient(102).unwrap();
+            (p.alerts.clone(), p.allergies.clone())
+        };
+        assert_eq!(set(&["anticoag", "embarazo", "alergia_med"], &[]), ("Miedo a las agujas · Anticoagulado · Embarazo".into(), UNKNOWN_DRUG.into()));
+        assert_eq!(set(&["anticoag", "alergia_med"], &[("anticoag", "Sintrom"), ("alergia_med", "sí, a la penicilina")]), ("Miedo a las agujas · Anticoagulado (Sintrom)".into(), "a la penicilina".into()));
+        assert_eq!(set(&["anticoag"], &[("anticoag", "Xarelto")]), ("Miedo a las agujas · Anticoagulado (Xarelto)".into(), String::new()));
+        assert_eq!(set(&[], &[]).0, "Miedo a las agujas");
+    }
+
+    /// «Si», «no sé»… no son el nombre de un medicamento: la ficha dice que
+    /// falta saber cuál, y así se avisa al recetar.
+    #[test]
+    fn an_answer_that_names_no_drug_is_an_unknown_allergy() {
+        let told = |d: &str| {
+            let mut db = Db::sample(today());
+            let id = db.new_health(101, today(), "");
+            let f = db.health.iter_mut().find(|h| h.id == id).unwrap();
+            f.yes.clear();
+            f.details.clear();
+            f.yes.insert("alergia_med".into(), true);
+            f.details.insert("alergia_med".into(), d.into());
+            f.allergies()[0].clone()
+        };
+        for d in ["", "si", "Sí", "SI.", "no sé", "No lo recuerdo", "Sí, no sé cuál"] {
+            assert_eq!(told(d), UNKNOWN_DRUG, "«{d}»");
+        }
+        assert_eq!(told("Si, penicilina"), "penicilina");
+        assert_eq!(told("Sibilium"), "Sibilium");
     }
 }

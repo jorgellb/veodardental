@@ -324,7 +324,7 @@ fn tunnel_card(app: &mut App, ui: &mut Ui) {
                     ui.label(RichText::new("No se encuentra cloudflared en este ordenador.").color(WARN));
                 }
             }
-            if ui.small_button("Buscar de nuevo").clicked() {
+            if crate::theme::small(ui, "Buscar de nuevo").clicked() {
                 action = 9;
             }
         });
@@ -406,10 +406,10 @@ fn tunnel_card(app: &mut App, ui: &mut Ui) {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Dirección temporal:").size(12.5).color(MUTED()));
                     ui.label(RichText::new(u).size(12.5).color(ACCENT_DARK));
-                    if ui.small_button("Copiar").clicked() {
+                    if crate::theme::small(ui, "Copiar").clicked() {
                         ui.ctx().copy_text(u.clone());
                     }
-                    if ui.small_button("Abrir").clicked() {
+                    if crate::theme::small(ui, "Abrir").clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(u.clone()));
                     }
                 });
@@ -1048,7 +1048,7 @@ pub fn offers_card(app: &mut App, ui: &mut Ui) {
                     OfferState::Abierta => {
                         let seen = o.invites.iter().filter(|i| i.viewed.is_some()).count();
                         pill(ui, &format!("Ofrecido a {}{}", o.invites.len(), if seen > 0 { format!(" · {seen} lo han visto") } else { String::new() }), VIOLET);
-                        if ui.small_button("Retirar").on_hover_text("Ya no se ofrece (por ejemplo, porque lo ha dado por teléfono)").clicked() {
+                        if crate::theme::small(ui, "Retirar").on_hover_text("Ya no se ofrece (por ejemplo, porque lo ha dado por teléfono)").clicked() {
                             withdraw = Some(o.id);
                         }
                     }
@@ -1305,7 +1305,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Puerto").font(mdf(12.8)).color(MUTED()));
-                    ui.add(egui::DragValue::new(&mut c.port).range(1024..=65535));
+                    ui.add(crate::theme::number(&mut c.port).range(1024..=65535));
                 });
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
@@ -1355,12 +1355,12 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             section(ui, "Normas");
             ui.horizontal(|ui| {
                 lab(ui, 150.0, RichText::new("Plazo máximo").color(TEXT));
-                ui.add(egui::DragValue::new(&mut c.days_ahead).range(1..=180).suffix(" días"));
+                ui.add(crate::theme::number(&mut c.days_ahead).range(1..=180).suffix(" días"));
                 ui.label(RichText::new("por delante").color(MUTED()));
             });
             ui.horizontal(|ui| {
                 lab(ui, 150.0, RichText::new("Antelación mínima").color(TEXT));
-                ui.add(egui::DragValue::new(&mut c.min_notice_hours).range(0..=168).suffix(" h"));
+                ui.add(crate::theme::number(&mut c.min_notice_hours).range(0..=168).suffix(" h"));
                 ui.label(RichText::new("antes de la cita").color(MUTED()));
             });
             ui.add_space(4.0);
@@ -1414,7 +1414,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             ui.add_enabled_ui(c.links, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Se puede anular o cambiar hasta");
-                    ui.add(egui::DragValue::new(&mut c.cancel_hours).range(0..=168).suffix(" h"));
+                    ui.add(crate::theme::number(&mut c.cancel_hours).range(0..=168).suffix(" h"));
                     ui.label("antes (después, llamando)");
                 });
                 ui.checkbox(&mut c.ask_health, "Pedir el cuestionario de salud a quien no lo tiene o lo tiene de hace más de un año");
@@ -1448,7 +1448,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                     });
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.add(egui::DragValue::new(&mut r.minutes).range(5..=240).speed(1.0).suffix(" min"));
+                        ui.add(crate::theme::number(&mut r.minutes).range(5..=240).speed(1.0).suffix(" min"));
                         ui.add_space(6.0);
                         for (id, alias, _) in &docs {
                             let on = r.doctors.contains(id);
@@ -1500,7 +1500,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                 });
                 ui.horizontal(|ui| {
                     ui.label("A partir de");
-                    ui.add(egui::DragValue::new(&mut c.finance_min).range(0.0..=100000.0).speed(10.0).suffix(" €"));
+                    ui.add(crate::theme::number(&mut c.finance_min).range(0.0..=100000.0).speed(10.0).min_decimals(2).suffix(" €"));
                     ui.label(RichText::new("de presupuesto").color(MUTED()));
                 });
                 ui.label(RichText::new("Si el presupuesto ya tiene un plan de financiación, también se ofrece ese.").size(12.0).color(MUTED()));
@@ -1517,11 +1517,11 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             ui.checkbox(&mut c.offer_slots, "Ofrecerlo automáticamente cuando un paciente anula su cita por internet");
             ui.horizontal_wrapped(|ui| {
                 lab(ui, 210.0, RichText::new("Pacientes avisados por hueco").color(TEXT));
-                ui.add(egui::DragValue::new(&mut c.offer_max).range(1..=30));
+                ui.add(crate::theme::number(&mut c.offer_max).range(1..=30));
             });
             ui.horizontal_wrapped(|ui| {
                 lab(ui, 210.0, RichText::new("Sólo con al menos").color(TEXT));
-                ui.add(egui::DragValue::new(&mut c.offer_min_hours).range(1..=72).suffix(" h"));
+                ui.add(crate::theme::number(&mut c.offer_min_hours).range(1..=72).suffix(" h"));
                 ui.label(RichText::new("de margen").color(MUTED()));
             });
             ui.label(RichText::new("Los huecos de anulaciones hechas en la clínica se ofrecen con un botón desde la agenda («Lista de espera»).").size(12.0).color(MUTED()));

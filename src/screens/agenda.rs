@@ -31,6 +31,8 @@ pub struct AgendaState {
     pub blk_doctor: u32,
     pub blk_every: bool,
     pub blk_date: NaiveDate,
+    /// Último día del bloqueo (unas vacaciones se ponen de una vez).
+    pub blk_to: NaiveDate,
     pub blk_start: NaiveTime,
     pub blk_end: NaiveTime,
     pub blk_reason: String,
@@ -56,6 +58,7 @@ impl AgendaState {
             blk_doctor: 1,
             blk_every: false,
             blk_date: d,
+            blk_to: d,
             blk_start: NaiveTime::from_hms_opt(14, 0, 0).unwrap(),
             blk_end: NaiveTime::from_hms_opt(15, 0, 0).unwrap(),
             blk_reason: "Formación".into(),
@@ -75,6 +78,8 @@ pub struct ApptDraft {
     pub repeat_count: u32,
     /// Cita original cuando esta es una reprogramación.
     pub from_id: Option<u32>,
+    /// De la lista de espera: al guardar la cita, sale de ella.
+    pub wait_id: Option<u32>,
 }
 
 impl ApptDraft {
@@ -117,11 +122,24 @@ impl ApptDraft {
             repeat: 0,
             repeat_count: 4,
             from_id: None,
+            wait_id: None,
         }
     }
     pub fn from(a: &Appointment) -> Self {
-        ApptDraft { a: a.clone(), is_new: false, search: String::new(), repeat: 0, repeat_count: 4, from_id: None }
+        ApptDraft { a: a.clone(), is_new: false, search: String::new(), repeat: 0, repeat_count: 4, from_id: None, wait_id: None }
     }
+}
+
+/// Cambia la situación de una cita con todo lo que lleva detrás: las horas, la
+/// señal pagada, la próxima revisión y el recordatorio sin enviar.
+pub fn change_state(app: &mut App, id: u32, st: ApptState) {
+    let Some(was) = app.db.appointments.iter().find(|a| a.id == id).map(|a| a.state) else { return };
+    set_state(&mut app.db, id, st);
+    if let Some(m) = app.db.deposit_follow(id, was, false, crate::model::now()) {
+        app.notify(m);
+    }
+    app.db.refresh_recalls(app.today);
+    app.changed();
 }
 
 /// Cambia el estado de una cita registrando las horas del flujo de recepción.
@@ -188,6 +206,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             if ui.button("🗓 Festivos y bloqueos").clicked() {
                 app.agenda.blocks_open = true;
                 app.agenda.blk_date = app.agenda.date;
+                app.agenda.blk_to = app.agenda.date;
                 app.agenda.hol_date = app.agenda.date;
             }
             if primary(ui, "＋ Nueva cita").clicked() {
@@ -537,8 +556,7 @@ fn grid(app: &mut App, ui: &mut Ui) {
         r2.context_menu(|ui| {
             for st in ApptState::ALL {
                 if ui.button(format!("● {}", st.label())).clicked() {
-                    set_state(&mut app.db, a.id, st);
-                    app.dirty = true;
+                    change_state(app, a.id, st);
                     ui.close();
                 }
             }
@@ -664,7 +682,7 @@ fn side(app: &mut App, ui: &mut Ui) {
                                 ApptState::EnConsulta => "Pasa",
                                 _ => "Fin",
                             };
-                            if ui.small_button(label).on_hover_text(format!("Cambiar a «{}»", next.label())).clicked() {
+                            if crate::theme::small(ui, label).on_hover_text(format!("Cambiar a «{}»", next.label())).clicked() {
                                 set_state(&mut app.db, a.id, next);
                                 app.dirty = true;
                             }
@@ -686,13 +704,16 @@ fn side(app: &mut App, ui: &mut Ui) {
                     ui.selectable_value(&mut app.agenda.gap_doctor, *id, n);
                 }
             });
-            ui.add(egui::DragValue::new(&mut app.agenda.gap_minutes).range(10..=240).speed(5).suffix(" min"));
+            ui.add(crate::theme::number(&mut app.agenda.gap_minutes).range(10..=240).speed(5).suffix(" min"));
         });
         ui.checkbox(&mut app.agenda.gap_afternoon, "Solo por la tarde");
         if ui.button("🔍 Buscar desde la fecha mostrada").clicked() {
             let (from, to) = if app.agenda.gap_afternoon { (NaiveTime::from_hms_opt(15, 30, 0).unwrap(), app.db.config.close_time) } else { (app.db.config.open_time, app.db.config.close_time) };
             let start = date.max(app.today);
             app.agenda.gaps = app.db.find_gaps(app.agenda.gap_doctor, start, app.agenda.gap_minutes, from, to, 21);
+            // las horas de hoy que ya han pasado no son huecos
+            let now = crate::model::now();
+            app.agenda.gaps.retain(|(d, t)| d.and_time(*t) > now);
             if app.agenda.gaps.is_empty() {
                 app.warn("No hay huecos en las próximas 3 semanas.");
             }
@@ -724,18 +745,32 @@ fn side(app: &mut App, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.add(egui::Label::new(RichText::new(app.db.patient_name(w.patient_id)).size(14.5)).truncate());
                 right_aligned(ui, |ui| {
-                    if ui.small_button("✔").on_hover_text("Ya citado: quitar de la lista").clicked() {
+                    if crate::theme::small(ui, "✔").on_hover_text("Ya citado: quitar de la lista").clicked() {
                         remove = Some(w.id);
                     }
-                    if ui.small_button("Citar").clicked() {
+                    if crate::theme::small(ui, "Citar").clicked() {
                         let mut dr = ApptDraft::new_at(app, app.agenda.date, None, Some(w.patient_id));
                         dr.a.doctor_id = w.doctor_id;
                         dr.a.reason = w.reason.clone();
+                        dr.wait_id = Some(w.id);
                         app.dialog = Dialog::Appointment(dr);
                     }
                 });
             });
-            ui.label(RichText::new(format!("{} · {} · {}", w.reason, app.db.doctor_alias(w.doctor_id), w.preference)).size(12.5).color(MUTED()));
+            ui.label(RichText::new(app.db.doctor_alias(w.doctor_id)).size(12.5).color(MUTED()));
+            let (mut reason, mut when) = (w.reason.clone(), w.preference.clone());
+            let half = (ui.available_width() - 14.0) / 2.0;
+            let edited = ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let a = ui.add_sized([half, 28.0], egui::TextEdit::singleline(&mut reason).hint_text("Motivo")).changed();
+                    ui.add_sized([half, 28.0], egui::TextEdit::singleline(&mut when).hint_text("Cuándo puede")).on_hover_text("Cuándo le viene bien («tardes», «martes y jueves»…)").changed() || a
+                })
+                .inner;
+            if edited && let Some(x) = app.db.waitlist.iter_mut().find(|x| x.id == w.id) {
+                (x.reason, x.preference) = (reason, when);
+                app.changed();
+            }
             ui.add_space(4.0);
         }
         if let Some(id) = remove {
@@ -851,23 +886,23 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Fecha").size(13.5).color(MUTED()));
-                    crate::screens::date_picker(ui, "appt_date", &mut d.a.date);
+                    crate::screens::date_picker(ui, &format!("appt_date{}", d.a.id), &mut d.a.date);
                 });
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Hora").size(13.5).color(MUTED()));
                     ui.horizontal(|ui| {
                         let mut h = d.a.start.hour();
                         let mut m = d.a.start.minute();
-                        ui.add(egui::DragValue::new(&mut h).range(7..=21).custom_formatter(|v, _| format!("{:02}", v as u32)));
+                        ui.add(crate::theme::number(&mut h).range(7..=21).custom_formatter(|v, _| format!("{:02}", v as u32)));
                         ui.label(":");
-                        ui.add(egui::DragValue::new(&mut m).range(0..=55).speed(0.3).custom_formatter(|v, _| format!("{:02}", v as u32)));
+                        ui.add(crate::theme::number(&mut m).range(0..=55).speed(0.3).custom_formatter(|v, _| format!("{:02}", v as u32)));
                         let m = (m / 5) * 5;
                         d.a.start = NaiveTime::from_hms_opt(h, m, 0).unwrap_or(d.a.start);
                     });
                 });
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Duración").size(13.5).color(MUTED()));
-                    ui.add(egui::DragValue::new(&mut d.a.minutes).range(5..=480).speed(5).suffix(" min"));
+                    ui.add(crate::theme::number(&mut d.a.minutes).range(5..=480).speed(5).suffix(" min"));
                 });
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Doctor").size(13.5).color(MUTED()));
@@ -929,7 +964,7 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
                         }
                     });
                     if d.repeat > 0 {
-                        ui.add(egui::DragValue::new(&mut d.repeat_count).range(2..=52).suffix(" citas"));
+                        ui.add(crate::theme::number(&mut d.repeat_count).range(2..=52).suffix(" citas"));
                     }
                 }
                 if let Some(t) = d.a.arrived_at {
@@ -1027,7 +1062,7 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
     }
     if resched && let Some(n) = app.db.reschedule_draft(d.a.id) {
         app.agenda.date = n.date;
-        return Dialog::Appointment(ApptDraft { a: n, is_new: true, search: String::new(), repeat: 0, repeat_count: 4, from_id: Some(d.a.id) });
+        return Dialog::Appointment(ApptDraft { a: n, is_new: true, search: String::new(), repeat: 0, repeat_count: 4, from_id: Some(d.a.id), wait_id: None });
     }
     if delete {
         return Dialog::Confirm { text: "¿Borrar definitivamente esta cita? (Si el paciente no viene, use mejor la situación «No acude».)".into(), action: ConfirmAction::DeleteAppointment(d.a.id) };
@@ -1037,10 +1072,16 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
         if d.is_new {
             d.a.id = app.db.new_id();
             app.db.appointments.push(d.a.clone());
+            if let Some(w) = d.wait_id {
+                app.db.waitlist.retain(|x| x.id != w);
+            }
             if let Some(f) = d.from_id
                 && let Some(o) = app.db.appointments.iter_mut().find(|o| o.id == f)
+                // si no vino, la falta sigue contando aunque se le dé otra cita
+                && o.state != ApptState::NoAcude
             {
                 o.state = ApptState::Reprogramada;
+                app.db.move_to_appointment(f, d.a.id);
             }
             let rep = match d.repeat {
                 1 => Some(crate::agenda_extra::Repeat::Weekly(1)),
@@ -1067,11 +1108,9 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
                 set_state(&mut app.db, d.a.id, st);
             }
             app.notify("Cita actualizada.");
-            // señal pagada: anulada en la agenda, se devuelve; si no acude, se conserva
-            if prev != st
-                && st.is_cancelled()
-                && let Some(m) = app.db.deposit_on_cancel(d.a.id, st == ApptState::NoAcude, crate::model::now())
-            {
+            // señal pagada: anulada en la agenda, se devuelve; si no acude, se
+            // conserva; y si la cita se recupera, vuelve a contar
+            if let Some(m) = app.db.deposit_follow(d.a.id, prev, false, crate::model::now()) {
                 app.notify(m);
             }
         }
@@ -1118,7 +1157,7 @@ fn blocks_dialog(app: &mut App, ctx: &egui::Context) {
                 for b in &app.db.blocks {
                     ui.horizontal(|ui| {
                         let when = b.date.map(fmt_date).unwrap_or_else(|| "Todos los días".into());
-                        if ui.small_button("🗑").on_hover_text("Quitar bloqueo").clicked() {
+                        if crate::theme::small(ui, "🗑").on_hover_text("Quitar bloqueo").clicked() {
                             del = Some(b.id);
                         }
                         ui.add(egui::Label::new(format!("{} · {} · {}–{} · {}", app.db.doctor_alias(b.doctor_id), when, hm(b.start), hm(b.end), b.reason)).truncate());
@@ -1145,8 +1184,15 @@ fn blocks_dialog(app: &mut App, ctx: &egui::Context) {
             });
             if !s.blk_every {
                 ui.horizontal(|ui| {
-                    ui.label("Día");
+                    ui.label("Del");
+                    let was = s.blk_date;
                     crate::screens::date_picker(ui, "blk_date", &mut s.blk_date);
+                    // un solo día sigue siendo un solo día; y nunca acaba antes de empezar
+                    if s.blk_date != was && (s.blk_to == was || s.blk_to < s.blk_date) {
+                        s.blk_to = s.blk_date;
+                    }
+                    ui.label("hasta");
+                    crate::screens::date_picker(ui, "blk_to", &mut s.blk_to);
                 });
             }
             ui.horizontal(|ui| {
@@ -1160,11 +1206,24 @@ fn blocks_dialog(app: &mut App, ctx: &egui::Context) {
                 if s.blk_end <= s.blk_start {
                     app.warn("La hora final debe ser posterior a la inicial.");
                 } else {
-                    let b = Block { id: 0, doctor_id: s.blk_doctor, date: (!s.blk_every).then_some(s.blk_date), start: s.blk_start, end: s.blk_end, reason: s.blk_reason.trim().to_string() };
-                    let id = app.db.new_id();
-                    app.db.blocks.push(Block { id, ..b });
+                    let b = Block { id: 0, doctor_id: s.blk_doctor, date: None, start: s.blk_start, end: s.blk_end, reason: s.blk_reason.trim().to_string() };
+                    let (from, to) = (s.blk_date, if s.blk_every { s.blk_date } else { s.blk_to.max(s.blk_date) });
+                    let every = s.blk_every;
+                    let days: Vec<NaiveDate> = from.iter_days().take_while(|d| *d <= to).take(366).collect();
+                    for d in &days {
+                        let id = app.db.new_id();
+                        app.db.blocks.push(Block { id, date: (!every).then_some(*d), ..b.clone() });
+                    }
                     app.changed();
-                    app.notify("Bloqueo añadido.");
+                    // las citas que ya había siguen ahí: alguien tiene que moverlas
+                    let today = app.today;
+                    let hit = app.db.appointments.iter().filter(|a| a.doctor_id == b.doctor_id && !a.state.is_cancelled() && a.date >= today && (every || (a.date >= from && a.date <= to)) && a.start < b.end && a.end() > b.start).count();
+                    let what = if days.len() > 1 { format!("Bloqueo añadido en {} días.", days.len()) } else { "Bloqueo añadido.".to_string() };
+                    match hit {
+                        0 => app.notify(what),
+                        1 => app.warn(format!("{what} Hay 1 cita dada en ese horario: muévala.")),
+                        n => app.warn(format!("{what} Hay {n} citas dadas en ese horario: muévalas.")),
+                    }
                 }
             }
 
@@ -1176,7 +1235,7 @@ fn blocks_dialog(app: &mut App, ctx: &egui::Context) {
             egui::ScrollArea::vertical().id_salt("hol_list").max_height(220.0).show(ui, |ui| {
                 for (i, d, n) in &hs {
                     ui.horizontal(|ui| {
-                        if ui.small_button("🗑").on_hover_text("Quitar festivo").clicked() {
+                        if crate::theme::small(ui, "🗑").on_hover_text("Quitar festivo").clicked() {
                             hdel = Some(*i);
                         }
                         ui.add(egui::Label::new(format!("{} · {}", fmt_date(*d), n)).truncate());

@@ -77,9 +77,9 @@ fn auto_card(app: &mut App, ui: &mut Ui) -> bool {
         }
         ui.horizontal_wrapped(|ui| {
             ui.label("Entre las");
-            ui.add(egui::DragValue::new(&mut c.auto_hour).range(0..=22).suffix(":00"));
+            ui.add(crate::theme::number(&mut c.auto_hour).range(0..=22).suffix(":00"));
             ui.label("y las");
-            ui.add(egui::DragValue::new(&mut c.auto_until).range(1..=24).suffix(":00"));
+            ui.add(crate::theme::number(&mut c.auto_until).range(1..=24).suffix(":00"));
             ui.label(RichText::new("(si el ordenador está apagado, se envía al encenderlo; de noche, a la mañana siguiente)").size(12.5).color(MUTED()));
         });
         ui.horizontal_wrapped(|ui| {
@@ -181,7 +181,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                 });
                 ui.vertical(|ui| {
                     small_label(ui, "Puerto");
-                    ui.add(egui::DragValue::new(&mut c.port).range(1..=65535));
+                    ui.add(crate::theme::number(&mut c.port).range(1..=65535));
                 });
             });
             ui.add_space(2.0);

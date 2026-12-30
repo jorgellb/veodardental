@@ -279,6 +279,10 @@ pub struct WaMessage {
     /// solo (lo que conteste el paciente se recoge igual).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uncertain: bool,
+    /// El día y la hora de la cita que dice el mensaje: si la cita se mueve,
+    /// lleva otro.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<NaiveDateTime>,
 }
 
 /// Parte propia de un identificador de mensaje: WAHA usa «true_<chat>_<id>».
@@ -547,10 +551,13 @@ impl Db {
         let mut v: Vec<&Appointment> = self
             .appointments
             .iter()
-            .filter(|a| a.date >= today && a.state == ApptState::Planificada)
+            // también las confirmadas al darlas o por internet: quien confirmó hace un
+            // mes es quien más lo agradece
+            .filter(|a| a.date >= today && matches!(a.state, ApptState::Planificada | ApptState::Confirmada))
             .filter(|a| a.date.and_time(a.start) - now >= Duration::hours(2))
             .filter(|a| self.wa_send_day(a.date, s.days_before) <= today)
-            .filter(|a| self.wa_for_appt(a.id).is_none())
+            .filter(|a| !self.whatsapp.iter().any(|m| m.appt_id == a.id && m.about.is_none_or(|w| w == a.date.and_time(a.start))))
+            .filter(|a| !self.messages.iter().any(|m| m.state == crate::comms::MsgState::Enviado && m.kind == crate::comms::MsgKind::RecordatorioCita && m.related == Some(a.id) && m.about == Some(a.date.and_time(a.start))))
             .filter(|a| a.patient_id.and_then(|p| self.patient(p)).is_some_and(|p| p.active && p.accepts_gdpr && p.accepts_whatsapp && !p.no_messages.contains(&crate::comms::MsgKind::RecordatorioCita) && intl(&p.mobile).is_some()))
             .collect();
         v.sort_by_key(|a| (a.date, a.start));
@@ -602,6 +609,7 @@ impl Db {
             reply_at: None,
             error: String::new(),
             uncertain: false,
+            about: Some(a.date.and_time(a.start)),
         });
         Some((id, body))
     }
@@ -811,6 +819,7 @@ impl Db {
                         };
                         if restore && let Some(x) = self.appointments.iter_mut().find(|x| x.id == appt_id) {
                             x.state = ApptState::Confirmada;
+                            self.deposit_follow(appt_id, a.state, true, now);
                         }
                         if prev == WaState::NoViene {
                             let extra = if taken { ", pero su hueco ya está ocupado: llamar para darle otro" } else { ": su cita vuelve a estar confirmada" };
@@ -824,6 +833,7 @@ impl Db {
                         }
                     }
                     Some(false) => {
+                        let mut deposit = String::new();
                         if s.cancel_on_no
                             && let Some(x) = self.appointments.iter_mut().find(|x| x.id == appt_id)
                             && matches!(x.state, ApptState::Planificada | ApptState::Confirmada)
@@ -832,9 +842,11 @@ impl Db {
                             let note = format!("Anulada por el paciente por WhatsApp el {}", now.format("%d/%m %H:%M"));
                             x.notes = if x.notes.trim().is_empty() { note } else { format!("{}\n{note}", x.notes) };
                             self.refresh_recalls(today);
+                            // la señal pagada: se devuelve o se retiene según la política
+                            deposit = self.deposit_follow(appt_id, a.state, true, now).map(|m| format!(". {m}")).unwrap_or_default();
                         }
                         if prev != new {
-                            self.add_task(today, "WhatsApp", "", Some(pid), &format!("{who} no puede venir el {when} (avisó por WhatsApp): llamar para darle otra cita"), Some(today));
+                            self.add_task(today, "WhatsApp", "", Some(pid), &format!("{who} no puede venir el {when} (avisó por WhatsApp): llamar para darle otra cita{deposit}"), Some(today));
                             self.send_msg("WhatsApp", "", &format!("{who} no podrá venir a su cita del {when} (WhatsApp)"), Some(pid));
                             if s.auto_reply {
                                 replies.push((log, to, format!("Gracias por avisarnos, {first}. Le llamaremos para buscar otra fecha.")));
@@ -1358,6 +1370,7 @@ pub fn sample_whatsapp(db: &mut Db, today: NaiveDate) {
             reply_at: confirmed.then(|| sent + Duration::minutes(14)),
             error: String::new(),
             uncertain: false,
+            about: None,
         });
     }
 }
@@ -1453,7 +1466,7 @@ mod tests {
         assert!(!due.is_empty());
         for id in &due {
             let a = db.appointments.iter().find(|a| a.id == *id).unwrap();
-            assert_eq!(a.state, ApptState::Planificada);
+            assert!(matches!(a.state, ApptState::Planificada | ApptState::Confirmada));
             let p = db.patient(a.patient_id.unwrap()).unwrap();
             assert!(p.accepts_whatsapp && p.accepts_gdpr);
             assert!(db.wa_send_day(a.date, 1) <= friday());
@@ -1902,5 +1915,22 @@ mod tests {
         // con el receptor en pausa Meta recibe 503 (y lo reintentará)
         hook.cfg.lock().unwrap().accepting = false;
         assert!(matches!(agent.post(&format!("{base}/whatsapp")).set("X-Hub-Signature-256", &sig).send_string(&payload), Err(ureq::Error::Status(503, _))));
+    }
+
+    /// Con el envío automático también llega a las citas confirmadas al darlas,
+    /// y una cita movida lleva otro WhatsApp con la hora nueva.
+    #[test]
+    fn confirmed_and_moved_appointments_are_reminded() {
+        let s = cfg();
+        let mut db = Db::sample(friday());
+        db.whatsapp.clear();
+        let id = db.wa_due(&s, at(friday(), 10, 30))[0];
+        db.appointments.iter_mut().find(|a| a.id == id).unwrap().state = ApptState::Confirmada;
+        assert!(db.wa_due(&s, at(friday(), 10, 30)).contains(&id), "confirmada hace un mes: también");
+        db.wa_prepare(&s, id, now()).unwrap();
+        assert!(!db.wa_due(&s, at(friday(), 10, 31)).contains(&id));
+        let a = db.appointments.iter_mut().find(|a| a.id == id).unwrap();
+        a.start += Duration::minutes(30);
+        assert!(db.wa_due(&s, at(friday(), 10, 32)).contains(&id), "con otra hora");
     }
 }

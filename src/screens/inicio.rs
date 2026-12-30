@@ -165,13 +165,13 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 }
                 if overdue > 0 {
                     any = true;
-                    if aviso(ui, WARN, format!("{overdue} recalls vencidos por llamar")) {
+                    if aviso(ui, WARN, plural(overdue, "recall vencido por llamar", "recalls vencidos por llamar")) {
                         app.screen = Screen::Recalls;
                     }
                 }
                 if unconfirmed > 0 {
                     any = true;
-                    if aviso(ui, INFO, format!("{unconfirmed} citas de mañana sin confirmar")) {
+                    if aviso(ui, INFO, plural(unconfirmed, "cita de mañana sin confirmar", "citas de mañana sin confirmar")) {
                         app.agenda.date = today + chrono::Duration::days(1);
                         app.screen = Screen::Agenda;
                     }
@@ -179,7 +179,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 let low = app.db.low_stock().len();
                 if low > 0 {
                     any = true;
-                    if aviso(ui, DANGER, format!("{low} productos del almacén bajo mínimo")) {
+                    if aviso(ui, DANGER, plural(low, "producto del almacén bajo mínimo", "productos del almacén bajo mínimo")) {
                         app.screen = Screen::Almacen;
                     }
                 }
@@ -201,13 +201,13 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 let late = app.db.lab_works.iter().filter(|w| w.overdue(today)).count();
                 if late > 0 {
                     any = true;
-                    if aviso(ui, WARN, format!("{late} trabajos de laboratorio retrasados")) {
+                    if aviso(ui, WARN, plural(late, "trabajo de laboratorio retrasado", "trabajos de laboratorio retrasados")) {
                         app.screen = Screen::Laboratorio;
                     }
                 }
                 if pend_b > 0 {
                     any = true;
-                    if aviso(ui, INFO, format!("{pend_b} presupuestos pendientes de aceptar ({exp} caducados)")) {
+                    if aviso(ui, INFO, format!("{}{}", plural(pend_b, "presupuesto pendiente de aceptar", "presupuestos pendientes de aceptar"), if exp > 0 { format!(" ({})", plural(exp, "caducado", "caducados")) } else { String::new() })) {
                         app.screen = Screen::Presupuestos;
                     }
                 }
@@ -278,9 +278,17 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 }
 
 /// Fila de aviso: punto de color, texto y flecha; devuelve si se pulsó.
+/// «1 cita», «3 citas».
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 fn aviso(ui: &mut Ui, color: egui::Color32, text: impl Into<String>) -> bool {
     let text = text.into();
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
+    // si no cabe en una línea, en dos (cortado no se sabía qué faltaba)
+    let w = ui.available_width();
+    let galley = ui.painter().layout(text.clone(), mdf(14.0), HEADING, (w - 66.0).max(60.0));
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, (galley.size().y + 14.0).max(42.0)), Sense::click());
     // legible para lectores de pantalla (y para las pruebas)
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
     let p = ui.painter();
@@ -291,7 +299,7 @@ fn aviso(ui: &mut Ui, color: egui::Color32, text: impl Into<String>) -> bool {
     let c = rect.left_center() + vec2(18.0, 0.0);
     p.circle_filled(c, 11.0, tint(color, 0.13));
     p.circle_filled(c, 4.0, color);
-    p.with_clip_rect(rect.shrink2(vec2(30.0, 0.0))).text(rect.left_center() + vec2(40.0, 0.0), egui::Align2::LEFT_CENTER, text, mdf(14.0), HEADING);
+    p.galley(rect.left_center() + vec2(40.0, -galley.size().y / 2.0), galley, HEADING);
     p.text(rect.right_center() - vec2(14.0, 1.0), egui::Align2::RIGHT_CENTER, "›", sbf(18.0), if resp.hovered() { ACCENT } else { SUBTLE() });
     resp.clicked()
 }

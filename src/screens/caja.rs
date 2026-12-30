@@ -49,7 +49,7 @@ fn closed(app: &mut App, ui: &mut Ui) {
         muted(ui, "Abra la caja para empezar a registrar cobros en efectivo.");
         ui.horizontal(|ui| {
             ui.label("Saldo inicial (fondo de caja)");
-            ui.add(egui::DragValue::new(&mut app.lists.cash_opening).range(0.0..=100000.0).speed(1.0).suffix(" €"));
+            ui.add(crate::theme::number(&mut app.lists.cash_opening).range(0.0..=100000.0).speed(1.0).min_decimals(2).suffix(" €"));
             if primary(ui, "Abrir caja").clicked() {
                 app.db.open_cash_session(app.lists.cash_opening);
                 app.lists.cash_counts = [0; 15];
@@ -102,7 +102,7 @@ fn open(app: &mut App, ui: &mut Ui, s: CashSession) {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.add_sized([200.0, 32.0], egui::TextEdit::singleline(&mut app.lists.cash_move_text).hint_text("Concepto (p. ej. compra material)"));
-                ui.add(egui::DragValue::new(&mut app.lists.cash_move_amount).range(0.0..=10000.0).speed(1.0).suffix(" €"));
+                ui.add(crate::theme::number(&mut app.lists.cash_move_amount).range(0.0..=10000.0).speed(1.0).min_decimals(2).suffix(" €"));
                 let mut mv = None;
                 if ui.button("＋ Entrada").clicked() {
                     mv = Some(app.lists.cash_move_amount);
@@ -137,7 +137,7 @@ fn open(app: &mut App, ui: &mut Ui, s: CashSession) {
                         format!("Moneda {:.0} cts", d * 100.0)
                     };
                     ui.label(RichText::new(label).size(14.0));
-                    ui.add(egui::DragValue::new(&mut app.lists.cash_counts[i]).range(0..=9999));
+                    ui.add(crate::theme::number(&mut app.lists.cash_counts[i]).range(0..=9999));
                     if i % 2 == 1 {
                         ui.end_row();
                     } else {
@@ -159,9 +159,25 @@ fn open(app: &mut App, ui: &mut Ui, s: CashSession) {
             } else {
                 (format!("Faltan {}", money(-diff)), DANGER)
             };
-            ui.label(RichText::new(txt).size(20.0).family(crate::theme::sb()).color(col));
+            ui.label(RichText::new(&txt).size(20.0).family(crate::theme::sb()).color(col));
             ui.add_space(6.0);
-            if danger(ui, "Cerrar caja con este arqueo").clicked() {
+            // un cierre no se deshace: si no cuadra (o no se ha contado nada), se pregunta
+            let ask = diff.abs() >= 0.005;
+            let mut close = false;
+            if app.lists.cash_confirm && ask {
+                ui.label(RichText::new(if counted == 0.0 { "No ha contado nada: la caja se cerraría con todo el efectivo en falta.".to_string() } else { format!("La caja no cuadra ({}). ¿La cierra así?", txt.to_lowercase()) }).color(DANGER));
+                ui.horizontal(|ui| {
+                    close = danger(ui, "Cerrarla con el descuadre").clicked();
+                    if ui.button("Seguir contando").clicked() {
+                        app.lists.cash_confirm = false;
+                    }
+                });
+            } else if danger(ui, "Cerrar caja con este arqueo").clicked() {
+                app.lists.cash_confirm = ask;
+                close = !ask;
+            }
+            if close {
+                app.lists.cash_confirm = false;
                 app.db.close_cash_session(s.id, counted);
                 app.lists.cash_opening = counted.min(200.0);
                 app.changed();

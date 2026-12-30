@@ -303,3 +303,15 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 - No cambia la versión de los datos: los campos nuevos son opcionales. Un programa anterior que guarde esos datos pierde el código, y hay que crear otro.
 
 **Consecuencia:** quien use la sesión del sistema del ordenador de los datos puede restablecer Dirección. La guía de instalación pide protegerla con contraseña.
+
+## D-33 Lo que no se ha podido abrir no se pisa nunca
+**Contexto.** Cuando los datos de la clínica no se pueden abrir (dañados, cifrados sin su clave, de una versión más nueva), el programa enseña los de ejemplo. Una revisión de la 0.2.2 encontró tres sitios donde esos datos de ejemplo podían acabar en el lugar de los buenos: al hacer de servidor el ordenador, al cifrar los datos y al restaurar una copia, que además no quedaba guardada.
+
+**Decisión:**
+- `App::unopened` dice si lo que se ve no son los datos de la clínica. En ese estado no se guarda, no se cifra, no se hacen copias y el ordenador no puede pasar a ser servidor.
+- Solo «no existe el fichero» es empezar de cero. Cualquier otro error de lectura es un error.
+- Restaurar una copia es la salida: aparta los ficheros que hay con otro nombre, sin borrarlos, y a partir de ahí guarda.
+- Una ventana que soltó los datos para el servidor solo los vuelve a abrir si los tenía, y leyéndolos del disco.
+- Al cerrar, si lo pendiente no se puede guardar, se pregunta antes de perderlo.
+
+**Consecuencia:** pruebas en `local::tests`, `shared::tests::a_file_that_cannot_be_read_is_not_replaced` y el ensayo `ui_tests::damaged_data_is_recovered_from_a_backup`, que se ejecuta aparte.

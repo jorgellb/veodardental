@@ -72,10 +72,10 @@ pub fn keys_card(app: &mut App, ui: &mut Ui) {
             ui.label(RichText::new("Datos para el grupo (se enseñan solo ahora: cópielos y páselos por un medio seguro)").color(WARN));
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&t).monospace().size(12.0));
-                if ui.small_button("Copiar").clicked() {
+                if crate::theme::small(ui, "Copiar").clicked() {
                     ui.ctx().copy_text(t.clone());
                 }
-                if ui.small_button("Hecho").clicked() {
+                if crate::theme::small(ui, "Hecho").clicked() {
                     app.grupo.shown = None;
                 }
             });
@@ -84,7 +84,7 @@ pub fn keys_card(app: &mut App, ui: &mut Ui) {
         for k in keys {
             ui.horizontal(|ui| {
                 ui.label(format!("{} · creada el {} por {}", k.name, k.created.format("%d/%m/%Y"), k.by));
-                if ui.small_button("Retirar").clicked() {
+                if crate::theme::small(ui, "Retirar").clicked() {
                     match app.db.group_key_revoke(k.id) {
                         Ok(()) => app.changed(),
                         Err(e) => app.warn(e),
@@ -118,7 +118,7 @@ pub fn view(app: &mut App, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&l.name).family(sb()));
                 ui.label(RichText::new(&l.address).color(MUTED()));
-                if ui.small_button("Quitar").clicked() {
+                if crate::theme::small(ui, "Quitar").clicked() {
                     let mut v = links.clone();
                     v.remove(i);
                     g.msg = crate::grupo::save_links(&v).err().map(|e| (false, e));

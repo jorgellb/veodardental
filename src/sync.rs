@@ -426,6 +426,11 @@ impl Snapshot {
         serde_json::from_str(&self.to_json()).map_err(|e| format!("datos no válidos: {e}"))
     }
 
+    /// Un ajuste de la clínica, sin convertir todos los datos.
+    pub fn setting(&self, name: &str) -> Option<serde_json::Value> {
+        serde_json::from_str::<serde_json::Value>(self.plain.get("config")?).ok()?.get(name).cloned()
+    }
+
     pub fn rev(&self) -> u64 {
         self.plain.get("rev").and_then(|r| r.parse().ok()).unwrap_or(0)
     }
@@ -673,8 +678,14 @@ struct JournalLine {
 /// a medio escribir (el ordenador se apagó mientras) se descarta. Devuelve
 /// cuántas revisiones se han puesto.
 pub fn replay_journal(db: &mut Db, data: &std::path::Path) -> Result<usize, String> {
-    let Ok(text) = std::fs::read_to_string(journal_path(data)) else { return Ok(0) };
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let bytes = match std::fs::read(journal_path(data)) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        // hay cambios apuntados y no se pueden leer: nunca «no hay nada»
+        Err(e) => return Err(e.to_string()),
+    };
+    // línea a línea: un corte a mitad de una letra solo estropea la suya
+    let lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').filter(|l| !l.trim_ascii().is_empty()).collect();
     let mut n = 0;
     let mut prev = 0;
     for (i, raw) in lines.iter().enumerate() {
@@ -683,6 +694,10 @@ pub fn replay_journal(db: &mut Db, data: &std::path::Path) -> Result<usize, Stri
         // de después no se aplica y quedaría un hueco sin avisar. Las cifradas
         // (ver `datos_cifrados`) se descifran antes
         let damaged = || if i + 1 == lines.len() { Ok(()) } else { Err(format!("La línea {} del diario de cambios está dañada: lo de después no se aplica.", i + 1)) };
+        let Ok(raw) = std::str::from_utf8(raw) else {
+            damaged()?;
+            break;
+        };
         let (line, refused) = match crate::datos_cifrados::line_from_disk(raw) {
             Ok(Some(l)) => (l, None),
             Ok(None) => {

@@ -161,6 +161,11 @@ pub fn login_screen(app: &mut App, ui: &mut Ui) {
                             ui.label(RichText::new("Elija su usuario e introduzca la contraseña para entrar.").font(mdf(14.0)).color(MUTED()));
                             ui.add_space(18.0);
                         }
+                        // que no se guarda nada se dice antes de entrar, no al perderlo
+                        if let Some(e) = &app.save_error {
+                            ui.label(RichText::new(format!("⚠ {e}")).font(mdf(14.0)).color(DANGER));
+                            ui.add_space(12.0);
+                        }
                         let cols = 3usize;
                         let gap = 10.0;
                         let tile_w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).floor();

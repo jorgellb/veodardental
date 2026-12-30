@@ -203,6 +203,7 @@ impl Db {
                 sending: String::new(),
                 sending_since: None,
                 sent_by: String::new(),
+                about: None,
             });
             if let Some(x) = self.slot_offers.iter_mut().find(|x| x.id == offer_id) {
                 x.invites[i].channel = ch.label().to_string();
@@ -303,6 +304,16 @@ impl Db {
     pub fn withdraw_offer(&mut self, id: u32) {
         if let Some(o) = self.slot_offers.iter_mut().find(|o| o.id == id && o.state == OfferState::Abierta) {
             o.state = OfferState::Retirada;
+            self.drop_offer_messages(id);
+        }
+    }
+
+    /// Los avisos de un hueco que ya no está y aún no han salido no se envían.
+    fn drop_offer_messages(&mut self, id: u32) {
+        use crate::comms::{MsgKind, MsgState};
+        for m in self.messages.iter_mut().filter(|m| m.kind == MsgKind::HuecoLibre && m.related == Some(id) && m.state == MsgState::Pendiente && m.sending.is_empty()) {
+            m.state = MsgState::Descartado;
+            m.error = "El hueco ya no está libre.".into();
         }
     }
 
@@ -323,6 +334,7 @@ impl Db {
                 && let Some(x) = self.slot_offers.iter_mut().find(|x| x.id == o.id)
             {
                 x.state = s;
+                self.drop_offer_messages(o.id);
                 changed = true;
             }
         }
@@ -529,5 +541,18 @@ mod tests {
         // demasiado pronto o sin nadie en espera: no se ofrece
         assert!(db.create_offer(FreeSlot { doctor: 4, date: today(), start: NaiveTime::from_hms_opt(9, 30, 0).unwrap(), minutes: 45, center: 1 }, None, now).is_err());
         assert!(db.create_offer(FreeSlot { doctor: 3, date: d, start: s, minutes: 30, center: 1 }, None, now).is_err(), "nadie espera a la ortodoncista");
+    }
+
+    /// Si el hueco se ocupa o se retira, los avisos que esperaban en la cola no salen.
+    #[test]
+    fn a_slot_that_is_gone_is_not_offered() {
+        use crate::comms::{MsgKind, MsgState};
+        let mut db = Db::sample(today());
+        db.generate_messages(today());
+        let m = db.messages.first().cloned().expect("un mensaje preparado");
+        let offer = |id: u32| crate::comms::Message { id, kind: MsgKind::HuecoLibre, related: Some(77), state: MsgState::Pendiente, sending: String::new(), ..m.clone() };
+        db.messages = vec![offer(1), crate::comms::Message { related: Some(78), ..offer(2) }].into();
+        db.drop_offer_messages(77);
+        assert_eq!((db.messages[0].state, db.messages[1].state), (MsgState::Descartado, MsgState::Pendiente));
     }
 }

@@ -193,8 +193,12 @@ fn key_path() -> PathBuf {
     crate::paths::config().join(crate::brand::DIR).join("copias.json")
 }
 
+/// La clave leída y de cuándo era el fichero.
 #[cfg(not(test))]
-static KEY: std::sync::Mutex<Option<Option<BackupKey>>> = std::sync::Mutex::new(None);
+type ReadKey = (Option<std::time::SystemTime>, Option<BackupKey>);
+
+#[cfg(not(test))]
+static KEY: std::sync::Mutex<Option<ReadKey>> = std::sync::Mutex::new(None);
 
 #[cfg(test)]
 thread_local! {
@@ -202,12 +206,20 @@ thread_local! {
     static KEY: std::cell::RefCell<Option<Option<BackupKey>>> = const { std::cell::RefCell::new(Some(None)) };
 }
 
-/// Clave de las copias de este ordenador (se lee una vez del disco).
+/// Clave de las copias de este ordenador. Se vuelve a leer si cambia el
+/// fichero: la pone la ventana, y las copias las hace el proceso del servidor.
 pub fn current_key() -> Option<BackupKey> {
     #[cfg(not(test))]
     {
         let mut g = KEY.lock().unwrap_or_else(|e| e.into_inner());
-        g.get_or_insert_with(|| std::fs::read_to_string(key_path()).ok().and_then(|t| serde_json::from_str(&t).ok())).clone()
+        let when = std::fs::metadata(key_path()).and_then(|m| m.modified()).ok();
+        if g.as_ref().is_none_or(|(t, _)| *t != when) {
+            let read = std::fs::read_to_string(key_path()).ok().and_then(|t| serde_json::from_str(&t).ok());
+            // a medio escribir: de momento, la que había (sin clave, la copia saldría sin cifrar)
+            let key = if when.is_some() && read.is_none() { g.take().and_then(|(_, k)| k) } else { read };
+            *g = Some((when, key));
+        }
+        g.as_ref().and_then(|(_, k)| k.clone())
     }
     #[cfg(test)]
     {
@@ -225,12 +237,9 @@ pub fn set_key(key: Option<BackupKey>) -> Result<(), String> {
                 if let Some(d) = p.parent() {
                     std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
                 }
-                std::fs::write(&p, serde_json::to_string_pretty(k).map_err(|e| e.to_string())?).map_err(|e| format!("No se pudo guardar la clave de las copias: {e}"))?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
-                }
+                // entero o nada: con el disco lleno, la clave de antes sigue valiendo
+                let tmp = p.with_extension("tmp");
+                crate::paths::write_private(&tmp, serde_json::to_string_pretty(k).map_err(|e| e.to_string())?.as_bytes()).and_then(|_| std::fs::rename(&tmp, &p)).map_err(|e| format!("No se pudo guardar la clave de las copias: {e}"))?;
             }
             None => {
                 if p.exists() {
@@ -238,7 +247,8 @@ pub fn set_key(key: Option<BackupKey>) -> Result<(), String> {
                 }
             }
         }
-        *KEY.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
+        let when = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
+        *KEY.lock().unwrap_or_else(|e| e.into_inner()) = Some((when, key));
     }
     #[cfg(test)]
     {

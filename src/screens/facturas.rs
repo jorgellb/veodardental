@@ -66,12 +66,15 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .cloned()
         .collect();
     list.sort_by_key(|i| std::cmp::Reverse((i.date, i.id)));
-    let total: f64 = list.iter().map(|i| i.total()).sum();
-    let rects = list.iter().filter(|i| i.rectifies.is_some()).count();
+    // las anuladas se ven en la lista, pero no son facturación (ni aquí, ni en
+    // los informes, ni en el libro)
+    let valid: Vec<&Invoice> = list.iter().filter(|i| !crate::verifactu::cancelled(&app.db, i.id)).collect();
+    let total: f64 = valid.iter().map(|i| i.total()).sum();
+    let rects = valid.iter().filter(|i| i.rectifies.is_some()).count();
     let pending: f64 = app.db.patients.iter().flat_map(|p| app.db.uninvoiced(p.id)).map(|e| e.amount()).sum();
     let w = kpi_w(ui, 4);
     ui.horizontal(|ui| {
-        kpi(ui, w, "Facturado en el periodo", &money(total), &format!("{} facturas", list.len() - rects), ACCENT);
+        kpi(ui, w, "Facturado en el periodo", &money(total), &format!("{} facturas", valid.len() - rects), ACCENT);
         ui.add_space(4.0);
         kpi(ui, w, "Rectificativas", &rects.to_string(), "anulaciones / correcciones", WARN);
         ui.add_space(4.0);
@@ -254,7 +257,7 @@ pub fn invoice_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
         if let Some(r) = f.rectifies {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Rectifica a la factura {} · motivo: {}", app.db.invoice(r).map(|i| i.code()).unwrap_or_default(), f.reason)).color(WARN));
-                if ui.small_button("Ver original").clicked() {
+                if crate::theme::small(ui, "Ver original").clicked() {
                     goto = Some(r);
                 }
             });
@@ -262,7 +265,7 @@ pub fn invoice_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
         if let Some(r) = f.rectified_by {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Anulada por la rectificativa {}", app.db.invoice(r).map(|i| i.code()).unwrap_or_default())).color(DANGER));
-                if ui.small_button("Ver rectificativa").clicked() {
+                if crate::theme::small(ui, "Ver rectificativa").clicked() {
                     goto = Some(r);
                 }
             });
@@ -271,7 +274,7 @@ pub fn invoice_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
         // QR, leyenda VERI*FACTU, huellas y estado del envío a la AEAT
         crate::screens::verifactu::invoice_box(app, ui, &f);
         ui.add_space(10.0);
-        if f.rectifies.is_none() && f.rectified_by.is_none() {
+        if f.rectifies.is_none() && f.rectified_by.is_none() && !crate::verifactu::cancelled(&app.db, f.id) {
             ui.horizontal(|ui| {
                 ui.add_sized([340.0, 36.0], egui::TextEdit::singleline(&mut app.lists.rect_reason).hint_text("Motivo de la rectificación"));
                 if danger(ui, "Emitir rectificativa").clicked() {
@@ -360,12 +363,24 @@ fn export_txt(app: &App, f: &Invoice) -> Result<String, String> {
 
 fn export_csv(app: &App) -> Result<String, String> {
     let path = out_dir()?.join(format!("facturas_{}_{}.csv", app.lists.inv_from.format("%Y%m%d"), app.lists.inv_to.format("%Y%m%d")));
-    let mut s = String::from("Número;Fecha;Tipo;Cliente;NIF;Base;IVA;Total;Huella\n");
+    let mut s = String::from("Número;Fecha;Tipo;Cliente;NIF;Base;IVA;Total;Huella;Estado\n");
     let mut list: Vec<&Invoice> = app.db.invoices.iter().filter(|i| i.date >= app.lists.inv_from && i.date <= app.lists.inv_to).collect();
     list.sort_by_key(|i| (i.date, i.id));
     let n = |v: f64| format!("{v:.2}").replace('.', ",");
     for f in list {
-        s.push_str(&format!("{};{};{};{};{};{};{};{};{}\n", f.code(), fmt_date(f.date), f.kind(), f.client_name.replace(';', ","), f.client_nif, n(f.base()), n(f.vat()), n(f.total()), f.hash));
+        s.push_str(&format!(
+            "{};{};{};{};{};{};{};{};{};{}\n",
+            f.code(),
+            fmt_date(f.date),
+            f.kind(),
+            f.client_name.replace(';', ","),
+            f.client_nif,
+            n(f.base()),
+            n(f.vat()),
+            n(f.total()),
+            f.hash,
+            if crate::verifactu::cancelled(&app.db, f.id) { "Anulada" } else { "" }
+        ));
     }
     std::fs::write(&path, s).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())

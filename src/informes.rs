@@ -176,7 +176,7 @@ impl Db {
     /// Facturado en el periodo (ver el módulo).
     pub fn report_invoiced(&self, f: &Filter) -> Invoiced {
         let mut out = Invoiced::default();
-        for i in self.invoices.iter().filter(|i| f.day(i.date)) {
+        for i in self.invoices.iter().filter(|i| f.day(i.date) && !crate::verifactu::cancelled(self, i.id)) {
             let t = Cents::from_eur(i.total());
             if i.rectifies.is_some() {
                 out.rectifying += 1;

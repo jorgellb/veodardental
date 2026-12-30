@@ -32,7 +32,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             ui.label("Programa");
             ui.add(egui::TextEdit::singleline(&mut f.program).desired_width(120.0));
             ui.label("Caducidad");
-            ui.add(egui::DragValue::new(&mut f.days).range(1..=365).suffix(" días"));
+            ui.add(crate::theme::number(&mut f.days).range(1..=365).suffix(" días"));
         });
         ui.add(egui::TextEdit::multiline(&mut f.packs).desired_rows(2).desired_width(f32::INFINITY).hint_text("Un lote por línea, con su contenido (p. ej. «Kit de extracción»)"));
         if primary(ui, "Registrar ciclo y etiquetas").clicked() {
@@ -107,29 +107,29 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             let id = c.id;
             ui.horizontal_wrapped(|ui| {
                 if c.state == CycleState::EnCurso {
-                    if ui.small_button("Indicadores correctos").clicked() {
+                    if crate::theme::small(ui, "Indicadores correctos").clicked() {
                         let r = app.db.validate_cycle(id, true, Some(true), now).map(|_| vec![]);
                         report(app, r);
                     }
-                    if ui.small_button("Indicador químico o Bowie-Dick no conforme").clicked() {
+                    if crate::theme::small(ui, "Indicador químico o Bowie-Dick no conforme").clicked() {
                         let r = app.db.validate_cycle(id, false, None, now).map(|_| app.db.affected_by_cycle(id));
                         report(app, r);
                     }
                 }
                 if c.state == CycleState::Validado && c.biological.is_none() {
-                    if ui.small_button("Biológico negativo (correcto)").clicked() {
+                    if crate::theme::small(ui, "Biológico negativo (correcto)").clicked() {
                         let r = app.db.biological_result(id, true, now);
                         report(app, r);
                     }
-                    if ui.small_button("Biológico positivo").on_hover_text("Ciclo fallido: se retiran sus lotes sin usar y salen los pacientes afectados").clicked() {
+                    if crate::theme::small(ui, "Biológico positivo").on_hover_text("Ciclo fallido: se retiran sus lotes sin usar y salen los pacientes afectados").clicked() {
                         let r = app.db.biological_result(id, false, now);
                         report(app, r);
                     }
                 }
-                if c.state != CycleState::Fallido && ui.small_button("Notificar incidencia…").clicked() {
+                if c.state != CycleState::Fallido && crate::theme::small(ui, "Notificar incidencia…").clicked() {
                     f.incident = format!("{id}");
                 }
-                if c.state == CycleState::Fallido && used > 0 && ui.small_button("Exportar afectados (CSV)").clicked() {
+                if c.state == CycleState::Fallido && used > 0 && crate::theme::small(ui, "Exportar afectados (CSV)").clicked() {
                     let list = app.db.affected_by_cycle(id);
                     let dir = crate::paths::documents().join(crate::brand::DIR);
                     let p = dir.join(format!("afectados_ciclo_{}_{}.csv", c.autoclave.replace(' ', "_"), c.number));

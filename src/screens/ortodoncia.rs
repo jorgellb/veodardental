@@ -173,13 +173,13 @@ fn detail(app: &mut App, ui: &mut Ui) {
                 }
             });
             ui.label("Meses");
-            ui.add(egui::DragValue::new(&mut c.months).range(1..=60));
+            ui.add(crate::theme::number(&mut c.months).range(1..=60));
         });
         ui.horizontal(|ui| {
             ui.label("Inicio");
-            crate::screens::date_picker(ui, "o_start", &mut c.start);
+            crate::screens::date_picker(ui, &format!("o_start{}", c.id), &mut c.start);
             ui.label("Honorarios");
-            ui.add(egui::DragValue::new(&mut c.fee).range(0.0..=50000.0).speed(10.0).suffix(" €"));
+            ui.add(crate::theme::number(&mut c.fee).range(0.0..=50000.0).speed(10.0).min_decimals(2).suffix(" €"));
         });
         ui.label(RichText::new("Diagnóstico").size(13.5).color(MUTED()));
         ui.add(egui::TextEdit::multiline(&mut c.diagnosis).desired_rows(2).desired_width(f32::INFINITY));
@@ -223,7 +223,7 @@ fn detail(app: &mut App, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.checkbox(&mut app.ortho.hygiene, "Higiene correcta");
             ui.label("Próximo en");
-            ui.add(egui::DragValue::new(&mut app.ortho.weeks).range(1..=26).suffix(" semanas"));
+            ui.add(crate::theme::number(&mut app.ortho.weeks).range(1..=26).suffix(" semanas"));
         });
         ui.add_sized([ui.available_width(), 32.0], egui::TextEdit::singleline(&mut app.ortho.notes).hint_text("Observaciones"));
         if primary(ui, "Guardar control y programar el siguiente").clicked() {

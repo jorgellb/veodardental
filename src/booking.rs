@@ -375,6 +375,17 @@ pub fn day_label(d: NaiveDate) -> String {
 
 // ───────────────────────────── solicitudes en la agenda ─────────────────────────────
 
+/// ¿Es el nombre de este paciente? Sin tildes ni mayúsculas, y sin exigir los
+/// dos apellidos ni el nombre compuesto entero, pero sí el nombre de pila y un
+/// apellido: todo lo escrito tiene que estar en la ficha.
+fn same_name(written: &str, p: &Patient) -> bool {
+    let words = |s: &str| fold(s).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let (w, first, last) = (words(written), words(&p.first_name), words(&p.last_name));
+    // en un teléfono de familia puede haber dos «María»
+    let surname = last.is_empty() || w.iter().skip(1).any(|x| last.contains(x));
+    surname && w.first().is_some_and(|x| first.contains(x)) && w.iter().all(|x| first.contains(x) || last.contains(x))
+}
+
 impl Db {
     /// Dirección pública de la página para pedir cita (si está publicada).
     pub fn booking_page_url(&self) -> Option<String> {
@@ -391,14 +402,14 @@ impl Db {
         r.id = self.new_id();
         r.state = ReqState::Pendiente;
         let mail = r.email.trim().to_lowercase();
-        let known = r.patient_id;
-        r.patient_id = known.or_else(|| {
-            self.patients
-                .iter()
-                .filter(|p| p.active)
-                .find(|p| same_phone(&p.mobile, &r.phone) || same_phone(&p.phone, &r.phone))
-                .or_else(|| if mail.is_empty() { None } else { self.patients.iter().find(|p| p.active && p.email.trim().to_lowercase() == mail) })
-                .map(|p| p.id)
+        // el teléfono o el correo, y además el nombre: una familia comparte
+        // teléfono, y quien pide la cita recibe el enlace a los documentos de esa ficha
+        let reached = |p: &&Patient| same_phone(&p.mobile, &r.phone) || same_phone(&p.phone, &r.phone) || (!mail.is_empty() && p.email.trim().to_lowercase() == mail);
+        let mut same = self.patients.iter().filter(|p| p.active).filter(reached).filter(|p| same_name(&r.name, p)).map(|p| p.id);
+        r.patient_id = r.patient_id.or(match (same.next(), same.next()) {
+            (Some(id), None) => Some(id),
+            // dos fichas posibles: lo decide la clínica
+            _ => None,
         });
         let id = r.id;
         self.booking_requests.push(r);
@@ -2006,7 +2017,7 @@ mod tests {
         let req = BookingRequest {
             id: 0,
             received: now(),
-            name: "Laura".into(),
+            name: db.patients[2].full_name(),
             phone,
             email: "laura@example.com".into(),
             reason: "Revisión".into(),
@@ -2043,6 +2054,46 @@ mod tests {
         assert_eq!(to, "laura@example.com");
         assert!(subject.contains("Cita confirmada") && body.contains(&start.format("%H:%M").to_string()));
         assert!(String::from_utf8(files[0].bytes.clone()).unwrap().contains(&format!("DTSTART:{}T", day.format("%Y%m%d"))));
+    }
+
+    /// El teléfono lo comparten madre e hijo: la cita se une a la ficha solo si
+    /// además es la misma persona; si no, la clínica decide.
+    #[test]
+    fn a_request_is_joined_to_a_file_only_with_the_same_name() {
+        let mut db = Db::sample(today());
+        let p = db.patients.iter_mut().find(|p| p.id == 101).unwrap();
+        (p.first_name, p.last_name, p.mobile, p.email) = ("María José".into(), "Pérez Núñez".into(), "600 111 222".into(), "familia@example.com".into());
+        let mut ask = |name: &str, phone: &str, email: &str| {
+            let r = BookingRequest {
+                id: 0,
+                received: now(),
+                name: name.into(),
+                phone: phone.into(),
+                email: email.into(),
+                reason: "Revisión".into(),
+                minutes: 30,
+                code: "0102".into(),
+                doctor_id: 1,
+                date: today() + Duration::days(14),
+                start: chrono::NaiveTime::from_hms_opt(10, 0, 0).unwrap(),
+                notes: String::new(),
+                first_visit: false,
+                patient_id: None,
+                state: ReqState::Pendiente,
+                appointment_id: None,
+                answer: String::new(),
+                center_id: 1,
+                replaces: None,
+            };
+            let id = db.booking_receive(r);
+            db.booking_requests.iter().find(|r| r.id == id).unwrap().patient_id
+        };
+        assert_eq!(ask("Maria Jose Perez", "+34 600111222", ""), Some(101), "sin tildes ni segundo apellido");
+        assert_eq!(ask("María José Pérez Núñez", "600 999 999", "Familia@example.com"), Some(101), "por el correo");
+        assert_eq!(ask("Hugo Pérez Gil", "600111222", "familia@example.com"), None, "el hijo no es la madre");
+        assert_eq!(ask("Pérez", "600111222", ""), None, "solo un apellido no basta");
+        assert_eq!(ask("María José", "600111222", ""), None, "ni solo el nombre de pila");
+        assert_eq!(ask("María José Pérez", "600 999 999", "otra@example.com"), None, "ni el teléfono ni el correo");
     }
 
     /// Sirve la página de ejemplo en el puerto 18791 durante unos minutos (para verla en un navegador).

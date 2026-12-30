@@ -190,7 +190,7 @@ pub fn edit_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
                     });
                     ui.vertical(|ui| {
                         ui.label(RichText::new("Validez (días)").size(13.5).color(MUTED()));
-                        ui.add(egui::DragValue::new(&mut b.valid_days).range(1..=730));
+                        ui.add(crate::theme::number(&mut b.valid_days).range(1..=730));
                     });
                 });
             });
@@ -210,15 +210,15 @@ pub fn edit_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
                     lab(ui, 106.0, teeth.join("-"));
                     ui.add_enabled_ui(editable, |ui| {
                         let mut ph = l.phase as u32 + 1;
-                        if ui.add_sized([56.0, 32.0], egui::DragValue::new(&mut ph).range(1..=9)).on_hover_text("Fase del plan de tratamiento").changed() {
+                        if ui.add_sized([56.0, 32.0], crate::theme::number(&mut ph).range(1..=9)).on_hover_text("Fase del plan de tratamiento").changed() {
                             l.phase = (ph - 1) as u8;
                         }
-                        ui.add_sized([66.0, 32.0], egui::DragValue::new(&mut l.units).range(1..=99));
-                        ui.add_sized([96.0, 32.0], egui::DragValue::new(&mut l.price).range(0.0..=100000.0).speed(1.0).suffix(" €"));
-                        ui.add_sized([76.0, 32.0], egui::DragValue::new(&mut l.discount_pct).range(0.0..=100.0).speed(0.5).suffix(" %"));
+                        ui.add_sized([66.0, 32.0], crate::theme::number(&mut l.units).range(1..=99));
+                        ui.add_sized([96.0, 32.0], crate::theme::number(&mut l.price).range(0.0..=100000.0).speed(1.0).min_decimals(2).suffix(" €"));
+                        ui.add_sized([76.0, 32.0], crate::theme::quantity(&mut l.discount_pct).range(0.0..=100.0).speed(0.5).suffix(" %"));
                     });
                     lab(ui, 106.0, RichText::new(money(l.amount())).family(crate::theme::sb()));
-                    if editable && ui.small_button("✖").clicked() {
+                    if editable && crate::theme::small(ui, "✖").clicked() {
                         remove = Some(i);
                     }
                 });
@@ -235,7 +235,7 @@ pub fn edit_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
                     ui.label("Descuento global:");
                     let key = egui::Id::unique(("gdisc", b.id));
                     let mut g: f64 = ui.data_mut(|d| d.get_temp(key)).unwrap_or(0.0);
-                    ui.add(egui::DragValue::new(&mut g).range(0.0..=100.0).suffix(" %"));
+                    ui.add(crate::theme::quantity(&mut g).range(0.0..=100.0).suffix(" %"));
                     if ui.button("Aplicar a todas las líneas").clicked() {
                         for l in b.lines.iter_mut() {
                             l.discount_pct = g;
@@ -269,17 +269,17 @@ pub fn edit_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
                     if let Some(pl) = &mut b.plan {
                         ui.horizontal(|ui| {
                             ui.label("Entrada");
-                            ui.add(egui::DragValue::new(&mut pl.down_payment).range(0.0..=total).speed(10.0).suffix(" €"));
+                            ui.add(crate::theme::number(&mut pl.down_payment).range(0.0..=total).speed(10.0).min_decimals(2).suffix(" €"));
                             ui.label("Cuotas");
-                            if ui.add(egui::DragValue::new(&mut pl.installments).range(1..=60)).changed() {
+                            if ui.add(crate::theme::number(&mut pl.installments).range(1..=60)).changed() {
                                 pl.paid.resize(pl.installments as usize, false);
                             }
                             ui.label("cada");
-                            ui.add(egui::DragValue::new(&mut pl.every_months).range(1..=12).suffix(" mes"));
+                            ui.add(crate::theme::number(&mut pl.every_months).range(1..=12).suffix(" mes"));
                         });
                         ui.horizontal(|ui| {
                             ui.label("Primera cuota:");
-                            crate::screens::date_picker(ui, "plan_first", &mut pl.first_date);
+                            crate::screens::date_picker(ui, &format!("plan_first{}", b.id), &mut pl.first_date);
                         });
                         ui.label(RichText::new(pl.installments_text(total)).family(crate::theme::sb()));
                         muted(ui, format!("Última cuota: {}", fmt_date(pl.due_date(pl.installments.saturating_sub(1)))));
@@ -449,7 +449,7 @@ fn plan_card(app: &App, ui: &mut Ui, b: &mut Budget, editable: bool, act: &mut O
         if let Some(n) = b.tp.replaced_by {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Sustituido por una versión más nueva: se conserva tal cual y ya no se puede aceptar.").color(WARN));
-                if ui.small_button("Abrir la versión nueva").clicked() {
+                if crate::theme::small(ui, "Abrir la versión nueva").clicked() {
                     *open_other = Some(n);
                 }
             });
@@ -479,7 +479,7 @@ fn plan_card(app: &App, ui: &mut Ui, b: &mut Budget, editable: bool, act: &mut O
         for (oid, alt, total, st) in others {
             ui.horizontal(|ui| {
                 ui.label(format!("Alternativa {alt} · {total} · {}", st.label()));
-                if ui.small_button("Abrir").clicked() {
+                if crate::theme::small(ui, "Abrir").clicked() {
                     *open_other = Some(oid);
                 }
             });

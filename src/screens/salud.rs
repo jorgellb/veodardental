@@ -138,7 +138,7 @@ pub fn patient_tab(app: &mut App, ui: &mut Ui, pid: u32) {
                         ui.horizontal(|ui| {
                             ui.add_space(30.0);
                             ui.label("Cigarrillos al día");
-                            ui.add(egui::DragValue::new(&mut f.cigarettes).range(0..=80));
+                            ui.add(crate::theme::number(&mut f.cigarettes).range(0..=80));
                         });
                     }
                 }
@@ -154,7 +154,7 @@ pub fn patient_tab(app: &mut App, ui: &mut Ui, pid: u32) {
                         });
                         ui.add_space(10.0);
                         ui.label("Cepillados al día");
-                        ui.add(egui::DragValue::new(&mut f.brushings).range(0..=6));
+                        ui.add(crate::theme::number(&mut f.brushings).range(0..=6));
                     });
                     ui.label(RichText::new("Utiliza para su higiene").color(MUTED()));
                     ui.horizontal_wrapped(|ui| {
@@ -200,10 +200,14 @@ pub fn patient_tab(app: &mut App, ui: &mut Ui, pid: u32) {
         if sign && let Err(e) = app.db.sign_health(id) {
             app.warn(e);
         }
-        if app.db.apply_health(id) {
-            app.notify("Avisos de salud añadidos a la ficha del paciente.");
-        }
         app.changed();
+        if app.lists.health_edit.as_ref().is_none_or(|b| b.id != id) {
+            app.lists.health_edit = Some(orig);
+        }
+    }
+    // a la ficha, cuando se termina de escribir (no letra a letra: «P · Pe · Pen»)
+    if !ui.ctx().egui_wants_keyboard_input() {
+        app.finish_health();
     }
 }
 

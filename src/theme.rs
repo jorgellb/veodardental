@@ -288,6 +288,39 @@ pub fn save_display(d: Display) -> Result<(), String> {
     std::fs::write(&p, serde_json::to_string_pretty(&d).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
+thread_local! {
+    // por hilo: el programa dibuja en uno solo, y las pruebas, que corren a la
+    // vez con ventanas de distinto alto, no se lo cambian unas a otras
+    static COMPACT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Por debajo de este alto de ventana, el modo compacto: un portátil de
+/// 1366 × 768 o de 1440 × 900, o uno de 1920 × 1080 ampliado al 125 %.
+pub const COMPACT_HEIGHT: f32 = 940.0;
+
+/// ¿La ventana es baja? Se aprietan márgenes, cabeceras y tarjetas para que
+/// quede sitio para trabajar; la letra no se reduce.
+pub fn compact() -> bool {
+    COMPACT.get()
+}
+
+/// Al empezar cada fotograma: pone o quita el modo compacto según el alto de
+/// la ventana. En modo tableta no se usa: los botones son para el dedo.
+pub fn fit_height(ctx: &egui::Context, d: Display) {
+    let on = !d.tablet && ctx.content_rect().height() < COMPACT_HEIGHT;
+    COMPACT.set(on);
+    let key = egui::Id::unique("modo_compacto");
+    if ctx.data(|m| m.get_temp::<bool>(key)) != Some(on) {
+        ctx.data_mut(|m| m.insert_temp(key, on));
+        apply_style(ctx, d);
+    }
+}
+
+/// Un valor para la ventana normal y otro para la baja.
+pub fn dense(normal: f32, low: f32) -> f32 {
+    if compact() { low } else { normal }
+}
+
 /// Tamaño mínimo de lo que se toca con el dedo en el modo tableta.
 pub const TOUCH: Vec2 = vec2(52.0, 48.0);
 
@@ -303,6 +336,12 @@ pub fn apply_display(ctx: &egui::Context, d: Display) {
 pub fn apply_style(ctx: &egui::Context, d: Display) {
     apply(ctx);
     let mut style = (*ctx.global_style()).clone();
+    if compact() && !d.tablet {
+        style.spacing.item_spacing = vec2(10.0, 7.0);
+        style.spacing.button_padding = vec2(13.0, 6.0);
+        style.spacing.interact_size = vec2(44.0, 31.0);
+        style.spacing.window_margin = Margin::same(16);
+    }
     if d.tablet {
         style.spacing.interact_size = TOUCH;
         style.spacing.button_padding = vec2(20.0, 12.0);
@@ -439,7 +478,7 @@ pub fn radial_glow(p: &Painter, center: egui::Pos2, radius: f32, color: Color32,
 }
 
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    Frame::new().fill(CARD).stroke(Stroke::new(1.0, BORDER())).corner_radius(CornerRadius::same(18)).inner_margin(Margin::symmetric(22, 20)).shadow(shadow()).show(ui, add).inner
+    Frame::new().fill(CARD).stroke(Stroke::new(1.0, BORDER())).corner_radius(CornerRadius::same(18)).inner_margin(if compact() { Margin::symmetric(18, 13) } else { Margin::symmetric(22, 20) }).shadow(shadow()).show(ui, add).inner
 }
 
 /// Título de pantalla con subtítulo.
@@ -449,11 +488,11 @@ pub fn title(ui: &mut Ui, text: &str, sub: &str) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
         ui.add_space(2.0);
-        ui.label(RichText::new(text).font(df(28.0)).color(HEADING));
+        ui.label(RichText::new(text).font(df(dense(28.0, 23.0))).color(HEADING));
         if !sub.is_empty() {
             ui.label(RichText::new(sub).font(mdf(14.0)).color(MUTED()));
         }
-        ui.add_space(12.0);
+        ui.add_space(dense(12.0, 4.0));
     });
 }
 
@@ -497,7 +536,8 @@ pub fn kpi(ui: &mut Ui, width: f32, label: &str, value: &str, sub: &str, color: 
 
 /// Indicador con el icono de una sección del programa.
 pub fn kpi_icon(ui: &mut Ui, width: f32, label: &str, value: &str, sub: &str, color: Color32, icon: Option<crate::app::Screen>) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 118.0), Sense::hover());
+    let low = compact();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, dense(118.0, 84.0)), Sense::hover());
     let p = ui.painter();
     let r = CornerRadius::same(18);
     p.add(shadow().as_shape(rect, r));
@@ -506,31 +546,37 @@ pub fn kpi_icon(ui: &mut Ui, width: f32, label: &str, value: &str, sub: &str, co
     // icono en un cuadrado redondeado de color (solo si hay sitio)
     let x = match icon {
         Some(s) if width >= 210.0 => {
-            let badge = Rect::from_min_size(rect.min + vec2(20.0, 20.0), vec2(42.0, 42.0));
+            let badge = Rect::from_min_size(rect.min + vec2(20.0, dense(20.0, 10.0)), vec2(42.0, 42.0));
             p.rect_filled(badge, CornerRadius::same(12), tint(color, 0.12));
             crate::icons::nav_icon(p, s, badge.center(), color);
             76.0
         }
         _ => {
             // sin icono: una pequeña marca de color junto a la etiqueta
-            p.rect_filled(Rect::from_min_size(rect.min + vec2(20.0, 25.0), vec2(8.0, 8.0)), CornerRadius::same(3), color);
+            p.rect_filled(Rect::from_min_size(rect.min + vec2(20.0, dense(25.0, 14.0)), vec2(8.0, 8.0)), CornerRadius::same(3), color);
             20.0
         }
     };
     let label_x = if x == 20.0 { 36.0 } else { x };
     let clip = p.with_clip_rect(rect.shrink(2.0));
-    clip.text(rect.min + vec2(label_x, 20.0), Align2::LEFT_TOP, label, mdf(13.2), MUTED());
+    clip.text(rect.min + vec2(label_x, dense(20.0, 9.0)), Align2::LEFT_TOP, label, mdf(13.2), MUTED());
     // el importe se reduce para que quepa entero en la tarjeta
     let room = rect.width() - x - 16.0;
-    let mut size = 26.0;
+    let full = dense(26.0, 22.0);
+    let mut size = full;
     while size > 17.0 && p.layout_no_wrap(value.to_string(), df(size), HEADING).size().x > room {
         size -= 1.0;
     }
-    clip.text(rect.min + vec2(x, 37.0 + (26.0 - size) * 0.6), Align2::LEFT_TOP, value, df(size), HEADING);
+    clip.text(rect.min + vec2(x, dense(37.0, 25.0) + (full - size) * 0.6), Align2::LEFT_TOP, value, df(size), HEADING);
     if !sub.is_empty() {
-        let sub_pos = rect.min + vec2(20.0, 88.0);
+        let sub_pos = rect.min + vec2(20.0, dense(88.0, 59.0));
         clip.circle_filled(sub_pos + vec2(3.0, 8.0), 3.0, color);
-        clip.text(sub_pos + vec2(12.0, 0.0), Align2::LEFT_TOP, sub, mdf(12.8), mix(color, HEADING, 0.15));
+        // si no cabe, acaba en «…» en vez de cortarse a media palabra
+        let col = mix(color, HEADING, 0.15);
+        let mut job = egui::text::LayoutJob::simple_singleline(sub.to_string(), mdf(if low { 12.4 } else { 12.8 }), col);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 44.0);
+        let g = clip.layout_job(job);
+        clip.galley(sub_pos + vec2(12.0, 0.0), g, col);
     }
 }
 
@@ -548,6 +594,21 @@ pub fn secondary(ui: &mut Ui, text: &str) -> egui::Response {
 
 pub fn danger(ui: &mut Ui, text: &str) -> egui::Response {
     ui.add(egui::Button::new(RichText::new(text).color(Color32::WHITE).font(sbf(14.5))).fill(DANGER).stroke(Stroke::new(1.0, mix(DANGER, HEADING, 0.2))).corner_radius(CornerRadius::same(10)).min_size(vec2(0.0, 38.0)))
+}
+
+/// Botón pequeño, para una acción dentro de una línea o de una fila de tabla.
+pub fn small(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let old = (ui.spacing().button_padding, ui.spacing().interact_size);
+    let touch = old.1.y >= TOUCH.y;
+    let sp = ui.spacing_mut();
+    if !touch {
+        sp.button_padding = vec2(10.0, 3.0);
+        sp.interact_size.y = 25.0;
+    }
+    let r = ui.add(egui::Button::new(text).corner_radius(CornerRadius::same(8)));
+    let sp = ui.spacing_mut();
+    (sp.button_padding, sp.interact_size) = old;
+    r
 }
 
 /// Campo con etiqueta encima.
@@ -599,16 +660,120 @@ fn visible_width(ui: &Ui) -> f32 {
     ui.available_width().min(ui.clip_rect().max.x - ui.cursor().min.x - 4.0).max(0.0)
 }
 
+/// Ancho de cada columna. `base` son las proporciones pedidas; `need`, lo que
+/// ocupa lo más largo de cada una. Si con las proporciones cabe todo, se
+/// quedan. Si no, cada columna tiene lo que necesita, y si ni así cabe ceden
+/// las más largas: una fecha, un teléfono o un importe salen enteros.
+fn column_widths(base: &[f32], need: &[f32], avail: f32) -> Vec<f32> {
+    let sum = base.iter().sum::<f32>().max(1.0);
+    let prop: Vec<f32> = base.iter().map(|b| b * avail / sum).collect();
+    if prop.iter().zip(need).all(|(p, n)| p >= n) {
+        return prop;
+    }
+    let extra = avail - need.iter().sum::<f32>();
+    if extra >= 0.0 {
+        return base.iter().zip(need).map(|(b, n)| n + b * extra / sum).collect();
+    }
+    let mut by_size = need.to_vec();
+    by_size.sort_by(f32::total_cmp);
+    let (mut left, mut cap) = (avail, 0.0);
+    for (i, n) in by_size.iter().enumerate() {
+        cap = left / (by_size.len() - i) as f32;
+        if *n > cap {
+            break;
+        }
+        left -= n;
+    }
+    need.iter().map(|n| n.min(cap)).collect()
+}
+
+/// Como [`column_widths`], pero antes de cortar quita (ancho 0) las columnas
+/// de `order` que hagan falta para que las demás se lean.
+fn fit_columns(base: &[f32], need: &[f32], order: &[usize], avail: f32) -> Vec<f32> {
+    let mut shown: Vec<usize> = (0..base.len()).collect();
+    for i in order {
+        // lo mínimo para leerse: lo que ocupa cada una, y las largas, lo pedido
+        let least: f32 = shown.iter().map(|c| need[*c].min(base[*c].max(90.0))).sum();
+        if least <= avail {
+            break;
+        }
+        shown.retain(|c| c != i);
+    }
+    let pick = |v: &[f32]| shown.iter().map(|c| v[*c]).collect::<Vec<f32>>();
+    let mut out = vec![0.0; base.len()];
+    for (c, w) in shown.iter().zip(column_widths(&pick(base), &pick(need), avail)) {
+        out[*c] = w;
+    }
+    out
+}
+
+#[cfg(test)]
+thread_local! {
+    static CUT: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// Celdas que no han cabido desde la última vez (tabla y texto), para las pruebas.
+#[cfg(test)]
+pub fn cut_cells() -> Vec<(String, String)> {
+    CUT.with_borrow_mut(std::mem::take)
+}
+
+/// Campo de número: se escribe con coma o con punto (el de egui solo entiende
+/// el punto: «45,50» se quedaba en 45) y se enseña con coma.
+pub fn number<N: egui::emath::Numeric>(v: &mut N) -> egui::DragValue<'_> {
+    egui::DragValue::new(v).custom_parser(crate::model::parse_number).custom_formatter(|n, d| egui::emath::format_with_decimals_in_range(n, d).replace('.', ","))
+}
+
+/// Como [`number`], para cantidades pequeñas y porcentajes: ahí «1.250» es uno
+/// y cuarto, no mil doscientos cincuenta.
+pub fn quantity<N: egui::emath::Numeric>(v: &mut N) -> egui::DragValue<'_> {
+    number(v).custom_parser(|t| crate::model::parse_number(&if t.contains(',') { t.to_string() } else { t.replace('.', ",") }))
+}
+
+/// Separación entre columnas y margen izquierdo de la fila.
+const COL_GAP: f32 = 12.0;
+const ROW_PAD: f32 = 14.0;
+
 pub struct Table<'a> {
-    #[allow(dead_code)]
     pub id: &'a str,
     pub cols: Vec<(&'a str, f32)>,
     pub row_h: f32,
+    /// Columnas que se quitan si no hay sitio, en este orden.
+    pub extra: &'static [&'static str],
 }
 
 impl<'a> Table<'a> {
     pub fn new(id: &'a str, cols: Vec<(&'a str, f32)>) -> Self {
-        Self { id, cols, row_h: 40.0 }
+        Self { id, cols, row_h: dense(40.0, 32.0), extra: &[] }
+    }
+
+    /// Columnas de las que se puede prescindir en una ventana estrecha (están
+    /// también en la ficha de al lado): mejor sin ellas que todas cortadas.
+    pub fn optional(mut self, names: &'static [&'static str]) -> Self {
+        self.extra = names;
+        self
+    }
+
+    /// Dónde se guarda lo que ocupa cada columna (de un fotograma al siguiente).
+    fn key(&self) -> egui::Id {
+        egui::Id::unique(("tabla", self.id, self.cols.iter().map(|c| c.0).collect::<Vec<_>>()))
+    }
+
+    /// Ancho de cada columna: según su contenido si las filas son de
+    /// [`Table::row`]; las proporciones pedidas si la pantalla dibuja las suyas.
+    fn widths(&self, ui: &Ui) -> Vec<f32> {
+        let base: Vec<f32> = self.cols.iter().map(|c| c.1).collect();
+        match ui.data(|d| d.get_temp::<Vec<f32>>(self.key())) {
+            Some(need) => {
+                let most = base.iter().sum::<f32>() * 2.5;
+                let order: Vec<usize> = self.extra.iter().filter_map(|n| self.cols.iter().position(|c| c.0 == *n)).collect();
+                fit_columns(&base, &need, &order, (visible_width(ui) - ROW_PAD).min(most))
+            }
+            None => {
+                let k = self.scale(ui);
+                base.iter().map(|b| b * k).collect()
+            }
+        }
     }
 
     /// Factor para que las columnas ocupen todo el ancho disponible. Se
@@ -621,16 +786,16 @@ impl<'a> Table<'a> {
     }
 
     pub fn header(&self, ui: &mut Ui) {
-        let k = self.scale(ui);
-        let w: f32 = self.cols.iter().map(|c| c.1).sum::<f32>() * k;
-        let (rect, _) = ui.allocate_exact_size(vec2(w.max(visible_width(ui)), 34.0), Sense::hover());
+        let widths = self.widths(ui);
+        let w: f32 = widths.iter().sum();
+        let (rect, _) = ui.allocate_exact_size(vec2(w.max(visible_width(ui)), dense(34.0, 28.0)), Sense::hover());
         let p = ui.painter();
         p.rect_filled(rect, CornerRadius::same(8), WASH);
-        let mut x = rect.min.x + 14.0;
-        for (name, cw) in &self.cols {
-            let clip = Rect::from_min_size(pos2(x, rect.min.y), vec2(cw * k - 6.0, rect.height()));
+        let mut x = rect.min.x + ROW_PAD;
+        for ((name, _), cw) in self.cols.iter().zip(widths).filter(|(_, cw)| *cw > 0.0) {
+            let clip = Rect::from_min_size(pos2(x, rect.min.y), vec2(cw - 6.0, rect.height()));
             p.with_clip_rect(clip).text(pos2(x, rect.center().y), Align2::LEFT_CENTER, name.to_uppercase(), sbf(11.3), SUBTLE());
-            x += cw * k;
+            x += cw;
         }
         ui.add_space(-4.0);
     }
@@ -638,8 +803,8 @@ impl<'a> Table<'a> {
     /// Dibuja una fila; devuelve la respuesta de clic.
     pub fn row(&self, ui: &mut Ui, idx: usize, selected: bool, cells: &[(String, Color32)]) -> egui::Response {
         let _ = idx;
-        let k = self.scale(ui);
-        let w: f32 = self.cols.iter().map(|c| c.1).sum::<f32>() * k;
+        let widths = self.widths(ui);
+        let w: f32 = widths.iter().sum();
         let (rect, resp) = ui.allocate_exact_size(vec2(w.max(visible_width(ui)), self.row_h), Sense::click());
         let p = ui.painter();
         if selected {
@@ -649,20 +814,63 @@ impl<'a> Table<'a> {
             p.rect_filled(rect, CornerRadius::same(8), ROW_HOVER);
         }
         p.hline(rect.x_range().shrink(6.0), rect.max.y - 0.5, Stroke::new(1.0, HAIRLINE()));
-        let mut x = rect.min.x + 14.0;
-        for (i, (_, cw)) in self.cols.iter().enumerate() {
-            let cw = cw * k;
+        let mut x = rect.min.x + ROW_PAD;
+        let mut need: Vec<f32> = vec![0.0; self.cols.len()];
+        let mut whole: Option<&str> = None;
+        let pointer = resp.hover_pos();
+        for (i, cw) in widths.iter().enumerate() {
             if let Some((txt, col)) = cells.get(i) {
-                let clip = Rect::from_min_size(pos2(x, rect.min.y), vec2(cw - 8.0, rect.height()));
                 let font = if i == 0 && selected { mdf(14.3) } else { FontId::proportional(14.3) };
-                p.with_clip_rect(clip).text(pos2(x, rect.center().y), Align2::LEFT_CENTER, txt, font, *col);
+                let mut job = egui::text::LayoutJob::simple_singleline(txt.clone(), font, *col);
+                let mut g = p.layout_job(job.clone());
+                need[i] = g.size().x + COL_GAP;
+                if *cw <= 0.0 {
+                    continue;
+                }
+                // no cabe: acaba en «…», y el texto entero sale al pasar por encima
+                let room = (cw - COL_GAP + 1.0).max(8.0);
+                if g.size().x > room {
+                    #[cfg(test)]
+                    CUT.with_borrow_mut(|c| c.push((self.id.to_string(), txt.clone())));
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+                    g = p.layout_job(job);
+                    if pointer.is_some_and(|m| m.x >= x && m.x < x + cw) {
+                        whole = Some(txt);
+                    }
+                }
+                p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, *col);
             }
             x += cw;
         }
+        self.remember(ui, &need);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        resp
+        match whole {
+            Some(t) => resp.on_hover_text(t),
+            None => resp,
+        }
+    }
+
+    /// Apunta lo que ocupa cada columna; si alguna crece, se vuelve a dibujar
+    /// ya con su ancho.
+    fn remember(&self, ui: &Ui, row: &[f32]) {
+        let key = self.key();
+        let mut need = ui.data(|d| d.get_temp::<Vec<f32>>(key)).unwrap_or_else(|| {
+            let p = ui.painter();
+            self.cols.iter().map(|c| p.layout_no_wrap(c.0.to_uppercase(), sbf(11.3), SUBTLE()).size().x + COL_GAP).collect()
+        });
+        let mut grew = false;
+        for (n, r) in need.iter_mut().zip(row) {
+            if *r > *n + 0.5 {
+                *n = *r;
+                grew = true;
+            }
+        }
+        if grew || ui.data(|d| d.get_temp::<Vec<f32>>(key)).is_none() {
+            ui.data_mut(|d| d.insert_temp(key, need));
+            ui.ctx().request_repaint();
+        }
     }
 }
 
@@ -720,6 +928,35 @@ pub fn lab(ui: &mut Ui, w: f32, text: impl Into<egui::WidgetText>) -> egui::Resp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reparto de columnas: con sitio, las proporciones de siempre; sin él, lo
+    /// corto (fechas, teléfonos, importes) entero y se recorta lo largo.
+    #[test]
+    fn narrow_tables_cut_the_long_columns_only() {
+        let base = [100.0, 200.0, 100.0];
+        assert_eq!(column_widths(&base, &[80.0, 90.0, 60.0], 800.0), vec![200.0, 400.0, 200.0]);
+        // cabe todo, pero no con las proporciones: cada una lo suyo y el resto se reparte
+        let w = column_widths(&base, &[130.0, 150.0, 60.0], 400.0);
+        assert!(w[0] >= 130.0 && w[1] >= 150.0 && w[2] >= 60.0, "{w:?}");
+        assert!((w.iter().sum::<f32>() - 400.0).abs() < 0.01, "{w:?}");
+        // no cabe: la fecha y el importe, enteros; el concepto cede
+        let w = column_widths(&base, &[90.0, 500.0, 80.0], 400.0);
+        assert_eq!((w[0], w[1], w[2]), (90.0, 230.0, 80.0));
+        // dos largas ceden por igual
+        let w = column_widths(&base, &[90.0, 500.0, 300.0], 400.0);
+        assert_eq!((w[0], w[1], w[2]), (90.0, 155.0, 155.0));
+    }
+
+    /// Las columnas prescindibles se quitan antes de cortar las demás, y solo
+    /// las que hagan falta.
+    #[test]
+    fn optional_columns_go_before_the_others_are_cut() {
+        let (base, need) = ([70.0, 230.0, 100.0, 80.0], [70.0, 400.0, 100.0, 80.0]);
+        assert!(fit_columns(&base, &need, &[2, 3], 700.0).iter().all(|w| *w > 0.0));
+        let w = fit_columns(&base, &need, &[2, 3], 400.0);
+        assert_eq!((w[0], w[2], w[3]), (70.0, 0.0, 80.0), "{w:?}");
+        assert_eq!(w[1], 250.0);
+    }
 
     /// Contraste (WCAG 2.1) sobre el blanco de las tarjetas y el fondo: el
     /// texto secundario, al menos 4,5 (AA); con contraste alto, 7 (AAA) el

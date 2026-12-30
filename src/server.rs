@@ -746,6 +746,8 @@ struct State {
     journal_lines: usize,
     journal_bytes: usize,
     last_backup_day: Option<chrono::NaiveDate>,
+    /// Cuándo se miró si faltaba la segunda copia.
+    second: crate::tools::SecondCopy,
     /// Cómo fue la última copia diaria (se enseña en los puestos a Dirección).
     backup: crate::tools::BackupStatus,
     /// Sesiones abiertas, por la huella (SHA-256) de su código.
@@ -913,6 +915,7 @@ impl State {
             journal_lines: 0,
             journal_bytes: 0,
             last_backup_day: None,
+            second: Default::default(),
             backup: crate::tools::BackupStatus::from_dir(&crate::tools::backup_dir()),
             sessions,
             sessions_saved: Instant::now(),
@@ -960,8 +963,11 @@ impl State {
         }
         let mut line = crate::datos_cifrados::line_to_disk(&sync::journal_line(rev, &self.snap, touched))?;
         line.push('\n');
-        if let Some(f) = self.journal.as_mut() {
-            f.write_all(line.as_bytes()).and_then(|_| f.sync_data()).map_err(|e| format!("No se pudo guardar en el diario de cambios: {e}"))?;
+        let wrote = self.journal.as_mut().map_or(Ok(()), |f| f.write_all(line.as_bytes()).and_then(|_| f.sync_data()));
+        if let Err(e) = wrote {
+            // puede haber quedado media línea: lo siguiente reescribe el fichero entero
+            self.journal = None;
+            return Err(format!("No se pudo guardar en el diario de cambios: {e}"));
         }
         self.journal_lines += 1;
         self.journal_bytes += line.len();
@@ -970,13 +976,20 @@ impl State {
         }
         // copia de seguridad diaria en el servidor
         let today = crate::model::today();
-        if self.last_backup_day != Some(today) && crate::tools::needs_daily(today) {
+        // (la que falló se vuelve a intentar)
+        let retry = self.second.retry() && self.backup.error.is_some();
+        if (self.last_backup_day != Some(today) || retry) && crate::tools::needs_daily(today) {
             let done = self.snap.to_db().and_then(|db| crate::tools::create_backup(&db, "automatica (servidor)"));
             if let Err(e) = &done {
                 eprintln!("Copia de seguridad: {e}");
             }
             self.backup.record(&done, crate::model::now());
             self.last_backup_day = Some(today);
+        }
+        // la segunda copia, cuando vuelva a estar el disco
+        let extra = self.snap.setting("backup_extra").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        if let Some(done) = self.second.poll(&extra, today, || self.snap.to_db().ok()) {
+            self.backup.record_second(&done);
         }
         Ok(())
     }
@@ -2281,8 +2294,37 @@ pub fn local_remote(cfg: &ServerConfig) -> Remote {
 
 /// Lanza el servidor como proceso aparte (sigue funcionando aunque se cierre la ventana).
 pub fn spawn_local_server() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    std::process::Command::new(exe).arg("--servidor").spawn().map(|_| ()).map_err(|e| e.to_string())
+    this_program()?.arg("--servidor").spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Este mismo programa, para arrancarlo como servidor.
+fn this_program() -> Result<std::process::Command, String> {
+    // en los ensayos, el programa compilado (`VEODARDENTAL_PROGRAMA`) con las
+    // carpetas de la prueba
+    #[cfg(test)]
+    if let Some(p) = std::env::var_os("VEODARDENTAL_PROGRAMA") {
+        let mut c = std::process::Command::new(p);
+        c.env(crate::paths::ROOT_VAR, crate::paths::data().parent().unwrap_or(std::path::Path::new(".")));
+        return Ok(c);
+    }
+    Ok(std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?))
+}
+
+/// Lo lanza y espera a que conteste: decir «en marcha» sin mirarlo dejaba la
+/// clínica sin servidor si el puerto estaba ocupado o los datos no se abrían.
+pub fn start_local_server(cfg: &ServerConfig) -> Result<bool, String> {
+    let mut child = this_program()?.arg("--servidor").spawn().map_err(|e| e.to_string())?;
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(250));
+        if local_remote(cfg).access().is_ok() {
+            return Ok(true);
+        }
+        if let Ok(Some(_)) = child.try_wait() {
+            return Err(format!("se ha cerrado nada más arrancar. Compruebe que ningún otro programa usa el puerto {} de este ordenador", cfg.port));
+        }
+    }
+    // con muchos datos tarda más en contestar, pero sigue en marcha
+    Ok(false)
 }
 
 // ───────────────────────────── cliente ─────────────────────────────
@@ -5145,6 +5187,7 @@ mod tests {
                 sending: String::new(),
                 sending_since: None,
                 sent_by: String::new(),
+                about: None,
             });
             ids.push(id);
         }

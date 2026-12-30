@@ -196,3 +196,38 @@ pub fn print_invoice(app: &App, ctx: &egui::Context, id: u32) -> Result<std::pat
     );
     open_html(ctx, &format!("factura_{}.html", f.code()), html)
 }
+
+/// Recibo imprimible de un cobro (o de una devolución). No es una factura.
+pub fn print_receipt(app: &App, ctx: &egui::Context, id: u32) -> Result<std::path::PathBuf, String> {
+    open_html(ctx, &format!("recibo_{id}.html"), receipt_html(app, id).ok_or("Cobro no encontrado")?)
+}
+
+pub fn receipt_html(app: &App, id: u32) -> Option<String> {
+    let c = app.db.payments.iter().find(|p| p.id == id)?;
+    let p = app.db.patient(c.patient_id)?;
+    // lo paga el titular si lo hay (el padre o la madre de un menor)
+    let (payer, nif) = if p.payer.is_empty() { (p.full_name(), p.nif.clone()) } else { (p.payer.name.trim().to_string(), p.payer.nif.trim().to_string()) };
+    let of = if p.payer.is_empty() { String::new() } else { format!("<br>Paciente: {}", esc(&p.full_name())) };
+    let balance = app.db.patient_balance(c.patient_id);
+    let left = if balance > 0.005 {
+        format!("Pendiente de pago a día de hoy: {}", money(balance))
+    } else if balance < -0.005 {
+        format!("Saldo a favor del paciente a día de hoy: {}", money(-balance))
+    } else {
+        "Sin importes pendientes a día de hoy.".to_string()
+    };
+    let gone = if app.db.payments.iter().any(|x| x.cancels == Some(id)) { "<div class='box'><b>Cobro anulado.</b> Este recibo no tiene validez.</div>" } else { "" };
+    Some(format!(
+        "<!doctype html><html lang='es'><head><meta charset='utf-8'><title>Recibo {no}</title><style>{CSS}</style></head><body>{head}<h1>{kind} {no}</h1><div class='muted'>{date}</div>{gone}<div class='box'><b>{payer}</b><br>NIF {nif}{of}</div><table><tr><th>Concepto</th><th>Forma de pago</th><th class='n'>Importe</th></tr><tr><td>{concept}</td><td>{method}</td><td class='n'>{amount}</td></tr><tr class='total'><td colspan='2' class='n'>TOTAL</td><td class='n'>{amount}</td></tr></table><div class='box'>{left}<br><span class='muted'>Este recibo acredita el pago; no es una factura.</span></div></body></html>",
+        no = esc(&c.receipt_no),
+        head = header(app, c.center_id),
+        kind = if c.amount < 0.0 { "Recibo de devolución" } else { "Recibo" },
+        date = c.date.format("%d/%m/%Y %H:%M"),
+        payer = esc(&payer),
+        nif = esc(if nif.is_empty() { "—" } else { &nif }),
+        concept = esc(if c.concept.is_empty() { "Pago a cuenta" } else { &c.concept }),
+        method = esc(&c.method),
+        amount = esc(&money(c.amount)),
+        left = esc(&left),
+    ))
+}

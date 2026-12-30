@@ -625,7 +625,7 @@ fn msg_templates(app: &mut App, ui: &mut Ui) {
                                 .size(13.5)
                                 .color(MUTED()),
                             );
-                            ui.add(egui::DragValue::new(&mut t.days).range(0..=60));
+                            ui.add(crate::theme::number(&mut t.days).range(0..=60));
                         });
                     });
                     if t.channel == Channel::Email {
@@ -789,6 +789,7 @@ pub fn patient_block(app: &mut App, ui: &mut Ui, pid: u32) {
                         sending: String::new(),
                         sending_since: None,
                         sent_by: String::new(),
+                        about: None,
                     };
                     app.db.messages.push(m.clone());
                     let ctx = ui.ctx().clone();

@@ -89,7 +89,7 @@ pub fn view(app: &mut App, ui: &mut Ui) {
                         app.changed();
                         app.notify(format!("Remesa generada: {p}. Súbala a la banca online de la clínica."));
                     }
-                    Err(e) => app.warn(e),
+                    Err(e) => app.warn(format!("La remesa está hecha, pero no se pudo guardar el fichero ({e}): pulse la remesa y «Guardar el fichero SEPA otra vez».")),
                 },
                 Err(e) => app.warn(e),
             }
@@ -192,6 +192,17 @@ fn items(app: &mut App, ui: &mut Ui, r: &Remittance) {
             let resp = tbl.row(ui, i, sel, &[cell(app.db.patient_name(it.patient_id)), cell(format!("#{}", it.budget_id)), cell((it.installment + 1).to_string()), cell(money(it.amount)), state]);
             if it.returned.is_none() && resp.on_hover_text("Pulse si el banco ha devuelto este recibo").clicked() {
                 app.rem.item = if sel { None } else { Some(i) };
+            }
+        }
+        // si no se pudo guardar, se borró o se perdió: la remesa no se puede repetir, el fichero sí
+        ui.add_space(6.0);
+        if ui.button("⬇ Guardar el fichero SEPA otra vez").clicked() {
+            match write_xml(app, r.id) {
+                Ok(p) => {
+                    app.changed();
+                    app.notify(format!("Guardado en {p}."));
+                }
+                Err(e) => app.warn(format!("No se pudo guardar el fichero: {e}")),
             }
         }
         let Some(i) = app.rem.item else { return };

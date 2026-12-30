@@ -113,6 +113,15 @@ pub struct PubInvoice {
     pub date: NaiveDate,
     pub total: f64,
     pub lines: Vec<(String, f64)>,
+    /// Se anuló: el paciente la ve, pero sabe que no vale.
+    pub cancelled: bool,
+}
+
+impl PubInvoice {
+    /// El número, y si está anulada.
+    fn name(&self, lang: Lang) -> String {
+        if self.cancelled { format!("{} ({})", self.code, t(lang, "anulada")) } else { self.code.clone() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -194,7 +203,7 @@ pub fn publish_portal(db: &Db, today: NaiveDate) -> HashMap<String, PubPortal> {
                     .invoices
                     .iter()
                     .filter(|i| i.patient_id == *pid)
-                    .map(|i| PubInvoice { id: i.id, code: i.code(), date: i.date, total: i.total(), lines: i.lines.iter().map(|l| (l.description.clone(), round2(l.base() + l.vat()))).collect() })
+                    .map(|i| PubInvoice { id: i.id, code: i.code(), date: i.date, total: i.total(), lines: i.lines.iter().map(|l| (l.description.clone(), round2(l.base() + l.vat()))).collect(), cancelled: crate::verifactu::cancelled(db, i.id) })
                     .collect();
                 let docs = db.documents.iter().filter(|d| d.patient_id == *pid && d.signed && d.revoked_at.is_none()).map(|d| PubDoc { id: d.id, title: d.title.clone(), date: d.date, body: d.body.clone() }).collect();
                 let rx = db.rx_links.iter().find(|l| l.patient_id == *pid).map(|l| format!("/recetas/{}", l.token));
@@ -285,7 +294,7 @@ pub fn home_page(clinic: &str, token: &str, p: &PubPortal) -> String {
         }
         b.push_str(&format!("</ul><p class=\"mu\">{}</p><ul>", e(t(lang, "Facturas"))));
         for i in &x.invoices {
-            b.push_str(&format!("<li><a href=\"/api/portal/{tk}/factura/{}\">{} · {}</a> · {}</li>", i.id, e(&i.code), fmt_date(i.date), money(i.total), tk = e(token)));
+            b.push_str(&format!("<li><a href=\"/api/portal/{tk}/factura/{}\">{} · {}</a> · {}</li>", i.id, e(&i.name(lang)), fmt_date(i.date), money(i.total), tk = e(token)));
         }
         b.push_str(&format!("</ul><p class=\"mu\">{}</p><ul>", e(t(lang, "Documentos firmados"))));
         for d in &x.docs {
@@ -305,7 +314,7 @@ pub fn invoice_page(lang: Lang, clinic: &str, i: &PubInvoice) -> String {
     let e = crate::booking::esc_html;
     let money = |x: f64| crate::i18n::money(lang, crate::cents::Cents::from_eur(x).0);
     let lines: String = i.lines.iter().map(|(d, a)| format!("<li>{} · {}</li>", e(d), money(*a))).collect();
-    page(lang, clinic, &format!("<div class=\"card\"><h2>{} {}</h2><p class=\"mu\">{}</p><ul>{lines}</ul><p><b>{} {}</b></p></div>", e(t(lang, "Factura")), e(&i.code), fmt_date(i.date), e(t(lang, "Total")), money(i.total)))
+    page(lang, clinic, &format!("<div class=\"card\"><h2>{} {}</h2><p class=\"mu\">{}</p><ul>{lines}</ul><p><b>{} {}</b></p></div>", e(t(lang, "Factura")), e(&i.name(lang)), fmt_date(i.date), e(t(lang, "Total")), money(i.total)))
 }
 
 /// Un documento firmado: tal como se firmó (en su idioma original).
@@ -383,5 +392,29 @@ mod tests {
         assert!(db.portal_access.iter().find(|a| a.id == own).unwrap().revoked.is_some());
         db.portal_revoke(own2, now());
         assert!(!publish_portal(&db, now().date()).values().any(|p| p.access_id == own || p.access_id == own2));
+    }
+
+    /// Una factura anulada sigue en el portal, pero dice que lo está, en la
+    /// lista y al abrirla.
+    #[test]
+    fn a_cancelled_invoice_says_so() {
+        let mut db = Db::sample(now().date());
+        db.portal_access.clear();
+        let inv = db.invoices.iter().find(|i| i.rectifies.is_none() && i.rectified_by.is_none()).unwrap().clone();
+        let p = db.patients.iter_mut().find(|p| p.id == inv.patient_id).unwrap();
+        (p.nif, p.birth) = ("11111111H".into(), Some(chrono::NaiveDate::from_ymd_opt(1980, 5, 1).unwrap()));
+        db.portal_grant(Holder::Patient(inv.patient_id), now()).unwrap();
+        let page = |db: &Db| {
+            let pubs = publish_portal(db, now().date());
+            let i = pubs.values().find_map(|p| p.invoice(inv.id)).unwrap();
+            (i.cancelled, invoice_page(Lang::En, "Clínica", i))
+        };
+        let (cancelled, html) = page(&db);
+        assert!(!cancelled && !html.contains("cancelled"), "{html}");
+        // el registro de alta ya no espera respuesta
+        db.verifactu.since = Some(now() + chrono::Duration::days(3650));
+        crate::verifactu::create_cancellation(&mut db, inv.id, "duplicada", "Dirección").unwrap();
+        let (cancelled, html) = page(&db);
+        assert!(cancelled && html.contains(&format!("{} (cancelled)", inv.code())), "{html}");
     }
 }

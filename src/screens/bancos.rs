@@ -73,7 +73,7 @@ pub fn screen(app: &mut App, ui: &mut Ui) {
             });
             if let Some(a) = app.db.bank_accounts.iter_mut().find(|a| a.id == acc) {
                 ui.label("Saldo inicial");
-                if ui.add(egui::DragValue::new(&mut a.opening_balance).speed(10.0).suffix(" €")).changed() {
+                if ui.add(crate::theme::number(&mut a.opening_balance).speed(10.0).min_decimals(2).suffix(" €")).changed() {
                     app.dirty = true;
                 }
             }

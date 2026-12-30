@@ -78,7 +78,7 @@ pub fn tab(app: &mut App, ui: &mut Ui) {
 fn number(ui: &mut Ui, label: &str, v: &mut u32, range: std::ops::RangeInclusive<u32>) {
     ui.horizontal(|ui| {
         ui.label(label);
-        ui.add(egui::DragValue::new(v).range(range));
+        ui.add(crate::theme::number(v).range(range));
     });
 }
 
@@ -89,7 +89,7 @@ fn optional(ui: &mut Ui, label: &str, v: &mut Option<u32>, default: u32, range: 
             *v = on.then_some(default);
         }
         if let Some(x) = v.as_mut() {
-            ui.add(egui::DragValue::new(x).range(range));
+            ui.add(crate::theme::number(x).range(range));
         }
     });
 }
@@ -143,9 +143,9 @@ fn draft(app: &mut App, ui: &mut Ui, before: Campaign) {
         number(ui, "Sin otra campaña al mismo paciente en los días anteriores", &mut c.min_days, 0..=365);
         ui.horizontal(|ui| {
             ui.label("De lunes a viernes, de");
-            ui.add(egui::DragValue::new(&mut c.from_hour).range(8..=21).suffix(" h"));
+            ui.add(crate::theme::number(&mut c.from_hour).range(8..=21).suffix(" h"));
             ui.label("a");
-            ui.add(egui::DragValue::new(&mut c.to_hour).range(9..=22).suffix(" h"));
+            ui.add(crate::theme::number(&mut c.to_hour).range(9..=22).suffix(" h"));
         });
         number(ui, "Como mucho, mensajes al día", &mut c.per_day, 1..=5000);
         number(ui, "Plazo de atribución de citas (días)", &mut c.attribution_days, 1..=365);

@@ -249,10 +249,10 @@ pub fn controls(st: &mut V3d, ui: &mut Ui) {
                     }
                 }
                 ui.label("Centro");
-                ui.add(egui::DragValue::new(&mut st.window.0).speed(5.0));
+                ui.add(crate::theme::number(&mut st.window.0).speed(5.0));
                 ui.label("Anchura");
-                ui.add(egui::DragValue::new(&mut st.window.1).range(1.0..=100_000.0).speed(5.0));
-                if ui.small_button("Ventana del fichero").clicked() {
+                ui.add(crate::theme::number(&mut st.window.1).range(1.0..=100_000.0).speed(5.0));
+                if crate::theme::small(ui, "Ventana del fichero").clicked() {
                     st.window = d.default_window();
                 }
             });
@@ -276,10 +276,10 @@ pub fn controls(st: &mut V3d, ui: &mut Ui) {
                 ui.add(egui::Slider::new(&mut st.yaw, -180.0..=180.0).suffix("°"));
                 ui.label("Inclinar");
                 ui.add(egui::Slider::new(&mut st.pitch, -90.0..=90.0).suffix("°"));
-                if ui.small_button("De frente").clicked() {
+                if crate::theme::small(ui, "De frente").clicked() {
                     (st.yaw, st.pitch) = (0.0, 0.0);
                 }
-                if ui.small_button("Oclusal").clicked() {
+                if crate::theme::small(ui, "Oclusal").clicked() {
                     (st.yaw, st.pitch) = (0.0, -90.0);
                 }
             });

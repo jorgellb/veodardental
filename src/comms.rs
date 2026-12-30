@@ -118,7 +118,13 @@ pub struct Message {
     /// Quién lo dio por enviado.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sent_by: String,
+    /// En un recordatorio, el día y la hora de la cita que dice el texto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<NaiveDateTime>,
 }
+
+/// Por qué se descarta solo un recordatorio que ya no vale.
+pub const STALE: &str = "La cita se movió o se anuló antes de enviarlo.";
 
 /// Minutos tras los que un envío reservado por un puesto que no ha dicho
 /// cómo terminó (se cerró o perdió la conexión) pasa a «no se sabe si llegó».
@@ -168,7 +174,9 @@ pub fn unknown_placeholders(text: &str, kind: MsgKind) -> Vec<String> {
 /// el mismo aviso.
 pub fn auto_message_key(m: &Message) -> Option<String> {
     let auto = matches!(m.kind, MsgKind::RecordatorioCita | MsgKind::Recall | MsgKind::Cumpleanos | MsgKind::PresupuestoPendiente | MsgKind::Campana);
-    (auto && m.related.is_some()).then(|| format!("{:?}:{}:{}", m.kind, m.related.unwrap_or(0), m.patient_id))
+    // una cita que se mueve lleva otro recordatorio
+    let when = m.about.map(|w| format!(":{}", w.format("%Y%m%d%H%M"))).unwrap_or_default();
+    (auto && m.related.is_some() && m.error != STALE).then(|| format!("{:?}:{}:{}{when}", m.kind, m.related.unwrap_or(0), m.patient_id))
 }
 
 pub fn default_msg_templates() -> Vec<MsgTemplate> {
@@ -385,6 +393,32 @@ impl Db {
         before - self.messages.len() - self.tasks.len()
     }
 
+    /// ¿Tiene ya su recordatorio esta cita, para el día y la hora que tiene ahora?
+    pub fn reminded(&self, a: &Appointment) -> bool {
+        self.messages.iter().any(|m| m.kind == MsgKind::RecordatorioCita && m.related == Some(a.id) && Some(m.patient_id) == a.patient_id && m.error != STALE && m.about.is_none_or(|w| w == a.date.and_time(a.start)))
+    }
+
+    /// Descarta los recordatorios sin enviar de citas que se han movido,
+    /// anulado o borrado: decirle a alguien que venga a una hora que ya no es
+    /// la suya es peor que no decirle nada. Devuelve cuántos.
+    pub fn drop_stale_reminders(&mut self) -> usize {
+        let waiting = |m: &Message| m.kind == MsgKind::RecordatorioCita && m.state == MsgState::Pendiente && m.sending.is_empty() && !m.uncertain;
+        let ids: std::collections::HashSet<u32> = self.messages.iter().filter(|m| waiting(m)).filter_map(|m| m.related).collect();
+        if ids.is_empty() {
+            return 0;
+        }
+        let good: std::collections::HashMap<u32, NaiveDateTime> = self.appointments.iter().filter(|a| ids.contains(&a.id) && !a.state.is_cancelled()).map(|a| (a.id, a.date.and_time(a.start))).collect();
+        let stale: std::collections::HashSet<u32> = self.messages.iter().filter(|m| waiting(m)).filter(|m| m.related.is_some_and(|r| good.get(&r).is_none_or(|at| m.about.is_some_and(|w| w != *at)))).map(|m| m.id).collect();
+        if stale.is_empty() {
+            return 0;
+        }
+        for m in self.messages.iter_mut().filter(|m| stale.contains(&m.id)) {
+            m.state = MsgState::Descartado;
+            m.error = STALE.into();
+        }
+        stale.len()
+    }
+
     fn has_msg(&self, kind: MsgKind, related: Option<u32>, pid: u32) -> bool {
         self.messages.iter().any(|m| m.kind == kind && m.related == related && m.patient_id == pid)
     }
@@ -468,6 +502,7 @@ impl Db {
             sending: String::new(),
             sending_since: None,
             sent_by: String::new(),
+            about: None,
         });
         true
     }
@@ -494,6 +529,8 @@ impl Db {
                 m.error = "El puesto que lo estaba enviando no terminó (se cerró o perdió la conexión): puede que haya llegado.".into();
             }
         }
+        // en red los datos pueden venir de otro puesto: ni uno de una cita movida
+        self.drop_stale_reminders();
         let free = self.pending_emails();
         let mut n = 0;
         for m in self.messages.iter_mut().filter(|m| ids.contains(&m.id) && free.contains(&m.id)) {
@@ -567,6 +604,21 @@ impl Db {
     pub fn generate_messages(&mut self, day: NaiveDate) -> (usize, usize) {
         // a quien ya tiene cita no se le pide que la pida, y a quien la anuló, sí
         self.refresh_recalls(day);
+        self.drop_stale_reminders();
+        // los que dejó pendientes la versión anterior no decían de qué hora hablan
+        let at: std::collections::HashMap<u32, NaiveDateTime> = self
+            .messages
+            .iter()
+            .filter(|m| m.kind == MsgKind::RecordatorioCita && m.state == MsgState::Pendiente && m.about.is_none())
+            .filter_map(|m| m.related)
+            .filter_map(|id| self.appointments.iter().find(|a| a.id == id))
+            .map(|a| (a.id, a.date.and_time(a.start)))
+            .collect();
+        if !at.is_empty() {
+            for m in self.messages.iter_mut().filter(|m| m.kind == MsgKind::RecordatorioCita && m.state == MsgState::Pendiente && m.about.is_none()) {
+                m.about = m.related.and_then(|id| at.get(&id)).copied();
+            }
+        }
         let mut created = 0;
         let mut skipped = 0;
         let mut templates: Vec<MsgTemplate> = self.msg_templates.iter().filter(|t| t.active).cloned().collect();
@@ -592,7 +644,7 @@ impl Db {
                         if self.wa_auto_on() && self.patient(pid).is_some_and(|p| p.accepts_gdpr && p.accepts_whatsapp && crate::whatsapp::intl(&p.mobile).is_some()) {
                             continue;
                         }
-                        if done_appt_kind.contains(&(t.kind, a.id)) || self.has_msg(t.kind, Some(a.id), pid) {
+                        if done_appt_kind.contains(&(t.kind, a.id)) || self.reminded(&a) {
                             continue;
                         }
                         if auto_mail && t.channel == Channel::Email && !self.reachable_by_email(pid) {
@@ -606,6 +658,9 @@ impl Db {
                         if self.push_msg(&t, pid, Some(a.id), &extra, Some(("Confirme, cambie o anule su cita aquí", link))) {
                             created += 1;
                             done_appt_kind.push((t.kind, a.id));
+                            if let Some(m) = self.messages.last_mut() {
+                                m.about = Some(a.date.and_time(a.start));
+                            }
                             if let Some(x) = self.appointments.iter_mut().find(|x| x.id == a.id) {
                                 x.reminder_sent = true;
                             }
@@ -1187,5 +1242,49 @@ mod tests {
         assert!(db.sign_document(id, "Paciente", vec![]).is_err());
         db.sign_document(id, "Paciente", vec![vec![[0.1, 0.5], [0.2, 0.4], [0.3, 0.6], [0.4, 0.5]]]).unwrap();
         assert!(db.patient(pid).unwrap().accepts_gdpr);
+    }
+
+    /// Una cita que se mueve, se anula o se borra se lleva el recordatorio que
+    /// estaba sin enviar, y con su fecha nueva tiene otro.
+    #[test]
+    fn a_moved_appointment_gets_a_new_reminder() {
+        let reminders = |db: &Db, s: MsgState| db.messages.iter().filter(|m| m.kind == MsgKind::RecordatorioCita && m.state == s).cloned().collect::<Vec<_>>();
+        let (mut db, id) = one_appointment(d() + Duration::days(1));
+        db.generate_messages(d());
+        assert_eq!(reminders(&db, MsgState::Pendiente).len(), 1);
+        let day = d() + Duration::days(6);
+        db.appointments[0].date = day;
+        assert_eq!(db.drop_stale_reminders(), 1);
+        assert_eq!(db.drop_stale_reminders(), 0);
+        assert_eq!(reminders(&db, MsgState::Descartado)[0].error, STALE);
+        db.generate_messages(day - Duration::days(1));
+        let r = reminders(&db, MsgState::Pendiente);
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].related, r[0].about), (Some(id), Some(day.and_hms_opt(10, 0, 0).unwrap())));
+        assert!(r[0].text.contains(&day.format("%d/%m").to_string()), "{}", r[0].text);
+        // ya enviado y movida otra vez: el paciente tiene la hora vieja, lleva otro
+        db.messages.iter_mut().find(|m| m.id == r[0].id).unwrap().state = MsgState::Enviado;
+        db.generate_messages(day - Duration::days(1));
+        assert!(reminders(&db, MsgState::Pendiente).is_empty(), "sin moverla, uno solo");
+        db.appointments[0].start = chrono::NaiveTime::from_hms_opt(17, 0, 0).unwrap();
+        db.generate_messages(day - Duration::days(1));
+        assert_eq!(reminders(&db, MsgState::Pendiente).len(), 1);
+        // anulada: nada que recordar
+        db.appointments[0].state = ApptState::Anulada;
+        assert_eq!(db.drop_stale_reminders(), 1);
+        assert!(reminders(&db, MsgState::Pendiente).is_empty());
+    }
+
+    /// Un recordatorio que dejó pendiente la versión anterior (sin su hora)
+    /// también se descarta si después se mueve la cita.
+    #[test]
+    fn a_reminder_from_the_previous_version_also_goes_stale() {
+        let (mut db, _) = one_appointment(d() + Duration::days(1));
+        db.generate_messages(d());
+        db.messages.iter_mut().for_each(|m| m.about = None);
+        db.generate_messages(d());
+        assert_eq!(db.drop_stale_reminders(), 0);
+        db.appointments[0].start = chrono::NaiveTime::from_hms_opt(17, 0, 0).unwrap();
+        assert_eq!(db.drop_stale_reminders(), 1);
     }
 }

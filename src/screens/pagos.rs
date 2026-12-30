@@ -41,13 +41,13 @@ pub fn pay_row(app: &mut App, ui: &mut Ui, what: PayFor, label: &str) {
             Some(r) => {
                 state_pill(ui, r, now);
                 ui.label(RichText::new(crate::cents::Cents(r.amount).to_string()).size(12.5));
-                if r.state == PayState::Pendiente && ui.small_button("Copiar enlace").on_hover_text("Para enviárselo al paciente por WhatsApp o correo").clicked() {
+                if r.state == PayState::Pendiente && crate::theme::small(ui, "Copiar enlace").on_hover_text("Para enviárselo al paciente por WhatsApp o correo").clicked() {
                     ui.ctx().copy_text(link(app, r));
                     app.notify("Enlace de pago copiado.");
                 }
             }
             None => {
-                if ui.small_button("Pedir pago por internet").clicked() {
+                if crate::theme::small(ui, "Pedir pago por internet").clicked() {
                     match app.db.create_pay_request(what, None, now) {
                         Ok(id) => {
                             if let Some(r) = app.db.pay_request(id) {
@@ -160,7 +160,7 @@ fn detail(app: &mut App, ui: &mut Ui, r: &PayRequest, now: chrono::NaiveDateTime
                 if open {
                     muted(ui, "Compruébelo en el portal del TPV:");
                     for (charged, label) in [(true, "Se cobró"), (false, "No se cobró")] {
-                        if ui.small_button(label).clicked() {
+                        if crate::theme::small(ui, label).clicked() {
                             match app.db.settle_by_hand(r.id, &a.order, charged, now) {
                                 Ok(_) => {
                                     app.changed();
@@ -184,7 +184,7 @@ fn detail(app: &mut App, ui: &mut Ui, r: &PayRequest, now: chrono::NaiveDateTime
                 if c.refund_uncertain {
                     ui.label(RichText::new("Devolución sin respuesta clara: compruébela en el portal del TPV.").color(WARN));
                     for (done, label) in [(true, "Se devolvió"), (false, "No se devolvió")] {
-                        if can && ui.small_button(label).clicked() {
+                        if can && crate::theme::small(ui, label).clicked() {
                             match app.db.settle_refund_by_hand(r.id, &c.order, c.amount - c.refunded, done) {
                                 Ok(m) => app.notify(m),
                                 Err(e) => app.warn(e),
@@ -192,7 +192,7 @@ fn detail(app: &mut App, ui: &mut Ui, r: &PayRequest, now: chrono::NaiveDateTime
                             app.changed();
                         }
                     }
-                } else if c.amount > c.refunded && can && app.booking.refund_job.is_none() && ui.small_button("Devolver…").on_hover_text("Devuelve el importe por el TPV virtual (solo Dirección)").clicked() {
+                } else if c.amount > c.refunded && can && app.booking.refund_job.is_none() && crate::theme::small(ui, "Devolver…").on_hover_text("Devuelve el importe por el TPV virtual (solo Dirección)").clicked() {
                     app.booking.refund_ask = Some((r.id, c.order.clone(), (c.amount - c.refunded) as f64 / 100.0));
                 }
             });
@@ -205,7 +205,7 @@ fn detail(app: &mut App, ui: &mut Ui, r: &PayRequest, now: chrono::NaiveDateTime
         {
             ui.horizontal(|ui| {
                 ui.label(format!("Devolver del pedido {order}:"));
-                ui.add(egui::DragValue::new(&mut eur).range(0.01..=100_000.0).speed(0.1).suffix(" €"));
+                ui.add(crate::theme::number(&mut eur).range(0.01..=100_000.0).speed(0.1).min_decimals(2).suffix(" €"));
                 app.booking.refund_ask = Some((id, order.clone(), eur));
                 if danger(ui, "Devolver por el TPV").clicked() {
                     let cents = crate::cents::Cents::from_eur(eur).0;
@@ -245,11 +245,11 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label("Señal de reserva de una cita");
             let mut eur = c.deposit.amount as f64 / 100.0;
-            if ui.add(egui::DragValue::new(&mut eur).range(0.0..=1000.0).speed(1.0).suffix(" €")).changed() {
+            if ui.add(crate::theme::number(&mut eur).range(0.0..=1000.0).speed(1.0).min_decimals(2).suffix(" €")).changed() {
                 c.deposit.amount = crate::cents::Cents::from_eur(eur).0;
             }
             ui.label("se devuelve si se anula con al menos");
-            ui.add(egui::DragValue::new(&mut c.deposit.refund_hours).range(0..=720).suffix(" h"));
+            ui.add(crate::theme::number(&mut c.deposit.refund_hours).range(0..=720).suffix(" h"));
         });
         if c.deposit.amount > 0 {
             ui.label(RichText::new(format!("Lo que verá el paciente: «{}»", c.deposit.text())).size(12.5).color(MUTED()));

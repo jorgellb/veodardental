@@ -60,11 +60,88 @@ pub fn create_backup(db: &Db, reason: &str) -> Result<PathBuf, String> {
 }
 
 pub fn create_backup_to(db: &Db, local: &Path, extra: &str, key: Option<&crate::cifrado::BackupKey>, reason: &str) -> Result<PathBuf, String> {
+    if UNOPENED.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Los datos de la clínica no se han podido abrir: una copia de lo que se ve ahora no serviría.".into());
+    }
     let p = backup_in(db, local, reason, None)?;
     if !extra.is_empty() {
-        backup_in(db, Path::new(extra), reason, key).map_err(|e| format!("Copia local hecha, pero falló la segunda copia: {e}"))?;
+        backup_in(db, Path::new(extra), reason, key).map_err(|e| format!("{ONLY_SECOND_FAILED}: {e}"))?;
     }
     Ok(p)
+}
+
+/// Cómo empieza el error cuando la copia de este ordenador sí se hizo.
+const ONLY_SECOND_FAILED: &str = "Copia local hecha, pero falló la segunda copia";
+
+static UNOPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Lo que hay en memoria no son los datos de la clínica (no se pudieron abrir):
+/// no se hacen copias, que irían echando a las buenas.
+pub fn set_unopened(yes: bool) {
+    UNOPENED.store(yes, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Cada cuánto se mira si falta la segunda copia.
+const SECOND_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// La segunda copia que falta, en otro hilo: con la carpeta en un disco de red
+/// apagado, el sistema puede tardar mucho en contestar.
+#[derive(Default)]
+pub struct SecondCopy {
+    checked: Option<std::time::Instant>,
+    due: Option<std::sync::mpsc::Receiver<bool>>,
+    copying: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
+}
+
+impl SecondCopy {
+    /// ¿Toca volver a mirar?
+    pub fn retry(&self) -> bool {
+        self.due.is_none() && self.copying.is_none() && self.checked.is_none_or(|t| t.elapsed() > SECOND_EVERY)
+    }
+
+    /// Se llama a menudo; no espera a nada. Devuelve cómo ha ido la copia
+    /// cuando termina una. `db` solo se pide si hay que hacerla.
+    pub fn poll(&mut self, extra: &str, today: NaiveDate, db: impl FnOnce() -> Option<Db>) -> Option<Result<PathBuf, String>> {
+        use std::sync::mpsc::{TryRecvError, channel};
+        let dir = PathBuf::from(extra.trim());
+        if let Some(rx) = &self.copying {
+            let r = rx.try_recv();
+            if !matches!(r, Err(TryRecvError::Empty)) {
+                self.copying = None;
+            }
+            return r.ok();
+        }
+        if let Some(rx) = &self.due {
+            let r = rx.try_recv();
+            if !matches!(r, Err(TryRecvError::Empty)) {
+                self.due = None;
+            }
+            if r == Ok(true)
+                && let Some(db) = db()
+            {
+                let (tx, rx) = channel();
+                let key = crate::cifrado::current_key();
+                std::thread::spawn(move || tx.send(backup_in(&db, &dir, "automatica", key.as_ref())));
+                self.copying = Some(rx);
+            }
+            return None;
+        }
+        if self.retry() {
+            self.checked = Some(std::time::Instant::now());
+            if !extra.trim().is_empty() {
+                let (tx, rx) = channel();
+                std::thread::spawn(move || tx.send(second_copy_due(&dir, today)));
+                self.due = Some(rx);
+            }
+        }
+        None
+    }
+}
+
+/// ¿Falta la segunda copia de hoy y su carpeta está? (El disco USB se conectó
+/// después de la copia de la mañana. Si no está no se crea: sería en este disco.)
+fn second_copy_due(dir: &Path, today: NaiveDate) -> bool {
+    dir.is_dir() && !list_backups(dir).iter().any(|b| b.when.date() == today)
 }
 
 pub fn list_backups(dir: &Path) -> Vec<BackupInfo> {
@@ -138,23 +215,30 @@ pub struct BackupStatus {
     /// Si la última copia automática falló, por qué.
     #[serde(default)]
     pub error: Option<String>,
+    /// Si la última segunda copia (el disco USB, la nube) falló, por qué.
+    #[serde(rename = "segunda", default)]
+    pub second_error: Option<String>,
 }
 
 impl BackupStatus {
     /// La última copia que hay en `dir`.
     pub fn from_dir(dir: &Path) -> Self {
-        BackupStatus { last_ok: list_backups(dir).first().map(|b| b.when), error: None }
+        BackupStatus { last_ok: list_backups(dir).first().map(|b| b.when), ..Default::default() }
     }
 
     /// Apunta cómo ha ido una copia.
     pub fn record(&mut self, r: &Result<PathBuf, String>, when: NaiveDateTime) {
         match r {
-            Ok(_) => {
-                self.last_ok = Some(when);
-                self.error = None;
-            }
+            Ok(_) => *self = BackupStatus { last_ok: Some(when), ..Default::default() },
+            Err(e) if e.starts_with(ONLY_SECOND_FAILED) => *self = BackupStatus { last_ok: Some(when), error: None, second_error: Some(e.clone()) },
             Err(e) => self.error = Some(e.clone()),
         }
+    }
+
+    /// Apunta cómo ha ido la segunda copia hecha después: no dice nada de la
+    /// de este ordenador, que puede seguir fallando.
+    pub fn record_second(&mut self, r: &Result<PathBuf, String>) {
+        self.second_error = r.as_ref().err().map(|e| format!("Falló la segunda copia: {e}"));
     }
 
     /// Aviso para Dirección (`None` si las copias van bien).
@@ -162,6 +246,9 @@ impl BackupStatus {
         let last = self.last_ok.map(|t| format!(" La última copia es del {}.", t.format("%d/%m/%Y %H:%M"))).unwrap_or_else(|| " No hay ninguna copia.".into());
         if let Some(e) = &self.error {
             return Some(format!("La copia de seguridad ha fallado: {e}.{last}"));
+        }
+        if let Some(e) = &self.second_error {
+            return Some(format!("{e}.{last}"));
         }
         match self.last_ok {
             None => Some("No hay ninguna copia de seguridad de los datos.".into()),
@@ -555,7 +642,7 @@ mod tests {
     #[test]
     fn a_failed_or_old_backup_is_warned() {
         let now = d().and_hms_opt(20, 0, 0).unwrap();
-        let mut s = BackupStatus { last_ok: Some(now - chrono::Duration::hours(5)), error: None };
+        let mut s = BackupStatus { last_ok: Some(now - chrono::Duration::hours(5)), ..Default::default() };
         assert_eq!(s.warning(now), None);
         s.record(&Err("no se encuentra el disco USB".into()), now);
         let w = s.warning(now).unwrap();
@@ -702,5 +789,55 @@ mod tests {
         let q3 = Query { age_max: Some(17), ..Default::default() };
         assert!(db.run_query(&q3, d()).iter().all(|id| db.patient(*id).unwrap().age(d()).unwrap() <= 17));
         assert!(db.query_csv(&ids, d()).lines().count() == ids.len() + 1);
+    }
+
+    /// La segunda copia que faltaba (el disco se conectó más tarde) se hace al
+    /// volver a mirarlo, una vez al día, y nunca creando la carpeta.
+    #[test]
+    fn the_second_copy_is_made_when_the_disk_is_back() {
+        let day = now().date();
+        let db = Db::sample(day);
+        let dir = std::env::temp_dir().join(format!("ds_segunda_{}_{}", std::process::id(), now().and_utc().timestamp_micros()));
+        let extra = dir.display().to_string();
+        // hasta que termina lo que tenga en marcha
+        let run = |extra: &str| {
+            let mut s = SecondCopy::default();
+            for _ in 0..2000 {
+                if let Some(r) = s.poll(extra, day, || Some(db.clone())) {
+                    return Some(r);
+                }
+                if s.due.is_none() && s.copying.is_none() {
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("no termina");
+        };
+        assert!(run("").is_none(), "sin carpeta elegida");
+        assert!(run(&extra).is_none(), "sin el disco");
+        assert!(!dir.exists(), "no se crea en este disco");
+        std::fs::create_dir_all(&dir).unwrap();
+        run(&extra).expect("falta la de hoy").unwrap();
+        assert_eq!(list_backups(&dir).len(), 1);
+        assert!(run(&extra).is_none(), "ya está hecha");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Que la segunda copia vaya bien no tapa que la de este ordenador falla, y
+    /// que falle la segunda no quita que la de este ordenador esté hecha.
+    #[test]
+    fn each_copy_has_its_own_warning() {
+        let t = now();
+        let mut s = BackupStatus { last_ok: Some(t), ..Default::default() };
+        s.record(&Err("disco lleno".into()), t);
+        s.record_second(&Ok(PathBuf::new()));
+        assert!(s.warning(t).is_some_and(|w| w.contains("disco lleno")), "{s:?}");
+        s.record(&Ok(PathBuf::new()), t);
+        assert_eq!(s.warning(t), None);
+        s.record(&Err(format!("{ONLY_SECOND_FAILED}: sin sitio")), t);
+        assert_eq!((s.last_ok, s.error.clone()), (Some(t), None));
+        assert!(s.warning(t).is_some_and(|w| w.contains("sin sitio")));
+        s.record_second(&Ok(PathBuf::new()));
+        assert_eq!(s.warning(t), None);
     }
 }

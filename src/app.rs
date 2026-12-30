@@ -130,6 +130,18 @@ pub struct Screenshot {
 pub struct App {
     pub db: Db,
     pub today: NaiveDate,
+    /// El paciente del fotograma anterior (ver `check_patient`).
+    shown_patient: Option<u32>,
+    /// Ha cambiado dónde están los datos: hasta volver a abrir el programa no
+    /// se trabaja (lo que se apuntara se perdería). Lo que se enseña.
+    pub restart: Option<Vec<String>>,
+    /// No se pudo guardar al cerrar (el error), y ya se puede cerrar.
+    pub unsaved: Option<String>,
+    closing: bool,
+    /// Cuándo se miró si faltaba la segunda copia.
+    second: crate::tools::SecondCopy,
+    /// Con datos de ejemplo a propósito (capturas y pruebas).
+    demo: bool,
     pub screen: Screen,
     pub patient: Option<u32>,
     pub pat_tab: PatTab,
@@ -312,9 +324,17 @@ impl App {
             }
             remote = Some(r);
         }
+        // copiar los datos de ejemplo como si fueran los de la clínica echaría a las buenas
+        crate::tools::set_unopened(live && !persist && remote.is_none());
         let mut app = App {
             db,
             today: today(),
+            shown_patient: None,
+            restart: None,
+            unsaved: None,
+            closing: false,
+            second: Default::default(),
+            demo: !live,
             screen: start.unwrap_or(Screen::Inicio),
             patient: patient.or(Some(100)),
             pat_tab: tab.unwrap_or(PatTab::Resumen),
@@ -406,25 +426,70 @@ impl App {
         app
     }
 
-    /// Lo que se hace al tener los datos: copia diaria, avisos y tareas del
-    /// día, y los servicios de la centralita y de WhatsApp.
-    fn start_services(&mut self, ctx: &egui::Context) {
-        // copia de seguridad automática diaria
-        if self.persist && crate::tools::needs_daily(self.today) {
+    /// El programa se queda abierto de un día para otro: al cambiar el día,
+    /// cambia la fecha con la que se factura y se apunta, los filtros que
+    /// acababan «hoy» y la agenda pasan al día nuevo, y se hace lo de cada día.
+    fn check_day(&mut self) {
+        let now = today();
+        if now == self.today {
+            return;
+        }
+        let old = std::mem::replace(&mut self.today, now);
+        let l = &mut self.lists;
+        let j = &mut self.jornada;
+        for d in [&mut self.agenda.date, &mut self.agenda.blk_date, &mut self.agenda.blk_to, &mut self.agenda.hol_date, &mut l.report_to, &mut l.report_debt_at, &mut l.pay_to, &mut l.inv_to, &mut j.to, &mut j.fix_day, &mut self.tasks.due] {
+            if *d == old {
+                *d = now;
+            }
+        }
+        if self.data_ready() && !self.pending_start {
+            self.daily();
+        }
+    }
+
+    /// La segunda copia que faltaba, cuando se conecta el disco (en red, el servidor).
+    /// Y la del día, si falló: se vuelve a intentar.
+    fn second_copy(&mut self) {
+        if !self.persist || self.remote.is_some() || self.pending_start {
+            return;
+        }
+        if self.second.retry() && self.backup.error.is_some() && crate::tools::needs_daily(self.today) {
+            self.backup.record(&crate::tools::create_backup(&self.db, "automatica"), crate::model::now());
+        }
+        if let Some(done) = self.second.poll(&self.db.config.backup_extra, self.today, || Some(self.db.clone())) {
+            self.backup.record_second(&done);
+            self.tools.extra_info = None;
+        }
+    }
+
+    /// Lo de cada día: copia de seguridad, festivos del año que viene, avisos y tareas.
+    fn daily(&mut self) {
+        // copia de seguridad automática (en red la hace el servidor, con todo;
+        // un puesto solo tiene lo que puede ver quien ha entrado)
+        if self.persist && self.remote.is_none() && crate::tools::needs_daily(self.today) {
             let done = crate::tools::create_backup(&self.db, "automatica");
             self.backup.record(&done, crate::model::now());
             if let Err(e) = done {
                 self.save_error = Some(e);
             }
         }
+        if self.db.complete_holidays(self.today) > 0 {
+            self.changed();
+        }
         let (_, skipped) = self.db.generate_messages(self.today);
         self.db.generate_tasks(self.today);
+        self.comms.last_skipped = skipped;
+    }
+
+    /// Lo que se hace al tener los datos: lo de cada día y los servicios de la
+    /// centralita y de WhatsApp.
+    fn start_services(&mut self, ctx: &egui::Context) {
+        self.daily();
         // avisos de llamada de la centralita (no en capturas ni pruebas)
         if self.screenshot.is_none() {
             screens::llamadas::start(self, ctx);
             screens::whatsapp::start(self, ctx);
         }
-        self.comms.last_skipped = skipped;
         if self.db.patient(self.patient.unwrap_or(0)).is_none() {
             self.patient = self.db.patients.first().map(|p| p.id);
         }
@@ -523,7 +588,54 @@ impl App {
     }
     pub fn changed(&mut self) {
         self.dirty = true;
+        // una cita movida o anulada se lleva su recordatorio sin enviar; si sigue
+        // siendo para mañana, se prepara otro con la hora buena
+        if self.db.drop_stale_reminders() > 0 {
+            self.db.generate_messages(self.today);
+        }
     }
+
+    /// Lo que se ha cambiado en el cuestionario de salud pasa a las alertas y
+    /// alergias de la ficha, y se dice si algo se ha quitado de ellas.
+    pub fn finish_health(&mut self) {
+        let Some(before) = self.lists.health_edit.take() else { return };
+        let notes = |db: &Db| db.patient(before.patient_id).map(|p| format!("{} · {}", p.alerts, p.allergies)).unwrap_or_default();
+        let old = notes(&self.db);
+        if !self.db.health_changed(&before) {
+            return;
+        }
+        let new = notes(&self.db);
+        let gone: Vec<&str> = old.split(" · ").filter(|x| !x.trim().is_empty() && !new.contains(*x)).collect();
+        self.changed();
+        let what = "Los avisos de salud de la ficha del paciente se han puesto al día.";
+        self.notify(if gone.is_empty() { what.to_string() } else { format!("{what} Se ha quitado: {}.", gone.join(", ")) });
+    }
+
+    /// Al pasar a otro paciente, lo que estaba a medias con el anterior no le
+    /// sigue: quién firma y su trazo, el dictado del sondaje, el puente…
+    fn check_patient(&mut self) {
+        // el cuestionario de salud pasa a la ficha también si se sale de él con
+        // el cursor aún en una casilla
+        if self.lists.health_edit.is_some() && (self.shown_patient != self.patient || self.screen != Screen::Pacientes || self.pat_tab != PatTab::Salud) {
+            self.finish_health();
+        }
+        let before = std::mem::replace(&mut self.shown_patient, self.patient);
+        if before == self.patient || before.is_none() {
+            return;
+        }
+        self.odg.doctor_for = None;
+        self.docs.leave();
+        self.odg.bridge_start = None;
+        self.odg.selected_tooth = None;
+        self.odg.until = None;
+        self.lists.perio_sel = None;
+        self.lists.perio_tooth = None;
+        self.perio_dictation.clear();
+        self.perio_audio.clear();
+        self.perio_parsed = None;
+        self.perio_voice = None;
+    }
+
     pub fn open_patient(&mut self, id: u32, tab: PatTab) {
         self.patient = Some(id);
         self.pat_tab = tab;
@@ -610,7 +722,7 @@ impl App {
         crate::registro::log_free(crate::registro::Level::Error, "servidor", &e, &self.db);
         if e == crate::server::SESSION_EXPIRED {
             // lo que este usuario no ha enviado, a su bandeja (no se envía con la sesión de otro)
-            self.keep_unsent();
+            let _ = self.keep_unsent();
             if self.dirty {
                 self.unsent_owner = self.user_id;
             }
@@ -628,39 +740,138 @@ impl App {
 
     /// Al cerrar la ventana: se guarda lo pendiente y, con los datos en este
     /// ordenador, el fichero queda completo.
-    fn on_close(&mut self) {
-        if self.persist && self.dirty && self.save_now().is_ok() {
-            self.dirty = false;
+    fn on_close(&mut self) -> Result<(), String> {
+        self.finish_health();
+        if self.persist && self.dirty {
+            match self.save_now() {
+                Ok(_) => self.dirty = false,
+                // en red, lo que no se envía se queda en la bandeja de este
+                // ordenador; si tampoco cabe ahí, no se cierra sin decirlo
+                Err(_) if self.remote.is_some() => self.keep_unsent()?,
+                Err(e) => return Err(e),
+            }
         }
         if let Some(st) = self.local.as_mut() {
+            // (si falla, lo apuntado sigue en el diario y se pone al abrir)
             let _ = st.close(&self.db);
+        }
+        Ok(())
+    }
+
+    /// Si se pide cerrar la ventana: se guarda, y si no se puede (disco lleno),
+    /// no se cierra sin decirlo.
+    fn check_close(&mut self, ctx: &egui::Context) {
+        if self.closing || !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        match self.on_close() {
+            Ok(()) => self.closing = true,
+            Err(e) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.unsaved = Some(e);
+            }
+        }
+    }
+
+    /// «No se han podido guardar los últimos cambios», al cerrar.
+    fn unsaved_dialog(&mut self, ctx: &egui::Context) {
+        let Some(e) = self.unsaved.clone() else { return };
+        let (mut retry, mut quit) = (false, false);
+        theme::modal("sin_guardar").show(ctx, |ui| {
+            ui.set_width(520.0);
+            theme::title(ui, "No se han podido guardar los últimos cambios", "Si cierra ahora, se pierden");
+            ui.label(RichText::new(&e).color(DANGER));
+            theme::muted(ui, "Compruebe que queda sitio en el disco y que la carpeta de datos está disponible, y vuelva a intentarlo.");
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                retry = theme::primary(ui, "Guardar y cerrar").clicked();
+                if ui.button("Seguir trabajando").clicked() {
+                    self.unsaved = None;
+                }
+                quit = theme::danger(ui, "Cerrar sin guardarlos").clicked();
+            });
+        });
+        if retry {
+            match self.on_close() {
+                Ok(()) => quit = true,
+                Err(e) => self.unsaved = Some(e),
+            }
+        }
+        if quit {
+            self.unsaved = None;
+            self.closing = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
     /// Antes de que el servidor de datos de este ordenador abra los datos: los
     /// deja guardados y completos y los suelta (esta ventana deja de guardar).
-    pub fn release_local(&mut self) {
+    /// Si no se pueden guardar, no los suelta.
+    pub fn release_local(&mut self) -> Result<(), String> {
         if let Some(mut st) = self.local.take() {
-            if self.dirty && st.save(&mut self.db).is_ok() {
-                self.dirty = false;
+            if self.dirty
+                && let Err(e) = st.save(&mut self.db)
+            {
+                self.local = Some(st);
+                return Err(e);
             }
+            self.dirty = false;
             let _ = st.close(&self.db);
             self.persist = false;
         }
+        Ok(())
     }
 
-    /// Vuelve a abrir los datos de este ordenador para guardar (si el servidor no arrancó).
-    pub fn reopen_local(&mut self) {
-        if self.local.is_some() || crate::shared::shared() || crate::shared::remote_mode() {
+    /// Vuelve a abrir los datos de este ordenador para guardar, si esta ventana
+    /// los tenía (`had`) y los soltó para nada. Si no los tenía es que no se
+    /// habían podido abrir: lo que se ve no es suyo y no se guarda encima.
+    pub fn reopen_local(&mut self, had: bool) {
+        if !had || self.local.is_some() || crate::shared::shared() || crate::shared::remote_mode() {
             return;
         }
-        match crate::local::lock(&Db::path()).and_then(|l| crate::local::LocalStore::new(Db::path(), l, &mut self.db)) {
+        match crate::local::reopen(&Db::path(), &mut self.db) {
             Ok(st) => {
                 self.local = Some(st);
                 self.persist = true;
             }
-            Err(e) => self.save_error = Some(e),
+            // sin poder guardar no se sigue trabajando
+            Err(e) => self.restart = Some(vec![format!("No se han podido volver a abrir los datos: {e}"), "Lo que había hecho hasta ahora está guardado.".into()]),
         }
+    }
+
+    /// ¿No se han podido abrir los datos de la clínica? Lo que se ve entonces
+    /// son datos de ejemplo, o los de verdad pero sin poder guardar.
+    pub fn unopened(&self) -> bool {
+        !self.demo && !self.persist && self.local.is_none() && self.remote.is_none()
+    }
+
+    /// Pone los datos de una copia de seguridad en lugar de los actuales. Si no
+    /// se habían podido abrir, los ficheros que hay se apartan sin borrarlos.
+    pub fn restore(&mut self, mut db: Db, from: &str) -> Result<(), String> {
+        if self.unopened() {
+            if crate::shared::shared() {
+                return Err("Los datos de la carpeta compartida no están abiertos: compruebe que se llega a ella y vuelva a abrir el programa.".into());
+            }
+            let (st, aside) = crate::local::restore_over(&Db::path(), &mut db)?;
+            self.local = Some(st);
+            self.persist = true;
+            self.save_error = None;
+            crate::tools::set_unopened(false);
+            self.db = db;
+            for p in aside {
+                self.db.audit("Fichero de datos apartado", &p.display().to_string());
+            }
+        } else {
+            crate::tools::create_backup(&self.db, "antes de restaurar").map_err(|e| format!("no se pudo guardar antes la copia de seguridad ({e})"))?;
+            self.db = db;
+        }
+        self.db.audit("Restaurar copia", from);
+        self.db.measure(crate::medidas::Kind::Restauracion, 0, 0, true, "");
+        self.lists.health_edit = None;
+        self.changed();
+        self.patient = self.db.patients.first().map(|p| p.id);
+        self.user_id = None; // volver a identificarse con los usuarios de la copia
+        Ok(())
     }
 
     /// Una operación de la cadena de facturas (emitir, rectificar, subsanar,
@@ -871,18 +1082,20 @@ impl App {
 
     /// Guarda en la bandeja de este ordenador lo que el puesto no ha podido
     /// enviar al servidor (para no perderlo al cerrar o al actualizar).
-    pub fn keep_unsent(&mut self) {
-        let Some(_) = self.remote.as_ref() else { return };
+    pub fn keep_unsent(&mut self) -> Result<(), String> {
+        let (Some(user), Some(pin)) = (self.user_id, self.remote.as_ref().map(|r| r.pinned())) else { return Ok(()) };
         if self.awaiting_data {
-            return;
+            return Ok(());
         }
-        let (Some(user), Some(pin)) = (self.user_id, self.remote.as_ref().map(|r| r.pinned())) else { return };
         let changes = crate::server::unsent(&self.db, &self.synced);
         if !changes.is_empty()
             && let Err(e) = crate::server::save_outbox(&crate::server::outbox_path(user, &pin), &changes)
         {
-            self.save_error = Some(format!("No se pudo guardar en este ordenador lo pendiente de enviar: {e}"));
+            let e = format!("No se pudo guardar en este ordenador lo pendiente de enviar: {e}");
+            self.save_error = Some(e.clone());
+            return Err(e);
         }
+        Ok(())
     }
 
     /// Antes de tener los datos: vuelve a pedir los usuarios (por si alguno ha quedado bloqueado).
@@ -1005,7 +1218,7 @@ impl App {
             // solo lo que ha cambiado (si nada, no se envía nada); si no se puede,
             // a la bandeja de este ordenador, para no perderlo al cerrar
             if let Err(e) = r.push(&mut self.db, &mut self.synced) {
-                self.keep_unsent();
+                let _ = self.keep_unsent();
                 return Err(e);
             }
             // enviado: lo de la bandeja de este usuario (de esta sesión) ya está en el
@@ -1022,6 +1235,10 @@ impl App {
             self.note_changes(touched);
             return Ok(0);
         }
+        // sin tenerlos abiertos no se escribe: lo que se ve podrían ser los de ejemplo
+        if !crate::shared::shared() || !self.persist {
+            return Err(self.save_error.clone().unwrap_or_else(|| "Los datos de este ordenador no están abiertos para guardar.".into()));
+        }
         match crate::shared::save_synced(&mut self.db, &mut self.base, &Db::path())? {
             crate::shared::Synced::Merged(n) => Ok(n),
             crate::shared::Synced::Saved => Ok(0),
@@ -1032,7 +1249,7 @@ impl App {
     pub fn reconnect(&mut self) {
         let Some(mut r) = self.remote.clone() else { return };
         // los datos se recogen de nuevo: lo que no se había enviado, antes a la bandeja
-        self.keep_unsent();
+        let _ = self.keep_unsent();
         match crate::server::connect(&mut r, &crate::shared::machine_name(), if crate::server::is_local(&crate::shared::station().server) { 12 } else { 1 }) {
             Ok(info) => {
                 // los datos llegan al entrar con un usuario
@@ -1070,13 +1287,33 @@ impl App {
             self.warn("La huella del servidor ha vuelto a cambiar: compruébela otra vez.");
             return;
         }
-        let st = crate::shared::Station { server_pin: pin.to_string(), ..crate::shared::station().clone() };
+        // (con la dirección y la clave de ahora: pueden haberse cambiado en «Sin conexión»)
+        let st = crate::shared::Station { server: old.address().to_string(), key: old.key().to_string(), server_pin: pin.to_string(), ..crate::shared::station().clone() };
         if let Err(e) = crate::shared::save_station(&st) {
             self.warn(format!("No se pudo guardar el ajuste: {e}"));
             return;
         }
         self.remote = Some(crate::server::Remote::with_pin(old.address(), old.key(), 0, pin));
         self.reconnect();
+    }
+
+    /// Otra dirección u otra clave del servidor, desde la pantalla «Sin
+    /// conexión»: se guarda si conecta.
+    pub fn change_server(&mut self, address: &str, key: &str) {
+        let Some(old) = self.remote.clone() else { return };
+        let (address, key) = (address.trim(), key.trim());
+        // con la misma clave es el mismo servidor: tiene que enseñar la misma huella
+        let r = if key == old.key() { crate::server::Remote::with_pin(address, key, 0, &old.pinned()) } else { crate::server::Remote::new(address, key, 0) };
+        self.remote = Some(r);
+        self.reconnect();
+        if self.offline.is_none()
+            && let Some(r) = &self.remote
+        {
+            let st = crate::shared::Station { server: address.to_string(), key: key.to_string(), server_pin: r.pinned(), number: r.station, ..crate::shared::station().clone() };
+            if let Err(e) = crate::shared::save_station(&st) {
+                self.warn(format!("Conectado, pero no se pudo guardar el ajuste: {e}"));
+            }
+        }
     }
 
     /// Para las pruebas: conecta este puesto con un servidor (queda en la
@@ -1718,8 +1955,16 @@ impl App {
             ("Sistema", &[Screen::Config, Screen::Modulos]),
         ];
         let soft = Color32::from_rgb(70, 86, 81);
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.add_space(20.0);
+        // en una ventana baja, cada entrada un poco más junta para que el menú se
+        // vea entero (con sitio, 38 px; sin él, hasta 25)
+        let low = theme::compact();
+        let (entries, titles) = GROUPS.iter().fold((0, 0), |(e, t), (g, s)| {
+            let n = s.iter().filter(|s| self.allowed(**s)).count();
+            (e + n, t + (n > 0 && !g.is_empty()) as usize)
+        });
+        let entry_h = if low { ((ui.clip_rect().height() - 80.0 - 23.0 * titles as f32) / entries.max(1) as f32 - 1.0).floor().clamp(25.0, 38.0) } else { 38.0 };
+        ui.spacing_mut().item_spacing.y = if low { 1.0 } else { 2.0 };
+        ui.add_space(theme::dense(20.0, 10.0));
         ui.horizontal(|ui| {
             ui.add_space(20.0);
             let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
@@ -1732,26 +1977,29 @@ impl App {
                 ui.label(RichText::new(crate::i18n::t(self.db.config.ui_lang, "Gestión de clínica dental")).color(ACCENT_DARK).font(theme::mdf(12.0)));
             });
         });
-        ui.add_space(16.0);
+        ui.add_space(theme::dense(16.0, 6.0));
         for (group, screens) in GROUPS {
             let visible: Vec<Screen> = screens.iter().copied().filter(|s| self.allowed(*s)).collect();
             if visible.is_empty() {
                 continue;
             }
             if !group.is_empty() {
-                ui.add_space(12.0);
+                ui.add_space(theme::dense(12.0, 4.0));
                 ui.horizontal(|ui| {
+                    if low {
+                        ui.set_height(14.0);
+                    }
                     ui.add_space(24.0);
                     ui.label(RichText::new(crate::i18n::t(self.db.config.ui_lang, group).to_uppercase()).font(theme::sbf(10.8)).color(MUTED()));
                 });
-                ui.add_space(2.0);
+                ui.add_space(theme::dense(2.0, 1.0));
             }
             for scr in visible {
                 let name = crate::i18n::t(self.db.config.ui_lang, Screen::NAV.iter().find(|n| n.0 == scr).map(|n| n.2).unwrap_or(""));
                 let sel = self.screen == scr;
-                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), entry_h), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-                let r = rect.shrink2(vec2(12.0, 1.5));
+                let r = rect.shrink2(vec2(12.0, if low { 0.0 } else { 1.5 }));
                 let p = ui.painter();
                 // el apartado abierto, como una pieza blanca en relieve
                 if sel {
@@ -1797,7 +2045,10 @@ impl App {
                 }
             }
         }
-        // usuario en la parte de abajo
+        // usuario en la parte de abajo (en una ventana baja ya está en la barra de estado)
+        if low {
+            return;
+        }
         ui.add_space(18.0);
         let user = self.user_id.and_then(|u| self.db.user(u)).cloned();
         if let Some(u) = user {
@@ -1994,7 +2245,8 @@ impl App {
         }
     }
 
-    fn lock(&mut self, reason: &str) {
+    pub fn lock(&mut self, reason: &str) {
+        self.finish_health();
         // lo pendiente se envía con la sesión de quien lo hizo (si entra otro
         // perfil, podría no tener permiso para guardarlo)
         if self.remote.is_some() && self.persist && self.dirty && self.save_now().is_ok() {
@@ -2049,10 +2301,10 @@ impl App {
             ui.label(RichText::new(format!("Sala de espera: {waiting}")).size(12.5).color(if waiting > 0 { WARN } else { MUTED() }));
             theme::right_aligned(ui, |ui| {
                 ui.add_space(6.0);
-                if !self.persist {
-                    ui.label(RichText::new("Modo demostración (sin guardar)").size(12.5).color(MUTED()));
-                } else if let Some(e) = &self.save_error {
+                if let Some(e) = &self.save_error {
                     ui.label(RichText::new(format!("⚠ {e}")).size(12.5).color(DANGER));
+                } else if !self.persist {
+                    ui.label(RichText::new("Modo demostración (sin guardar)").size(12.5).color(MUTED()));
                 } else if self.dirty {
                     ui.label(RichText::new("Guardando…").size(12.5).color(MUTED()));
                 } else {
@@ -2103,20 +2355,35 @@ impl eframe::App for App {
     /// Al cerrar: lo que no se haya podido enviar al servidor, a la bandeja.
     fn on_exit(&mut self) {
         if self.remote.is_some() {
-            self.keep_unsent();
+            let _ = self.keep_unsent();
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        theme::fit_height(&ctx, self.display);
         self.track_pilot(&ctx);
         let time = ctx.input(|i| i.time);
         if ctx.input(|i| !i.events.is_empty() || i.pointer.is_moving()) {
             self.last_activity = time;
         }
-        if self.user_id.is_some() && self.screenshot.is_none() && time - self.last_activity > 15.0 * 60.0 {
+        // (la pizarra de la tele no la toca nadie: no se bloquea)
+        let board = self.screen == Screen::Pizarra && self.tools.board_full;
+        if self.user_id.is_some() && self.screenshot.is_none() && !board && time - self.last_activity > 15.0 * 60.0 {
             self.lock("Bloqueo automático por inactividad");
         }
+        self.unsaved_dialog(&ctx);
+        if self.restart.is_some() {
+            egui::CentralPanel::default().frame(Frame::new().fill(DEEP)).show(ui, |ui| screens::puestos::restart_screen(self, ui));
+            self.autosave(time);
+            self.check_close(&ctx);
+            self.toast(&ctx);
+            self.handle_screenshot(&ctx);
+            return;
+        }
+        self.check_day();
+        self.check_patient();
+        self.second_copy();
         // en red, los servicios del arranque esperan a que lleguen los datos
         if self.pending_start && self.data_ready() {
             self.pending_start = false;
@@ -2153,9 +2420,7 @@ impl eframe::App for App {
             }
             self.toast(&ctx);
             self.autosave(time);
-            if ctx.input(|i| i.viewport().close_requested()) {
-                self.on_close();
-            }
+            self.check_close(&ctx);
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
             self.handle_screenshot(&ctx);
             return;
@@ -2164,13 +2429,17 @@ impl eframe::App for App {
             self.screen = Screen::Inicio;
         }
         ctx.request_repaint_after(std::time::Duration::from_secs(30));
-        if self.screen == Screen::Pizarra && self.tools.board_full {
+        if board {
+            ctx.request_repaint_after(std::time::Duration::from_secs(3));
             egui::CentralPanel::default().frame(Frame::new().fill(DEEP).inner_margin(Margin::same(28))).show(ui, |ui| screens::herramientas::pizarra(self, ui));
             screens::whatsapp::tick(self, time);
             screens::cita_online::tick(self, &ctx, time);
             screens::comunicaciones::outbox_tick(self, &ctx);
             screens::campanas::tick(self);
+            // la tele también recoge lo que hacen los demás puestos
+            self.poll_shared(time);
             self.autosave(time);
+            self.check_close(&ctx);
             self.handle_screenshot(&ctx);
             return;
         }
@@ -2181,17 +2450,17 @@ impl eframe::App for App {
             ui.painter().vline(r.right() - 0.5, r.y_range(), Stroke::new(1.0, BORDER()));
             egui::ScrollArea::vertical().id_salt("nav_scroll").show(ui, |ui| self.sidebar(ui));
         });
-        egui::Panel::top("top").exact_size(66.0).frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(20, 0))).show(ui, |ui| {
+        egui::Panel::top("top").exact_size(theme::dense(66.0, 54.0)).frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(20, 0))).show(ui, |ui| {
             let r = ui.max_rect().expand2(vec2(20.0, 0.0));
             ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, BORDER()));
             self.topbar(ui)
         });
-        egui::Panel::bottom("status").exact_size(32.0).frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(14, 0))).show(ui, |ui| {
+        egui::Panel::bottom("status").exact_size(theme::dense(32.0, 26.0)).frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(14, 0))).show(ui, |ui| {
             let r = ui.max_rect().expand2(vec2(14.0, 0.0));
             ui.painter().hline(r.x_range(), r.top() + 0.5, Stroke::new(1.0, BORDER()));
             self.statusbar(ui)
         });
-        egui::CentralPanel::default().frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(26, 22))).show(ui, |ui| match self.screen {
+        egui::CentralPanel::default().frame(Frame::new().fill(BG).inner_margin(if theme::compact() { Margin::symmetric(22, 12) } else { Margin::symmetric(26, 22) })).show(ui, |ui| match self.screen {
             Screen::Inicio | Screen::Caja | Screen::Tarifas | Screen::Colaboradores | Screen::Modulos | Screen::Imagenes | Screen::Almacen | Screen::Laboratorio | Screen::Gastos | Screen::Ortodoncia | Screen::Listin | Screen::Bancos => {
                 let mut sa = egui::ScrollArea::vertical().id_salt(("page", self.screen as u8)).auto_shrink([false, false]);
                 if let Some(y) = self.lists.scroll_to.take() {
@@ -2249,9 +2518,7 @@ impl eframe::App for App {
         if self.dirty && self.persist {
             ctx.request_repaint_after(std::time::Duration::from_millis(1600));
         }
-        if ctx.input(|i| i.viewport().close_requested()) {
-            self.on_close();
-        }
+        self.check_close(&ctx);
         self.handle_screenshot(&ctx);
     }
 }

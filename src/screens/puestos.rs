@@ -61,14 +61,14 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                 ui.horizontal(|ui| {
                     ui.label("Dirección para los puestos:");
                     ui.label(RichText::new(&addr).family(sb()));
-                    if ui.small_button("Copiar").clicked() {
+                    if crate::theme::small(ui, "Copiar").clicked() {
                         ui.ctx().copy_text(addr.clone());
                     }
                 });
                 ui.horizontal(|ui| {
                     ui.label("Clave de la clínica:");
                     ui.label(RichText::new(&cfg.key).family(sb()));
-                    if ui.small_button("Copiar").clicked() {
+                    if crate::theme::small(ui, "Copiar").clicked() {
                         ui.ctx().copy_text(cfg.key.clone());
                     }
                 });
@@ -79,6 +79,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                 .response
                 .on_hover_text("Al conectar un puesto, compruebe que ve esta misma huella: así sabe que habla con este servidor.");
                 muted(ui, "Este ordenador debe estar encendido, con VeodarDental abierto, mientras se trabaje en los demás puestos.");
+                muted(ui, format!("Si un puesto no conecta, permita VeodarDental (puerto {}) en el cortafuegos de este ordenador.", cfg.port));
                 if ui.button("Detener el servidor").clicked() {
                     let _ = server::local_remote(&cfg).stop();
                     app.tools.puesto.server_up = None;
@@ -90,25 +91,36 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                     // si este ordenador estaba en una carpeta compartida o era cliente, avisar
                     if remote_mode() && !server::is_local(&station().server) {
                         app.warn("Este puesto está conectado a otro servidor: desconéctelo primero.");
+                    } else if app.unopened() {
+                        app.warn("Los datos de este ordenador no se han podido abrir: ábralos o restaure una copia antes de hacerlo servidor.");
                     } else {
+                        let had = app.local.is_some();
                         // el servidor abre los datos de este ordenador: esta ventana los
                         // deja guardados (con la anotación) y los suelta
                         app.db.audit("Servidor de datos activado", &addr);
                         app.changed();
-                        app.release_local();
-                        match server::ensure_server_config().and_then(|cfg| server::spawn_local_server().map(|_| cfg)) {
-                            Ok(cfg) => {
+                        match app.release_local().and_then(|_| server::ensure_server_config()).and_then(|cfg| server::start_local_server(&cfg).map(|up| (cfg, up))) {
+                            Ok((cfg, up)) => {
                                 let st = Station { server: format!("127.0.0.1:{}", cfg.port), key: cfg.key.clone(), data_dir: String::new(), number: 0, name: app.tools.puesto.st.name.clone(), server_pin: cfg.pin() };
                                 match save_station(&st) {
                                     Ok(()) => {
                                         app.tools.puesto.server_up = None;
-                                        app.notify("Servidor en marcha. Cierre y vuelva a abrir VeodarDental en este ordenador; luego conecte los demás puestos con la dirección y la clave que aparecerán aquí.");
+                                        app.restart = Some(vec![
+                                            if up { "Este ordenador es ya el servidor de la clínica, y está en marcha.".into() } else { "Este ordenador es ya el servidor de la clínica. Está arrancando: con muchos datos tarda un poco.".into() },
+                                            "Al volver a entrar, en Configuración › Puestos están la dirección y la clave para conectar los demás ordenadores.".into(),
+                                            format!("Si alguno no conecta, permita VeodarDental (puerto {}) en el cortafuegos de este ordenador.", cfg.port),
+                                        ]);
                                     }
-                                    Err(e) => app.warn(format!("No se pudo guardar el ajuste: {e}")),
+                                    Err(e) => {
+                                        // sin el ajuste, esta ventana no usaría el servidor: se deshace
+                                        let _ = server::local_remote(&cfg).stop();
+                                        app.reopen_local(had);
+                                        app.warn(format!("No se pudo guardar el ajuste: {e}"));
+                                    }
                                 }
                             }
                             Err(e) => {
-                                app.reopen_local();
+                                app.reopen_local(had);
                                 app.db.audit("No se pudo arrancar el servidor de datos", &e);
                                 app.changed();
                                 app.warn(format!("No se pudo arrancar el servidor: {e}"));
@@ -141,11 +153,20 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                             Ok(n) => {
                                 let st = Station { data_dir: String::new(), number: n, server_pin: r.pinned(), ..form.clone() };
                                 let print = server::fingerprint(&st.server_pin);
-                                match save_station(&st) {
-                                    Ok(()) => app.notify(format!(
-                                        "Conexión correcta: este ordenador será el puesto {n}. Huella del servidor: {print} (debe ser la misma que muestra el servidor). Cierre y vuelva a abrir VeodarDental para trabajar con los datos del servidor."
-                                    )),
-                                    Err(e) => app.warn(format!("No se pudo guardar el ajuste: {e}")),
+                                let had = app.local.is_some();
+                                match app.release_local().and_then(|_| save_station(&st)) {
+                                    Ok(()) => {
+                                        app.restart = Some(vec![
+                                            format!("Conexión correcta: este ordenador será el puesto {n}."),
+                                            format!("Huella del servidor: {print}"),
+                                            "Compruebe que es la misma que enseña el ordenador servidor en Configuración › Puestos.".into(),
+                                            "Al volver a abrirlo, trabajará con los datos del servidor.".into(),
+                                        ])
+                                    }
+                                    Err(e) => {
+                                        app.reopen_local(had);
+                                        app.warn(format!("No se pudo guardar el ajuste: {e}"))
+                                    }
                                 }
                             }
                             Err(e) => app.warn(e),
@@ -155,7 +176,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                 if (remote_mode() || shared()) && ui.button("Desconectar (datos solo en este ordenador)").clicked() {
                     let st = Station { server: String::new(), key: String::new(), data_dir: String::new(), server_pin: String::new(), ..station().clone() };
                     match save_station(&st) {
-                        Ok(()) => app.notify("Al reiniciar, este puesto usará sus datos locales."),
+                        Ok(()) => app.restart = Some(vec!["Al volver a abrirlo, este ordenador usará solo sus propios datos.".into()]),
                         Err(e) => app.warn(format!("No se pudo guardar el ajuste: {e}")),
                     }
                 }
@@ -190,7 +211,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                                 match save_station(&st) {
                                     Ok(()) => {
                                         app.db.audit("Carpeta compartida pasada al servidor", &format!("{n} pacientes desde {}", dir.display()));
-                                        app.notify(format!("{n} pacientes pasados a este ordenador. Cierre y vuelva a abrir el programa, pulse «Hacer de este ordenador el servidor» y conecte los demás puestos."));
+                                        app.restart = Some(vec![format!("{n} pacientes pasados a este ordenador."), "Al volver a abrirlo, pulse «Hacer de este ordenador el servidor» y conecte los demás puestos.".into()]);
                                     }
                                     Err(e) => app.warn(format!("Datos pasados, pero no se pudo cambiar el ajuste de este puesto: {e}")),
                                 }
@@ -220,8 +241,8 @@ pub fn offline_screen(app: &mut App, ui: &mut Ui) {
             ui.add_space(6.0);
             ui.label(RichText::new(&msg).color(DANGER));
             ui.add_space(6.0);
-            muted(ui, format!("Servidor: {}", station().server));
-            muted(ui, "Compruebe que el ordenador servidor está encendido, con VeodarDental abierto, y que este ordenador está en la misma red. Para no perder datos, este puesto no deja trabajar sin conexión.");
+            muted(ui, format!("Servidor: {}", app.remote.as_ref().map(|r| r.address().to_string()).unwrap_or_else(|| station().server.clone())));
+            muted(ui, "Compruebe que el ordenador servidor está encendido, con VeodarDental abierto, que este ordenador está en la misma red y que el cortafuegos del servidor deja pasar a VeodarDental (puerto 8899). Para no perder datos, este puesto no deja trabajar sin conexión.");
             // el servidor tiene otra huella: se enseña para compararla con la que muestra el servidor
             let changed = msg == server::SERVER_CHANGED;
             let seen = app.remote.as_ref().map(|r| r.server_pin()).unwrap_or_default();
@@ -240,6 +261,39 @@ pub fn offline_screen(app: &mut App, ui: &mut Ui) {
                     app.trust_server(&seen);
                 }
             });
+            // el servidor ha cambiado de dirección (el router la reparte) o de clave
+            ui.add_space(10.0);
+            ui.collapsing("El servidor tiene otra dirección u otra clave", |ui| {
+                let f = &mut app.tools.puesto.st;
+                field(ui, "Dirección del servidor (p. ej. 192.168.1.10:8899)", &mut f.server, 300.0);
+                field(ui, "Clave de la clínica", &mut f.key, 200.0);
+                let (server, key) = (f.server.clone(), f.key.clone());
+                muted(ui, "Las dos se ven en el ordenador servidor, en Configuración › Puestos.");
+                if ui.button("Guardar y reintentar").clicked() && !server.trim().is_empty() && !key.trim().is_empty() {
+                    app.change_server(&server, &key);
+                }
+            });
+        });
+    });
+}
+
+/// Tras cambiar dónde están los datos: hay que cerrar y volver a abrir.
+pub fn restart_screen(app: &mut App, ui: &mut Ui) {
+    let lines = app.restart.clone().unwrap_or_default();
+    ui.vertical_centered(|ui| {
+        ui.add_space(ui.available_height() * 0.2);
+        egui::Frame::new().fill(CARD).corner_radius(egui::CornerRadius::same(16)).inner_margin(egui::Margin::same(28)).show(ui, |ui| {
+            ui.set_width(560.0);
+            ui.label(RichText::new("Cierre VeodarDental y vuelva a abrirlo").size(24.0).family(sb()));
+            ui.add_space(8.0);
+            for l in &lines {
+                ui.label(RichText::new(l).size(15.0));
+                ui.add_space(4.0);
+            }
+            ui.add_space(10.0);
+            if primary(ui, "Cerrar VeodarDental").clicked() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         });
     });
 }

@@ -26,18 +26,18 @@ pub fn card_for(app: &mut App, ui: &mut Ui, pid: u32) {
                 match current {
                     Some(a) => {
                         pill(ui, &format!("activo desde el {}", a.created.format("%d/%m/%Y")), OK);
-                        if ui.small_button("Copiar enlace").clicked() {
+                        if crate::theme::small(ui, "Copiar enlace").clicked() {
                             ui.ctx().copy_text(format!("{base}/portal/{}", a.token));
                             app.notify("Enlace de Mi espacio copiado.");
                         }
-                        if ui.small_button("Revocar").on_hover_text("El enlace y sus sesiones dejan de valer").clicked() {
+                        if crate::theme::small(ui, "Revocar").on_hover_text("El enlace y sus sesiones dejan de valer").clicked() {
                             app.db.portal_revoke(a.id, now);
                             app.changed();
                             app.notify("Acceso revocado.");
                         }
                     }
                     None => {
-                        if ui.small_button("Dar acceso").clicked() {
+                        if crate::theme::small(ui, "Dar acceso").clicked() {
                             match app.db.portal_grant(h.clone(), now) {
                                 Ok(id) => {
                                     if let Some(a) = app.db.portal_access.iter().find(|a| a.id == id) {

@@ -89,7 +89,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, pid: u32) {
                         ui.label(RichText::new(format!("contestada el {}: {a}", d.format("%d/%m/%Y"))).color(OK));
                     }
                     None => {
-                        if ui.small_button("Marcar contestada").clicked() {
+                        if crate::theme::small(ui, "Marcar contestada").clicked() {
                             let answer = if app.rights.answer.trim().is_empty() { "Contestada".to_string() } else { app.rights.answer.trim().to_string() };
                             if app.db.resolve_request(r.id, &answer, app.today).is_ok() {
                                 app.rights.answer.clear();

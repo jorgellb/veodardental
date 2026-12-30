@@ -239,6 +239,7 @@ pub const CATALOG: &[(&str, [&str; 4])] = &[
     ("Documentos firmados", ["Documents signats", "Sinatutako dokumentuak", "Documentos asinados", "Signed documents"]),
     ("Mis recetas", ["Les meves receptes", "Nire errezetak", "As miñas receitas", "My prescriptions"]),
     ("Factura", ["Factura", "Faktura", "Factura", "Invoice"]),
+    ("anulada", ["anul·lada", "baliogabetua", "anulada", "cancelled"]),
     ("Total", ["Total", "Guztira", "Total", "Total"]),
     ("Firmado", ["Signat", "Sinatuta", "Asinado", "Signed"]),
     (

@@ -556,7 +556,7 @@ fn goals_card(app: &mut App, ui: &mut Ui) {
                     *v = on.then_some(if unit == "%" { 50.0 } else { 60.0 });
                 }
                 if let Some(x) = v.as_mut() {
-                    ui.add(egui::DragValue::new(x).range(0.0..=max).speed(1.0).suffix(format!(" {unit}")));
+                    ui.add(crate::theme::number(x).range(0.0..=max).speed(1.0).suffix(format!(" {unit}")));
                 }
                 ui.add_space(12.0);
             }

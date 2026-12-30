@@ -21,12 +21,15 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
   2. Importe y forma de pago.
   3. «Registrar cobro».
 
-  El recibo sale con su número.
-- **Cerrar la caja:** en «Caja», cuente el dinero, escríbalo y pulse «Cerrar caja con este arqueo». La diferencia sale en verde o en rojo.
+  El recibo sale con su número. Para imprimirlo, en la pestaña «Cuenta» de la ficha, pulse el cobro.
+- **Cerrar la caja:** en «Caja», cuente el dinero, escríbalo y pulse «Cerrar caja con este arqueo». La diferencia sale en verde o en rojo; si no cuadra, el programa pregunta antes de cerrarla.
 - **Recordatorios y mensajes** («Comunicaciones»):
   - Los recordatorios se preparan solos el día laborable anterior a la cita.
+  - Si la cita se mueve o se anula, el recordatorio que esperaba se descarta y se prepara otro con la fecha nueva.
   - Por correo salen solos; por WhatsApp o SMS, según lo configurado.
   - Si no se sabe si un mensaje llegó, el programa pregunta («¿Llegó?») antes de repetirlo.
+- **Vacaciones y festivos:** en la agenda, «Festivos y bloqueos». Unas vacaciones se ponen de una vez, del primer día al último, y el programa dice cuántas citas hay ya en esos días.
+- **Importes:** con coma o con punto (45,50 o 45.50).
 - **Sin conexión con el servidor:** el puesto lo dice. Lo que no pudo enviar se guarda en este ordenador y se envía al volver: no cierre la ventana con prisas ni repita lo ya hecho.
 
 ## Profesionales

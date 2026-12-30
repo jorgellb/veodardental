@@ -53,7 +53,7 @@ pub fn screen(app: &mut App, ui: &mut Ui) {
                     }
                 });
                 ui.add_space(6.0);
-                let tbl = Table::new("labs", vec![("Enviado", 100.0), ("Paciente", 150.0), ("Trabajo", 150.0), ("Piezas", 50.0), ("Laboratorio", 120.0), ("Prevista", 100.0), ("Estado", 135.0)]);
+                let tbl = Table::new("labs", vec![("Enviado", 100.0), ("Paciente", 150.0), ("Trabajo", 150.0), ("Piezas", 50.0), ("Laboratorio", 120.0), ("Prevista", 100.0), ("Estado", 135.0)]).optional(&["Laboratorio"]);
                 tbl.header(ui);
                 let mut list: Vec<LabWork> = app.db.lab_works.iter().filter(|w| !app.stock.lab_filter_open || w.state.open() || w.state == LabState::Recibido).cloned().collect();
                 list.sort_by_key(|w| (!w.overdue(today), w.due));
@@ -104,8 +104,10 @@ fn new_work(app: &mut App, ui: &mut Ui) {
         ui.label(RichText::new(format!("Paciente: {}", app.db.patient_name(pid))).family(sb()));
         let pending: Vec<(u32, String)> = app.db.prosthetic_without_lab(pid).iter().map(|e| (e.id, format!("{} {} ({})", e.description, e.teeth.iter().map(|t| t.to_string()).collect::<Vec<_>>().join("-"), e.state.label()))).collect();
         let labs: Vec<(u32, String)> = app.db.suppliers.iter().filter(|s| s.is_lab).map(|s| (s.id, s.name.clone())).collect();
-        let key = egui::Id::unique("newlab");
+        let key = egui::Id::unique(("newlab", pid));
         let mut st: (Option<u32>, u32, i64) = ui.data_mut(|d| d.get_temp(key)).unwrap_or((pending.first().map(|p| p.0), labs.first().map(|l| l.0).unwrap_or(0), 7));
+        // el que ya se ha enviado (o ya no está pendiente) deja de estar elegido
+        st.0 = st.0.filter(|id| pending.iter().any(|p| p.0 == *id));
         ui.horizontal_wrapped(|ui| {
             let cur = st.0.and_then(|id| pending.iter().find(|p| p.0 == id)).map(|p| p.1.clone()).unwrap_or_else(|| "Trabajo libre".into());
             crate::theme::combo("nl_e").width(300.0).selected_text(cur).show_ui(ui, |ui| {
@@ -121,7 +123,7 @@ fn new_work(app: &mut App, ui: &mut Ui) {
                 }
             });
             ui.label("Plazo");
-            ui.add(egui::DragValue::new(&mut st.2).range(1..=60).suffix(" días"));
+            ui.add(crate::theme::number(&mut st.2).range(1..=60).suffix(" días"));
             if primary(ui, "Enviar al laboratorio").clicked() {
                 if labs.is_empty() {
                     app.warn("Dé de alta un laboratorio en Almacén → Proveedores.");
@@ -185,15 +187,15 @@ fn detail(app: &mut App, ui: &mut Ui) {
             });
             ui.horizontal(|ui| {
                 lab(ui, 100.0, RichText::new("Enviado").color(MUTED()));
-                crate::screens::date_picker(ui, "lw_sent", &mut w.sent);
+                crate::screens::date_picker(ui, &format!("lw_sent{}", w.id), &mut w.sent);
             });
             ui.horizontal(|ui| {
                 lab(ui, 100.0, RichText::new("Prevista").color(MUTED()));
-                crate::screens::date_picker(ui, "lw_due", &mut w.due);
+                crate::screens::date_picker(ui, &format!("lw_due{}", w.id), &mut w.due);
             });
             ui.horizontal(|ui| {
                 ui.label("Coste");
-                ui.add(egui::DragValue::new(&mut w.cost).range(0.0..=100000.0).speed(1.0).suffix(" €"));
+                ui.add(crate::theme::number(&mut w.cost).range(0.0..=100000.0).speed(1.0).min_decimals(2).suffix(" €"));
             });
             ui.label(RichText::new("Indicaciones para el laboratorio").size(13.5).color(MUTED()));
             ui.add(egui::TextEdit::multiline(&mut w.notes).desired_rows(3).desired_width(f32::INFINITY));
@@ -259,6 +261,9 @@ fn detail(app: &mut App, ui: &mut Ui) {
             }
             ui.checkbox(&mut w.anonymize, RichText::new("Sin el nombre del paciente (iniciales y nº de historia)").size(13.0));
             ui.add_space(4.0);
+            if w.shade.trim().is_empty() {
+                ui.label(RichText::new("⚠ La orden irá sin color.").size(12.5).color(WARN));
+            }
             let sending = app.stock.lab_job.as_ref().map(|j| j.work == w.id).unwrap_or(false);
             if sending {
                 ui.horizontal(|ui| {

@@ -495,8 +495,8 @@ pub fn tool_button(ui: &mut Ui, size: egui::Vec2, selected: bool, tip: &str, pai
 }
 
 /// Botón de navegación por las visitas: flechas dibujadas (una, o dos con tope).
-pub fn nav_button(ui: &mut Ui, left: bool, double: bool, tip: &str, sk: &Skin) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(36.0, 34.0), Sense::click());
+pub fn nav_button(ui: &mut Ui, width: f32, left: bool, double: bool, tip: &str, sk: &Skin) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     let p = ui.painter();
     let hov = resp.hovered();

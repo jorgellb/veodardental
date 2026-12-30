@@ -224,39 +224,100 @@ pub fn collaborator_problem(c: &Collaborator) -> Option<String> {
     None
 }
 
-/// Avisos de seguridad de una receta según las alergias y alertas del paciente.
+/// Familias de medicamentos con reacción cruzada conocida y los nombres con
+/// que se apuntan (principios activos y marcas corrientes), sin tildes.
+/// Pendiente de que lo valide un odontólogo de la clínica, como las alertas.
+const PENICILLINS: [&str; 9] = ["penicilin", "amoxicilin", "ampicilin", "cloxacilin", "piperacilin", "augmentine", "clamoxyl", "clavulanic", "betalactam"];
+const NSAIDS: [&str; 27] = [
+    "aine",
+    "antiinflamatorio",
+    "ibuprofen",
+    "aspirin",
+    "acetilsalicil",
+    "aas",
+    "adiro",
+    "naproxen",
+    "diclofenac",
+    "voltaren",
+    "aceclofenac",
+    "airtal",
+    "dexketoprofen",
+    "ketoprofen",
+    "enantyum",
+    "espidifen",
+    "nurofen",
+    "neobrufen",
+    "ketorolac",
+    "toradol",
+    "piroxicam",
+    "meloxicam",
+    "lornoxicam",
+    "celecoxib",
+    "etoricoxib",
+    "indometacin",
+    "flurbiprofen",
+];
+const METAMIZOLE: [&str; 3] = ["metamizol", "nolotil", "dipiron"];
+
+/// Lo que en las alertas o los antecedentes (sin tildes) dice que es una
+/// alergia. Una lista sigue a su título: «Alergias:», y en las líneas de
+/// debajo, o tras un punto y coma, los nombres sueltos.
+fn noted_allergies(text: &str) -> String {
+    let mut out: Vec<&str> = vec![];
+    for part in text.split(['·', '.']) {
+        let mut list = false;
+        for x in part.split([';', '\n']).map(str::trim).filter(|x| !x.is_empty()) {
+            let named = ["alerg", "anafila", "intoleran", "reaccion"].iter().any(|k| x.contains(k));
+            // «Toma Adiro», «Anticoagulado (Sintrom)»: ya no es la lista
+            list = named || (list && x.split_whitespace().count() <= 3 && !["toma", "trata", "coagul", "agreg", "("].iter().any(|k| x.contains(k)));
+            if list {
+                out.push(x);
+            }
+        }
+    }
+    out.join(" · ")
+}
+
+/// Avisos de seguridad de una receta según lo que se sabe del paciente: sus
+/// alergias, y también las que se apuntaron en las alertas o los antecedentes.
 pub fn rx_warnings(p: &Patient, items: &[RxItem], drugs: &[Drug]) -> Vec<String> {
     let alg = fold(&p.allergies);
-    let alerts = fold(&p.alerts);
+    let risks = fold(&format!("{} · {}", p.alerts, p.background));
+    let allergic = format!("{alg} · {}", noted_allergies(&risks));
+    let has = |text: &str, names: &[&str]| names.iter().any(|n| text.contains(n));
+    let anticoagulated = crate::alertas::RULES.iter().find(|r| r.key == "anticoagulantes").is_some_and(|r| has(&risks, r.when));
     let mut w = vec![];
     for it in items {
         let name = fold(&it.drug);
-        let mut group = drugs.iter().find(|d| d.name == it.drug).map(|d| fold(&d.group)).unwrap_or_default();
+        let group = drugs.iter().find(|d| d.name == it.drug).map(|d| fold(&d.group)).unwrap_or_default();
         // los de la lista oficial no están en el vademécum: su grupo sale del
         // código ATC (J01C penicilinas, M01A antiinflamatorios no esteroideos)
         let atc = it.atc.trim().to_uppercase();
-        if atc.starts_with("J01C") {
-            group.push_str(" penicilina");
-        }
-        if atc.starts_with("M01A") {
-            group.push_str(" aine");
-        }
-        if alg.contains("penicilin") && (group.contains("penicilina") || name.contains("amoxicilin") || name.contains("penicilin")) {
+        let penicillin = atc.starts_with("J01C") || group.contains("penicilina") || has(&name, &PENICILLINS);
+        let nsaid = atc.starts_with("M01A") || group.contains("aine") || has(&name, &NSAIDS);
+        if penicillin && has(&allergic, &PENICILLINS) {
             w.push(format!("ALERGIA: el paciente es alérgico a penicilina y se prescribe {}", it.drug));
         }
-        if (alg.contains("aine") || alg.contains("ibuprofeno") || alg.contains("aspirina")) && group.contains("aine") {
+        if nsaid && has(&allergic, &NSAIDS) {
             w.push(format!("ALERGIA a antiinflamatorios y se prescribe {}", it.drug));
         }
-        if !alg.is_empty() && alg.split(|c: char| !c.is_alphanumeric()).filter(|t| t.len() > 4).any(|t| name.contains(t)) {
+        if has(&name, &METAMIZOLE) && has(&allergic, &METAMIZOLE) {
+            w.push(format!("ALERGIA a metamizol y se prescribe {}", it.drug));
+        }
+        if allergic.split(|c: char| !c.is_alphanumeric()).filter(|t| t.len() > 4).any(|t| name.contains(t)) {
             w.push(format!("Posible alergia a {}", it.drug));
         }
-        if (alerts.contains("anticoag") || alerts.contains("sintrom") || alerts.contains("acenocumarol")) && group.contains("aine") {
-            w.push(format!("Paciente anticoagulado: {} aumenta el riesgo de sangrado (valore paracetamol)", it.drug));
+        // (la «otra alergia sin detallar» es a látex o a alimentos: no va con la receta)
+        if allergic.contains(&fold(crate::health::UNKNOWN_DRUG)) {
+            w.push(format!("Tiene una alergia a un medicamento sin detallar: pregunte cuál es antes de recetar {}", it.drug));
         }
-        if alerts.contains("embaraz") && (name.contains("metronidazol") || group.contains("aine")) {
+        if anticoagulated && nsaid {
+            w.push(format!("Paciente anticoagulado o antiagregado: {} aumenta el riesgo de sangrado (valore paracetamol)", it.drug));
+        }
+        if risks.contains("embaraz") && (name.contains("metronidazol") || nsaid) {
             w.push(format!("Embarazo: revise la indicación de {}", it.drug));
         }
-        if alerts.contains("hipertens") && group.contains("aine") && it.days > 5 {
+        if risks.contains("hipertens") && nsaid && it.days > 5 {
             w.push(format!("Hipertensión: evite tratamientos largos con {}", it.drug));
         }
     }
@@ -290,6 +351,9 @@ impl Db {
         if p.method == "Domiciliación" {
             return Err("Los cobros de una remesa se corrigen en Cobros › Remesas SEPA (recibo devuelto).".into());
         }
+        if let Some(why) = self.refunded_elsewhere(id) {
+            return Err(why.into());
+        }
         let back = self.add_payment(p.patient_id, -p.amount, &p.method, &format!("Anulación del recibo {}: {}", p.receipt_no, reason.trim()));
         if let Some(x) = self.payments.iter_mut().find(|x| x.id == back) {
             x.cancels = Some(id);
@@ -300,6 +364,22 @@ impl Db {
         let who = self.patient_name(p.patient_id);
         self.audit("Anular cobro", &format!("{} · recibo {} · {} · {}", who, p.receipt_no, money(p.amount), reason.trim()));
         Ok(back)
+    }
+
+    /// Los cobros que se devuelven donde se cobraron (el datáfono, la financiera
+    /// o el TPV de internet): anular aquí el recibo no devuelve el dinero, y al
+    /// devolverlo después se restaría dos veces.
+    pub fn refunded_elsewhere(&self, payment: u32) -> Option<&'static str> {
+        if self.card_txs.iter().any(|t| t.payment_id == Some(payment)) {
+            Some("Se cobró con el datáfono: devuélvalo en Cobros › Datáfono y financiación (así también se devuelve a la tarjeta).")
+        } else if self.financings.iter().any(|f| f.payment_id == Some(payment) && (f.refund_payment_id.is_some() || f.signed.is_none_or(|s| (today() - s).num_days() <= crate::financiacion::WITHDRAWAL_DAYS))) {
+            // (pasado el plazo para desistir ya no se cancela allí: si se apuntó mal, se anula aquí)
+            Some("Lo pagó una financiera: cancélelo en Cobros › Datáfono y financiación.")
+        } else if self.pay_requests.iter().any(|r| r.charges.iter().any(|c| c.payment_id == payment)) {
+            Some("Se pagó por internet: devuélvalo en Cobros › Pago por internet (así también se devuelve a la tarjeta).")
+        } else {
+            None
+        }
     }
 
     /// Devuelve al paciente dinero que tiene a favor (anticipos de un
@@ -709,5 +789,55 @@ mod tests {
             due: None,
         };
         assert_eq!(e.total(), 121.0);
+    }
+
+    /// Lo cobrado con el datáfono, con una financiera o por internet se
+    /// devuelve donde se cobró: si además se anulara el recibo, se restaría dos veces.
+    #[test]
+    fn a_card_terminal_payment_is_not_cancelled_as_a_receipt() {
+        use crate::datafono::{CardKind, CardState};
+        let d = NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let mut db = Db::sample(d);
+        let now = d.and_hms_opt(11, 0, 0).unwrap();
+        let id = db.card_new(101, CardKind::Venta, crate::cents::Cents(10000), None, "manual", now).unwrap();
+        let pay = db.add_payment(101, 100.0, "Tarjeta", "Datáfono");
+        let t = db.card_txs.iter_mut().find(|t| t.id == id).unwrap();
+        (t.state, t.payment_id) = (CardState::Aprobada, Some(pay));
+        let e = db.cancel_payment(pay, "error", true).unwrap_err();
+        assert!(e.contains("datáfono"), "{e}");
+    }
+
+    /// Los avisos de la receta miran también las alertas y los antecedentes, y
+    /// conocen los nombres con los que se apunta de verdad.
+    #[test]
+    fn a_prescription_warns_of_every_known_risk() {
+        let drugs = default_drugs();
+        let item = |name: &str| RxItem { drug: name.into(), ..Default::default() };
+        let warns = |p: &Patient, drug: &str| !rx_warnings(p, &[item(drug)], &drugs).is_empty();
+        let p = |allergies: &str, alerts: &str, background: &str| Patient { allergies: allergies.into(), alerts: alerts.into(), background: background.into(), ..Default::default() };
+        let (amox, ibu, meta) = ("Amoxicilina 500 mg", "Ibuprofeno 600 mg", "Metamizol 575 mg");
+        for (who, drug) in [
+            (p("", "Alergia a penicilina", ""), amox),
+            (p("", "", "Alérgico a la amoxicilina"), amox),
+            (p("", "Toma apixabán", ""), ibu),
+            (p("", "", "Clopidogrel desde 2022"), ibu),
+            (p("", "Sintrom", ""), ibu),
+            (p("Nolotil", "", ""), meta),
+            (p("Diclofenaco", "", ""), ibu),
+            (p("Alergia a medicamento sin detallar", "", ""), ibu),
+            (p("AAS", "", ""), ibu),
+            (p("Ibuprofeno", "", ""), "Ketorolaco 10 mg"),
+            (p("", "", "Alergias:\nLátex\nPenicilina"), amox),
+            (p("", "Alergia a penicilina; nolotil", ""), meta),
+        ] {
+            assert!(warns(&who, drug), "sin aviso: {:?} / {:?} / {:?} con {drug}", who.allergies, who.alerts, who.background);
+        }
+        // sin riesgo, sin aviso
+        assert!(!warns(&p("", "", ""), ibu));
+        assert!(!warns(&p("Látex", "Hipotiroidismo", "Apendicectomía"), amox));
+        assert!(!warns(&p("", "Toma apixabán", ""), "Paracetamol 1 g"));
+        assert!(!warns(&p("Otra alergia sin detallar", "", ""), ibu), "a látex o a alimentos");
+        let w = rx_warnings(&p("", "Alergia a penicilina · Antiagregado (Adiro)", ""), &[item(ibu)], &drugs);
+        assert!(!w.iter().any(|x| x.contains("ALERGIA")), "lo que toma no es una alergia: {w:?}");
     }
 }

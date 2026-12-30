@@ -2466,3 +2466,26 @@ Pedido: que a nadie más le pase lo de la clínica que se quedó sin poder entra
 | `cargo fmt --all -- --check` | 0 | — |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
 | `cargo test --workspace --all-targets --locked` | 0 | 618 pasan (616 + 2 del ensayo en la nube), 0 fallan, 10 ignoradas; compilada con `--no-run` y ejecutada en cuatro partes a la vez |
+
+## E-094 Recorrido completo antes de publicar la 0.2.2
+
+Pedido: recorrer todo el programa en busca de mejoras antes de publicar. Se hizo por áreas, con capturas a 1366 × 768 antes y después. Después, dos revisiones independientes del código cambiado, una de datos y red y otra de dinero, clínica y agenda. Sus hallazgos se comprobaron en el código antes de corregirlos.
+
+- **Datos de la clínica** (D-33): lo que no se puede abrir no se pisa; un fallo del diario no se traga lo siguiente; la ventana no se cierra sin avisar si no se ha podido guardar; cada copia de seguridad tiene su propio aviso, la que falla se reintenta y la segunda se hace sin parar el programa.
+- **Trabajo en red:** pasar a servidor comprueba que contesta y pide reabrir; la dirección y la clave se cambian desde «Sin conexión»; aviso del cortafuegos.
+- **Dinero:** importes con coma o punto; lo cobrado con datáfono, financiera o internet se devuelve allí; una factura anulada no suma, y en el portal del paciente sale como anulada; un enlace de pago que ya no toca no se puede pagar, y lo pagado de más queda para devolver sin tocar la cuota; la señal acompaña a la cita; cobro parcial de mutuas; recibo impreso; aviso antes de cerrar una caja descuadrada.
+- **Clínica:** avisos de receta por alergias apuntadas en alertas y antecedentes, por familias y por anticoagulantes; cuestionario de salud que llega entero a la ficha; lote que falta al poner un implante; sondaje que respeta los implantes.
+- **Agenda y mensajes:** recordatorios con la hora buena si la cita se mueve; vacaciones de varios días; festivos del año siguiente; solicitudes por internet unidas a una ficha solo con nombre y apellido.
+- **Pantalla:** modo compacto por debajo de 940 px de alto. En el odontograma a 1366 × 768 se ven las dos arcadas.
+- **Ensayos con el programa compilado**, en carpetas aisladas y en Linux: recuperación de la contraseña de Dirección, servidor en la nube y «Hacer de este ordenador el servidor» (con el puerto ocupado, sin poder guardar el ajuste y cuando sale bien).
+- **Pendiente de validar por un odontólogo:** las familias de medicamentos de `finance::rx_warnings`.
+- **Sin probar:** el cierre con el disco lleno de verdad; y nada de esto en Windows ni en macOS.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 664 pasan (662 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

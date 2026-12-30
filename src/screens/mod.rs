@@ -86,6 +86,10 @@ pub struct ListsState {
     pub cash_move_amount: f64,
     pub cash_move_text: String,
     pub cash_opening: f64,
+    /// Se ha pedido cerrar una caja que no cuadra.
+    pub cash_confirm: bool,
+    /// Cobro de una liquidación que se está apuntando (cuál y cuánto).
+    pub claim_pay: Option<(u32, f64)>,
     /// Caja que se ve si hay más de una abierta (dos puestos la abrieron a la vez).
     pub cash_view: Option<u32>,
     pub pay_from: NaiveDate,
@@ -99,6 +103,9 @@ pub struct ListsState {
     pub fact_tab: u8,
     pub claim_tariff: u32,
     pub rect_reason: String,
+    /// Cuestionario de salud que se está escribiendo (sus avisos pasan a la
+    /// ficha al terminar).
+    pub health_edit: Option<crate::health::HealthForm>,
     pub perio_sel: Option<u32>,
     pub perio_tooth: Option<u8>,
     /// Desplazamiento inicial de la ficha del paciente (para capturas de pantalla).
@@ -137,6 +144,8 @@ impl Default for ListsState {
             cash_move_amount: 0.0,
             cash_move_text: String::new(),
             cash_opening: 150.0,
+            cash_confirm: false,
+            claim_pay: None,
             cash_view: None,
             pay_from: t - chrono::Duration::days(30),
             pay_to: t,
@@ -149,6 +158,7 @@ impl Default for ListsState {
             fact_tab: 0,
             claim_tariff: 2,
             rect_reason: String::new(),
+            health_edit: None,
             perio_sel: None,
             perio_tooth: None,
             scroll_to: None,
@@ -158,6 +168,7 @@ impl Default for ListsState {
 }
 
 /// Selector de fecha compacto: día anterior / siguiente / hoy y edición dd/mm/aaaa.
+/// En la ficha de algo, `id` lleva su número: lo que se escribe es de esa ficha.
 pub fn date_picker(ui: &mut egui::Ui, id: &str, d: &mut NaiveDate) -> bool {
     let mut changed = false;
     ui.push_id(id, |ui| {
@@ -168,16 +179,39 @@ pub fn date_picker(ui: &mut egui::Ui, id: &str, d: &mut NaiveDate) -> bool {
                 changed = true;
             }
             let key = ui.scope_id().with("txt");
-            let mut txt: String = ui.data_mut(|m| m.get_temp::<String>(key)).unwrap_or_else(|| crate::model::fmt_date(*d));
+            // lo escrito, la fecha que se veía entonces y el último fotograma con la casilla
+            type Typed = (String, NaiveDate, u64);
+            let pass = ui.ctx().cumulative_pass_nr();
+            let typed: Option<Typed> = ui.data_mut(|m| m.get_temp(key));
+            let mut txt = typed.as_ref().map_or_else(|| crate::model::fmt_date(*d), |t| t.0.clone());
             let r = ui.add_sized([112.0, 34.0], egui::TextEdit::singleline(&mut txt).align(egui::Align2::CENTER_TOP));
             if r.changed() {
-                if let Ok(nd) = NaiveDate::parse_from_str(txt.trim(), "%d/%m/%Y") {
+                // vale según se escribe, salvo «19» y «20», que pueden ser el
+                // principio de 1985 o de 2026: esos, al salir de la casilla
+                let year = txt.trim().rsplit(['/', '-', '.', ' ']).next().unwrap_or("");
+                if (year.len() == 4 || (year.len() == 2 && !matches!(year, "19" | "20")))
+                    && let Some(nd) = crate::model::parse_day(&txt)
+                {
                     *d = nd;
                     changed = true;
                 }
-                ui.data_mut(|m| m.insert_temp(key, txt));
-            } else if !r.has_focus() {
-                ui.data_mut(|m| m.remove::<String>(key));
+                ui.data_mut(|m| m.insert_temp::<Typed>(key, (txt, *d, pass)));
+            } else if let Some((t, was, seen)) = typed {
+                if r.has_focus() {
+                    ui.data_mut(|m| m.insert_temp::<Typed>(key, (t, was, pass)));
+                } else {
+                    ui.data_mut(|m| m.remove_temp::<Typed>(key));
+                    // si la casilla se dejó de ver, o la fecha ya es otra, puede
+                    // ser la de otra ficha: lo que quedó a medias no vale
+                    if seen + 1 >= pass
+                        && was == *d
+                        && let Some(nd) = crate::model::parse_day(&t)
+                        && nd != *d
+                    {
+                        *d = nd;
+                        changed = true;
+                    }
+                }
             }
             if crate::theme::arrow_button(ui, false, "Día siguiente").clicked() {
                 *d += chrono::Duration::days(1);
@@ -290,9 +324,12 @@ fn run_confirm(app: &mut App, action: ConfirmAction) {
     match action {
         ConfirmAction::DeleteAppointment(id) => {
             app.db.audit("Borrar cita", &format!("cita #{id}"));
+            // con señal pagada: hay que devolverla (sin la cita, nadie se acordaría)
+            let done = app.db.appointments.iter().any(|a| a.id == id && a.state == crate::model::ApptState::Finalizada);
+            let deposit = if done { None } else { app.db.deposit_on_cancel(id, false, crate::model::now()) };
             app.db.appointments.retain(|a| a.id != id);
             app.db.refresh_recalls(app.today);
-            app.notify("Cita eliminada.");
+            app.notify(deposit.map_or("Cita eliminada.".to_string(), |m| format!("Cita eliminada. {m}")));
         }
         ConfirmAction::DeleteEntry(id) => {
             if let Err(e) = app.db.delete_entry(id) {

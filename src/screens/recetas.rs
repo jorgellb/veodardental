@@ -288,7 +288,7 @@ fn editor(app: &mut App, ui: &mut Ui, id: u32) {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(format!("℞ {}", it.drug)).family(sb()).size(15.5));
                             right_aligned(ui, |ui| {
-                                if ui.small_button("✖").clicked() {
+                                if crate::theme::small(ui, "✖").clicked() {
                                     remove = Some(i);
                                 }
                             });
@@ -299,9 +299,9 @@ fn editor(app: &mut App, ui: &mut Ui, id: u32) {
                             ui.label("Pauta");
                             ui.add_sized([200.0, 32.0], egui::TextEdit::singleline(&mut it.frequency));
                             ui.label("Días");
-                            ui.add(egui::DragValue::new(&mut it.days).range(1..=90));
+                            ui.add(crate::theme::number(&mut it.days).range(1..=90));
                             ui.label("Envases");
-                            ui.add(egui::DragValue::new(&mut it.units).range(1..=10));
+                            ui.add(crate::theme::number(&mut it.units).range(1..=10));
                         });
                         ui.add_sized([ui.available_width(), 32.0], egui::TextEdit::singleline(&mut it.notes).hint_text("Indicaciones para el paciente"));
                         if direct {
@@ -424,9 +424,9 @@ fn official_item_fields(ui: &mut Ui, i: usize, it: &mut RxItem) {
     });
     ui.horizontal_wrapped(|ui| {
         ui.label("Tomar");
-        ui.add(egui::DragValue::new(&mut it.take).range(0.0..=100.0).speed(0.25));
+        ui.add(crate::theme::quantity(&mut it.take).range(0.0..=100.0).speed(0.25));
         ui.add_sized([110.0, 30.0], egui::TextEdit::singleline(&mut it.take_unit).hint_text("comprimido"));
-        ui.add(egui::DragValue::new(&mut it.per).range(0.0..=24.0).speed(0.25));
+        ui.add(crate::theme::quantity(&mut it.per).range(0.0..=24.0).speed(0.25));
         ui.label("veces al");
         ui.add_sized([70.0, 30.0], egui::TextEdit::singleline(&mut it.per_unit).hint_text("día"));
         ui.checkbox(&mut it.narcotic, "Estupefaciente");

@@ -17,12 +17,15 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 - [ ] Apunte en papel el «Código de recuperación» que aparece y guárdelo fuera del ordenador. Es la forma de volver a entrar si se olvida la contraseña de Dirección. Cada vez que se cambie esa contraseña, el programa da otro código y el anterior deja de valer.
 - [ ] Configuración › «Trabajo en red» › «Hacer de este ordenador el servidor».
   - También se puede arrancar solo el servidor: `veodardental --servidor`. En un servidor Linux propio o alquilado (en la nube), ver `despliegue_nube.md`.
-  - Apunte la **clave de la clínica** y la **huella** que enseña (la verán los puestos).
+  - El programa pide cerrarlo y volver a abrirlo. Al volver a entrar, en el mismo sitio están la dirección, la **clave de la clínica** y la **huella**: apúntelas (la huella la verán los puestos).
+  - Si el sistema pregunta si deja que VeodarDental use la red, acepte. Si no preguntó y los puestos no conectan, permita el puerto 8899 en el cortafuegos del servidor.
 - [ ] Compruebe que abre los datos: `veodardental --comprobar` debe decir la versión, la versión de los datos y cuántos pacientes hay, y terminar con código 0.
 
 ## 2. Cada puesto
 - [ ] Instale el programa.
 - [ ] Configuración › «Trabajo en red» › «Conectar este puesto», con la dirección del servidor y la clave de la clínica.
+- [ ] El puesto también pide cerrar y volver a abrir el programa.
+- [ ] Si más adelante el servidor cambia de dirección, el puesto lo dirá al abrirse: póngala en «El servidor tiene otra dirección u otra clave».
 - [ ] Compruebe que la huella que enseña el puesto es la del servidor. Si alguna vez cambia sin haber reinstalado el servidor, avise: alguien podría hacerse pasar por él.
 - [ ] Entre con cada usuario y compruebe que ve lo que le toca («Usuarios y permisos»).
 
@@ -33,14 +36,15 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
   - [ ] «Guardar la clave de recuperación» en otro sitio, nunca junto a las copias (el programa no lo deja).
   - [ ] «Hacer copia ahora».
   - [ ] «Ensayo de restauración de la última copia»: todas las comprobaciones en verde.
+  - [ ] **Las copias no llevan las radiografías, las fotos ni los ficheros adjuntos.** Están en la carpeta que abre «Abrir la carpeta de imágenes»: póngala también en la copia de su sistema (o cópiela al disco USB) y compruébelo cada mes. Sale sin cifrar: use un disco cifrado.
 
 ## 4. Datos de la clínica
+- [ ] **Antes de meter nada suyo**, en «Puesta en marcha», «Empezar con la clínica vacía…» quita los pacientes y los datos de ejemplo. Quita **todos** los pacientes: no lo pulse después de importar o de empezar a trabajar.
 - [ ] Siga la lista de «Puesta en marcha»: datos de la clínica, profesionales, gabinetes, tarifas, facturación y comunicaciones.
 - [ ] Si viene de otro programa, siga `docs/migracion.md`:
   1. «Migración completa desde otro programa».
   2. «Simulacro (no cambia nada)» y revisión del informe.
   3. «Importar lo del simulacro».
-- [ ] Cuando todo esté listo, «Empezar con la clínica vacía…» quita los datos de ejemplo.
 
 ## 5. Facturación electrónica (VERI*FACTU)
 - [ ] El certificado de la clínica, en la configuración de VERI*FACTU.

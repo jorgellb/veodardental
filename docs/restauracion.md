@@ -12,6 +12,16 @@ Qué hacer cuando hay que volver a una copia de los datos o a la versión anteri
 5. Vuelva a entrar con su usuario. En red, los puestos recogen los datos al volver a entrar.
 6. Queda apuntado en el «Registro de cambios» y en las «Medidas del piloto».
 
+## Si el programa dice que no puede abrir los datos
+Entonces enseña datos de ejemplo y no guarda nada, para no escribir encima de los de la clínica. No siga trabajando así.
+1. Lea el aviso de la entrada: dice qué fichero falla y por qué.
+   - Si los datos están cifrados y falta la clave: Configuración › «Copias de seguridad» › «Recuperar con este fichero», y vuelva a abrir el programa.
+   - Si son de una versión más nueva, actualice el programa.
+2. Si el fichero está dañado o falta, restaure la última copia como se explica arriba. Para entrar, los usuarios de ejemplo tienen la contraseña 0000. Los ficheros que no se abren se apartan en su misma carpeta, con «apartado» en el nombre y sin borrarlos: guárdelos hasta que soporte los vea.
+
+## Las radiografías, las fotos y los ficheros adjuntos
+Las copias llevan todos los datos, pero no esos ficheros: están en la carpeta que abre «Abrir la carpeta de imágenes», en Configuración › «Copias de seguridad», y hay que copiarla aparte. Para recuperarlos en otro ordenador, restaure la copia de los datos y ponga esa carpeta en el mismo sitio.
+
 ## Comprobar que las copias sirven (cada mes)
 - «Ensayo de restauración de la última copia» abre la copia en una carpeta aparte y comprueba:
   - registro a registro: pacientes, citas, tratamientos, cobros, facturas, documentos e imágenes;

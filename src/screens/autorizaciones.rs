@@ -100,7 +100,7 @@ pub fn patient_card(app: &mut App, ui: &mut Ui, pid: u32) {
                 }
                 AuthState::Enviada | AuthState::Aprobada | AuthState::Parcial => {
                     ui.add(egui::TextEdit::singleline(&mut app.auth_ui.number).desired_width(120.0).hint_text("Nº de autorización"));
-                    ui.add(egui::DragValue::new(&mut app.auth_ui.valid_days).range(0..=730).prefix("válida ").suffix(" días"));
+                    ui.add(crate::theme::number(&mut app.auth_ui.valid_days).range(0..=730).prefix("válida ").suffix(" días"));
                     if ui.button("Autorizada").clicked() {
                         let (n, days) = (app.auth_ui.number.clone(), app.auth_ui.valid_days);
                         let valid = (days > 0).then(|| today + chrono::Duration::days(days as i64));

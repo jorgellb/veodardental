@@ -110,10 +110,13 @@ pub struct Lot {
 /// «2029-03», «15/03/2029» o «2029-03-15».
 pub fn parse_expiry(s: &str) -> Option<NaiveDate> {
     let s = s.trim();
-    for f in ["%d/%m/%Y", "%Y-%m-%d"] {
-        if let Ok(d) = NaiveDate::parse_from_str(s, f) {
-            return Some(d);
-        }
+    if let Some(d) = crate::model::parse_day(s) {
+        return Some(d);
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        && d.year() >= 1000
+    {
+        return Some(d);
     }
     let (m, y) = match (s.split_once('/'), s.split_once('-')) {
         (Some((m, y)), _) => (m, y),
@@ -319,7 +322,8 @@ impl Db {
             let qty = c.qty * e.units.max(1) as f64;
             let reason = format!("{} {}", e.description, e.teeth.iter().map(|t| t.to_string()).collect::<Vec<_>>().join("-"));
             // lo que lleva lote sale del que antes caduca (y queda apuntado en el paciente)
-            let traced = self.product(c.product_id).is_some_and(|p| p.traced);
+            // (también si se le apuntó un lote sin marcar «Lleva lote»: si no, ese lote no bajaría nunca)
+            let traced = self.product(c.product_id).is_some_and(|p| p.traced) || !self.lots(c.product_id).is_empty();
             let parts = if traced { self.pick_lots(c.product_id, qty) } else { vec![(String::new(), None, qty)] };
             for (lot, expiry, q) in parts {
                 let id = self.stock_move(c.product_id, -q, MoveKind::Consumo, &reason, Some(e.patient_id), &lot);
@@ -389,6 +393,9 @@ impl Db {
         if p.traced && kind == MoveKind::Entrada && lot.is_empty() {
             return Err(format!("«{}» lleva lote: escriba el de la caja.", p.name));
         }
+        if exp.is_some() && lot.is_empty() {
+            return Err("La caducidad se apunta con su lote: escriba también el lote.".into());
+        }
         let reason = if reason.trim().is_empty() { kind.label() } else { reason.trim() };
         let parts = if p.traced && qty < 0.0 && lot.is_empty() && kind == MoveKind::Salida { self.pick_lots(product_id, -qty).into_iter().map(|(l, e, q)| (l, e, -q)).collect() } else { vec![(lot.to_string(), exp, qty)] };
         for (l, e, q) in parts {
@@ -398,6 +405,15 @@ impl Db {
             }
         }
         Ok(())
+    }
+
+    /// Material con lote (implantes, pilares…) que ha gastado este tratamiento
+    /// sin que se sepa de qué lote era: hay que apuntarlo en la ficha.
+    pub fn untraced_products(&self, entry_id: u32) -> Vec<String> {
+        let mut v: Vec<String> = self.stock_moves.iter().filter(|m| m.entry_id == Some(entry_id) && m.qty < 0.0 && m.lot.trim().is_empty()).filter_map(|m| self.product(m.product_id)).filter(|p| p.traced).map(|p| p.name.clone()).collect();
+        v.sort();
+        v.dedup();
+        v
     }
 
     /// Productos con lote que lleva el paciente (implantes, pilares…): lo que
@@ -681,7 +697,7 @@ impl Db {
             entry_id,
             description: e.as_ref().map(|e| e.description.clone()).unwrap_or_else(|| "Trabajo de prótesis".into()),
             teeth: e.as_ref().map(|e| e.teeth.clone()).unwrap_or_default(),
-            shade: "A2".into(),
+            shade: String::new(),
             material: String::new(),
             sent: t,
             due: t + Duration::days(days),
@@ -1167,5 +1183,29 @@ mod tests {
         let db = Db::sample(d());
         assert!(db.lab_works.iter().any(|w| w.overdue(d())));
         assert!(db.pending_lab_for(107).is_some());
+    }
+
+    /// Un implante puesto sin lote conocido se avisa; con lote, no. Y un lote
+    /// apuntado a un producto que no «lleva lote» también baja.
+    #[test]
+    fn an_implant_without_a_lot_is_reported() {
+        let mut db = Db::sample(d());
+        let e = db.entries.iter().find(|e| e.state == TxState::Previsto).unwrap().id;
+        let code = db.entries.iter().find(|x| x.id == e).unwrap().code.clone();
+        db.consumptions.retain(|c| c.code != code);
+        let (a, b) = (db.products[0].id, db.products[1].id);
+        for p in db.products.iter_mut() {
+            p.traced = p.id == a;
+        }
+        db.stock_moves.retain(|m| m.product_id != a && m.product_id != b);
+        for id in [a, b] {
+            db.consumptions.push(Consumption { code: code.clone(), product_id: id, qty: 1.0 });
+        }
+        db.stock_move(b, 5.0, MoveKind::Entrada, "compra", None, "L-7");
+        let units = db.entries.iter().find(|x| x.id == e).unwrap().units.max(1) as f64;
+        db.realize_entry(e, d(), 1);
+        let name = db.product(a).unwrap().name.clone();
+        assert_eq!(db.untraced_products(e), vec![name]);
+        assert_eq!(db.lots(b)[0].qty, 5.0 - units, "el lote baja aunque el producto no lo exija");
     }
 }

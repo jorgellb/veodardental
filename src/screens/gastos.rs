@@ -180,7 +180,7 @@ fn editor(app: &mut App, ui: &mut Ui) {
             section(ui, "Editar gasto");
             ui.horizontal(|ui| {
                 lab(ui, 70.0, RichText::new("Fecha").color(MUTED()));
-                crate::screens::date_picker(ui, "e_date", &mut e.date);
+                crate::screens::date_picker(ui, &format!("e_date{}", e.id), &mut e.date);
             });
             field(ui, "Proveedor", &mut e.supplier, 300.0);
             field(ui, "Concepto", &mut e.concept, 300.0);
@@ -197,7 +197,7 @@ fn editor(app: &mut App, ui: &mut Ui) {
             });
             ui.horizontal(|ui| {
                 ui.label("Base");
-                ui.add(egui::DragValue::new(&mut e.base).range(-100000.0..=1000000.0).speed(1.0).suffix(" €"));
+                ui.add(crate::theme::number(&mut e.base).range(-100000.0..=1000000.0).speed(1.0).min_decimals(2).suffix(" €"));
                 ui.label("IVA");
                 crate::theme::combo("e_vat").width(70.0).selected_text(format!("{:.0} %", e.vat_pct)).show_ui(ui, |ui| {
                     for v in [0.0, 4.0, 10.0, 21.0] {
@@ -218,7 +218,7 @@ fn editor(app: &mut App, ui: &mut Ui) {
                 let mut d = e.due.unwrap_or(e.date);
                 ui.horizontal(|ui| {
                     lab(ui, 90.0, RichText::new("Vencimiento").color(MUTED()));
-                    if crate::screens::date_picker(ui, "e_due", &mut d) {
+                    if crate::screens::date_picker(ui, &format!("e_due{}", e.id), &mut d) {
                         e.due = Some(d);
                     }
                 });

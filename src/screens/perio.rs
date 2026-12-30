@@ -96,7 +96,7 @@ pub fn show(app: &mut App, ui: &mut Ui, pid: u32) {
         match before {
             Some(b) => {
                 let d = now - b;
-                if d.abs() < 0.05 { "sin cambios".into() } else { format!("{}{:.1}{unit} vs anterior", if d > 0.0 { "+" } else { "" }, d) }
+                if d.abs() < 0.05 { "sin cambios".into() } else { format!("{}{}{unit} vs anterior", if d > 0.0 { "+" } else { "" }, short(d)) }
             }
             None => "primer sondaje".into(),
         }
@@ -111,7 +111,7 @@ pub fn show(app: &mut App, ui: &mut Ui, pid: u32) {
             ui,
             w,
             "Profundidad media",
-            &format!("{:.1} mm", st.mean_depth),
+            &format!("{} mm", format!("{:.1}", st.mean_depth).replace('.', ",")),
             &format!("{} · {} puntos", delta(st.mean_depth, pst.map(|p| p.mean_depth), " mm"), st.sites),
             better(st.mean_depth, pst.map(|p| p.mean_depth), if st.mean_depth >= 3.5 { WARN } else { OK }),
         );
@@ -585,12 +585,12 @@ fn editor_popover(app: &mut App, ui: &mut Ui, sel: u32, t: u8, col: Rect) {
                             ui.end_row();
                             ui.label(RichText::new("Sondaje").font(mdf(12.5)));
                             for s in 0..3 {
-                                ui.add(egui::DragValue::new(&mut pt.depth[band + s]).range(0..=15).suffix(" mm"));
+                                ui.add(crate::theme::number(&mut pt.depth[band + s]).range(0..=15).suffix(" mm"));
                             }
                             ui.end_row();
                             ui.label(RichText::new("Recesión").font(mdf(12.5)));
                             for s in 0..3 {
-                                ui.add(egui::DragValue::new(&mut pt.recession[band + s]).range(0..=15).suffix(" mm"));
+                                ui.add(crate::theme::number(&mut pt.recession[band + s]).range(0..=15).suffix(" mm"));
                             }
                             ui.end_row();
                             ui.label(RichText::new("Sangrado").font(mdf(12.5)));
@@ -608,11 +608,11 @@ fn editor_popover(app: &mut App, ui: &mut Ui, sel: u32, t: u8, col: Rect) {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Movilidad").font(mdf(12.5)));
-                        ui.add(egui::DragValue::new(&mut pt.mobility).range(0..=3));
+                        ui.add(crate::theme::number(&mut pt.mobility).range(0..=3));
                         if has_furcation(t) {
                             ui.add_space(8.0);
                             ui.label(RichText::new("Furca").font(mdf(12.5)));
-                            ui.add(egui::DragValue::new(&mut pt.furcation).range(0..=3));
+                            ui.add(crate::theme::number(&mut pt.furcation).range(0..=3));
                         }
                     });
                     let ins: Vec<String> = (0..6).map(|i| pt.attachment(i).to_string()).collect();
@@ -701,4 +701,9 @@ fn voice_card(app: &mut App, ui: &mut Ui, sel: u32) {
             app.notify(format!("Aplicados {} cambio(s) del dictado.", changes.len()));
         }
     });
+}
+
+/// «16», «-0,3»: sin decimales si no los tiene.
+fn short(v: f32) -> String {
+    if (v - v.round()).abs() < 0.05 { format!("{v:.0}") } else { format!("{v:.1}").replace('.', ",") }
 }
