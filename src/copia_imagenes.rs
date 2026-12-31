@@ -658,7 +658,14 @@ fn discard(p: &Path) -> std::io::Result<()> {
 
 /// Recupera en `root` las imágenes que falten, de una carpeta de copias (o de la
 /// de las imágenes que hay dentro). Lo que ya está no se toca.
-pub fn restore(copies: &Path, password: Option<&str>, pass: Option<&BackupKey>, root: &Path, mut going: impl FnMut(usize, usize)) -> Result<Restored, String> {
+pub fn restore(copies: &Path, password: Option<&str>, pass: Option<&BackupKey>, root: &Path, going: impl FnMut(usize, usize)) -> Result<Restored, String> {
+    let home = crate::tools::backup_dir();
+    let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+    restore_from(copies, same(copies, &home) || same(copies, &home.join(DIR)), password, pass, root, going)
+}
+
+/// `at_home`: es la carpeta de las copias de este ordenador, que van sin cifrar.
+fn restore_from(copies: &Path, at_home: bool, password: Option<&str>, pass: Option<&BackupKey>, root: &Path, mut going: impl FnMut(usize, usize)) -> Result<Restored, String> {
     let inner = copies.join(DIR);
     let dir = if inner.is_dir() { inner } else { copies.to_path_buf() };
     let mut all = vec![];
@@ -683,12 +690,11 @@ pub fn restore(copies: &Path, password: Option<&str>, pass: Option<&BackupKey>, 
     }
     // fuera de la carpeta de copias de este ordenador van siempre cifradas: lo que
     // no lo está lo ha podido poner cualquiera que llegue a ella
-    let at_home = dir.canonicalize().ok().zip(crate::tools::backup_dir().join(DIR).canonicalize().ok()).is_some_and(|(a, b)| a == b);
     if !at_home {
         let sealed = |p: &Path| p.extension().is_some_and(|x| x == EXT);
         if all.iter().any(|(.., p)| sealed(p)) {
             all.retain(|(.., p)| sealed(p));
-        } else if password.is_some() || pass.is_some() {
+        } else {
             return Err("Las imágenes de esa carpeta no están cifradas, y las de la segunda copia lo están siempre: no se recuperan, porque ha podido ponerlas otra persona. Si son las de la copia de un ordenador suyo, copie esa carpeta en la de copias de este y elija esta.".into());
         }
     }
@@ -875,7 +881,7 @@ mod tests {
         assert_eq!(std::fs::read(root.join("1001/TAC/0.dcm")).unwrap(), vec![3u8; 3000]);
         assert_eq!(std::fs::read(root.join(".otras/9-escaner.stl")).unwrap(), b"solid");
         // y de la de este ordenador, sin contraseña
-        let r = restore(&d.join("copias"), None, None, &d.join("otra vez"), |_, _| {}).unwrap();
+        let r = restore_from(&d.join("copias"), true, None, None, &d.join("otra vez"), |_, _| {}).unwrap();
         assert_eq!((r.back, r.failed), (3, 0));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -979,7 +985,7 @@ mod tests {
         run(&j, &[], at(2)).unwrap().unwrap();
         // en este ordenador, y en uno nuevo
         for (from, root) in [("copias", "imagenes"), ("usb", "imagenes"), ("copias", "nuevo1"), ("usb", "nuevo2")] {
-            let r = restore(&d.join(from), (from == "usb").then_some("Sonrisa-2026"), None, &d.join(root), |_, _| {}).unwrap();
+            let r = restore_from(&d.join(from), from == "copias", (from == "usb").then_some("Sonrisa-2026"), None, &d.join(root), |_, _| {}).unwrap();
             assert!(r.removed == 2 && r.failed == 0, "{from} → {root}: {r:?}");
             let there = d.join(root).join("1001");
             assert!(!there.join("ajena.jpg").exists() && !there.join("TAC").exists() && there.join(".quitadas/ajena.jpg").exists(), "{from} → {root}");
@@ -1101,7 +1107,7 @@ mod tests {
                 std::fs::remove_file(p).unwrap();
             }
         }
-        for (pw, k) in [(Some("Sonrisa-2026"), None), (None, Some(&key))] {
+        for (pw, k) in [(Some("Sonrisa-2026"), None), (None, Some(&key)), (None, None)] {
             assert!(restore(&d.join("usb"), pw, k, &d.join("otro nuevo"), |_, _| {}).unwrap_err().contains("no están cifradas"));
         }
         assert!(!d.join("otro nuevo").exists());

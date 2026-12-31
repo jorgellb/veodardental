@@ -1353,13 +1353,7 @@ fn share_card(app: &mut App, ui: &mut Ui) {
     if !in_network(app) {
         return;
     }
-    let (mut old, mut folders) = (0, std::collections::BTreeSet::new());
-    for i in app.db.images.iter().filter(|i| !i.demo && i.sha.is_empty() && !i.path.is_empty()) {
-        old += 1;
-        folders.insert(i.path.rfind(['/', '\\']).map_or("", |n| &i.path[..n]));
-    }
-    let own = crate::model::images_dir().display().to_string();
-    let folders: Vec<String> = folders.into_iter().filter(|f| !f.starts_with(&own)).map(String::from).collect();
+    let (old, folders) = crate::compartidas::unshared(app.db.images.iter());
     if old == 0 && app.share.progress.is_none() && app.share.problem.is_none() {
         return;
     }

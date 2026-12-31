@@ -2600,3 +2600,22 @@ Avisos de la revisión automática de seguridad sobre el código de E-097. Cada 
 | `cargo test --workspace --all-targets --locked` | 0 | 769 pasan (767 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-099 Seguridad de las mejoras de la 0.2.3: segunda vuelta
+
+Tres avisos de la revisión automática sobre las correcciones de E-098. Los tres eran ciertos:
+
+- De la carpeta de un TAC se mandaban todos sus ficheros. Ahora, solo los cortes; lo demás ni se cuenta ni se manda (`compartidas::tests::only_images_can_be_shared`).
+- Una ruta con «..», o una carpeta de nombre parecido a la de las imágenes, no salía en la lista de carpetas. Ahora sale, y una ruta con rodeos no se manda (misma prueba).
+- Sin contraseña de las copias, aún se recuperaba lo no cifrado de una carpeta ajena. Ahora, solo de la carpeta de copias de este ordenador (`copia_imagenes::tests::what_someone_leaves_in_the_second_copy_is_not_restored`).
+- Las dos pruebas se pasaron también sin cada corrección, y fallaron.
+- **Sin probar:** lo mismo que en E-098.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 769 pasan (767 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

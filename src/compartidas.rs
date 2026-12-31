@@ -72,7 +72,8 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// Los ficheros de una imagen: ella misma o, de una serie, sus cortes por orden.
+/// Los ficheros de una imagen: ella misma o, de una serie, sus cortes por orden
+/// (lo demás que haya en la carpeta no es de la imagen: ni se cuenta ni se manda).
 pub fn parts(path: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
     if !path.is_dir() {
         return Ok(vec![(base_name(&path.to_string_lossy()), path.to_path_buf())]);
@@ -80,7 +81,7 @@ pub fn parts(path: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
     let mut v = vec![];
     for e in std::fs::read_dir(path)? {
         let e = e?;
-        if e.file_type()?.is_file() && !e.file_name().to_string_lossy().starts_with('.') {
+        if e.file_type()?.is_file() && !e.file_name().to_string_lossy().starts_with('.') && crate::entrada::is_dicom(&e.path()) {
             v.push((base_name(&e.file_name().to_string_lossy()), e.path()));
         }
     }
@@ -126,19 +127,39 @@ pub fn fingerprint(path: &Path) -> std::io::Result<String> {
     Ok(series_id(shas.into_iter()))
 }
 
+/// ¿Una ruta completa y sin «..»? Lo que se lee en ella es donde está de verdad.
+fn plain_path(p: &Path) -> bool {
+    p.is_absolute() && !p.components().any(|c| c == std::path::Component::ParentDir)
+}
+
+/// Las imágenes sin huella (de antes de compartirlas): cuántas son y, menos la
+/// de las imágenes de los pacientes, de qué carpetas.
+pub fn unshared<'a>(images: impl Iterator<Item = &'a PatientImage>) -> (usize, Vec<String>) {
+    let (mut n, mut folders) = (0, std::collections::BTreeSet::new());
+    for i in images.filter(|i| !i.demo && i.sha.is_empty() && !i.path.is_empty()) {
+        n += 1;
+        folders.insert(i.path.rfind(['/', '\\']).map_or(i.path.as_str(), |n| &i.path[..n]));
+    }
+    let own = images_dir();
+    (n, folders.into_iter().filter(|f| !(plain_path(Path::new(f)) && Path::new(f).starts_with(&own))).map(String::from).collect())
+}
+
 /// ¿Se puede mandar este fichero a los demás ordenadores? Solo una imagen o un
 /// documento de los de la galería (o la carpeta de una serie), y nada de la
 /// configuración, los datos ni las copias del programa: la ruta la escribe quien
 /// añade la imagen, quizá en otro puesto, y no debe servir para sacar de este
 /// otra cosa.
 pub fn shareable(path: &Path) -> bool {
+    if !plain_path(path) {
+        return false;
+    }
     let (Ok(m), Ok(real)) = (std::fs::symlink_metadata(path), path.canonicalize()) else { return false };
     let inside = |d: PathBuf| d.canonicalize().is_ok_and(|d| real.starts_with(d));
     let ours = [crate::paths::config(), crate::paths::data()].map(|d| d.join(crate::brand::DIR));
     if !inside(images_dir()) && (ours.into_iter().any(inside) || inside(crate::tools::backup_dir())) {
         return false;
     }
-    if m.is_dir() { parts(path).is_ok_and(|v| v.iter().any(|(_, p)| crate::entrada::is_dicom(p))) } else { m.is_file() && crate::entrada::wanted(path) }
+    if m.is_dir() { parts(path).is_ok_and(|v| !v.is_empty()) } else { m.is_file() && crate::entrada::wanted(path) }
 }
 
 // ───────────────────────────── las de este ordenador ─────────────────────────────
@@ -605,6 +626,19 @@ pub mod tests {
         put(d.join("TAC/0.dcm"));
         put(d.join("papeles/nota.txt"));
         assert!(shareable(&d.join("TAC")) && !shareable(&d.join("papeles")));
+        // de la carpeta de una serie, solo los cortes
+        let alone = fingerprint(&d.join("TAC")).unwrap();
+        put(d.join("TAC/claves.txt"));
+        assert_eq!(parts(&d.join("TAC")).unwrap().iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["0.dcm"]);
+        assert_eq!(fingerprint(&d.join("TAC")).unwrap(), alone);
+        // una ruta que da rodeos no dice de dónde sale: ni se manda ni se esconde
+        let round = images_dir().join("990044").join("..").join("..").join("rx.jpg");
+        put(images_dir().with_file_name("rx.jpg"));
+        assert!(round.exists() && !shareable(&round) && !shareable(Path::new("rx.jpg")));
+        let near = images_dir().with_file_name("imagenes_otra").join("a.pdf");
+        let all = [image(1, &round, ""), image(2, &near, ""), image(3, &images_dir().join("990044").join("rx.png"), "")];
+        let dir = |p: &Path| p.parent().unwrap().display().to_string();
+        assert_eq!(unshared(all.iter()), (3, vec![dir(&round), dir(&near)]));
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(d.join("claves.txt"), d.join("enlace.jpg")).unwrap();
