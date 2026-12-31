@@ -33,6 +33,10 @@ De esta copia no se borra nada solo. Si otra versión de una imagen ocupa su sit
 
 Lo que se quitó de una ficha no vuelve a ella al recuperar: sigue en la carpeta de las quitadas de ese paciente.
 
+En la segunda copia van siempre cifradas. Si en su carpeta hay alguna sin cifrar, no se recupera: la ha podido poner otra persona.
+
+Con varios ordenadores, las que se dejaron en una carpeta de red (un NAS) no entran en la copia del servidor. Haga copia de esa carpeta aparte.
+
 ## Comprobar que las copias sirven (cada mes)
 - «Ensayo de restauración de la última copia» abre la copia en una carpeta aparte y comprueba:
   - registro a registro: pacientes, citas, tratamientos, cobros, facturas, documentos e imágenes;

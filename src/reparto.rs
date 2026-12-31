@@ -173,7 +173,7 @@ fn hash_tick(app: &mut App, time: f64) {
     if todo.is_empty() {
         if let Some(n) = app.share.old.take() {
             app.notify(match n {
-                0 => "Las imágenes que faltan por compartir no están en este ordenador: púlselo en el que se añadieron.".to_string(),
+                0 => "Las imágenes que faltan por compartir no están en este ordenador, o no son ficheros de imagen: púlselo en el que se añadieron.".to_string(),
                 n => format!("{n} imágenes de este ordenador se están mandando a los demás."),
             });
         }
@@ -184,7 +184,8 @@ fn hash_tick(app: &mut App, time: f64) {
         let _ = tx.send(
             todo.into_iter()
                 .map(|(id, p)| {
-                    let sha = co::fingerprint(&PathBuf::from(&p)).ok();
+                    let f = PathBuf::from(&p);
+                    let sha = co::shareable(&f).then(|| co::fingerprint(&f).ok()).flatten();
                     (id, p, sha)
                 })
                 .collect(),
@@ -291,6 +292,10 @@ fn send_all(remote: Option<&crate::server::Remote>, folder: Option<PathBuf>, lis
         if !path.exists() {
             continue;
         }
+        if !co::shareable(&path) {
+            problem = Some(format!("«{}» no es una imagen que se pueda leer.", co::base_name(&path.to_string_lossy())));
+            continue;
+        }
         let r = match (remote, &folder) {
             (Some(r), _) => r.image_send(sha, &path),
             (None, Some(f)) => co::put_in_folder(f, sha, &co::base_name(&path.to_string_lossy()), &path),
@@ -360,6 +365,9 @@ fn fetch_tick(app: &mut App, ctx: &egui::Context) {
 
 /// Por qué no se ve una imagen que no está en este ordenador.
 pub fn why_missing(app: &App, img: &PatientImage) -> String {
+    if in_network(app) && crate::elegir::is_unc(&img.path) {
+        return format!("Está en una carpeta de red a la que este ordenador no llega: {}", img.path);
+    }
     match app.share.bringing(img) {
         Some(Bringing::Waiting) => "Trayendo la imagen del servidor…".into(),
         Some(Bringing::Going(f)) => format!("Trayendo la imagen del servidor… {:.0} %", f * 100.0),

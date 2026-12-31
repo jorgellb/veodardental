@@ -1353,7 +1353,13 @@ fn share_card(app: &mut App, ui: &mut Ui) {
     if !in_network(app) {
         return;
     }
-    let old = app.db.images.iter().filter(|i| !i.demo && i.sha.is_empty() && !i.path.is_empty()).count();
+    let (mut old, mut folders) = (0, std::collections::BTreeSet::new());
+    for i in app.db.images.iter().filter(|i| !i.demo && i.sha.is_empty() && !i.path.is_empty()) {
+        old += 1;
+        folders.insert(i.path.rfind(['/', '\\']).map_or("", |n| &i.path[..n]));
+    }
+    let own = crate::model::images_dir().display().to_string();
+    let folders: Vec<String> = folders.into_iter().filter(|f| !f.starts_with(&own)).map(String::from).collect();
     if old == 0 && app.share.progress.is_none() && app.share.problem.is_none() {
         return;
     }
@@ -1377,6 +1383,13 @@ fn share_card(app: &mut App, ui: &mut Ui) {
                     crate::reparto::share_old(app);
                 }
             });
+            // las rutas las pudo escribir otra persona: que se vea de dónde sale lo que se manda
+            if !folders.is_empty() {
+                ui.collapsing(format!("Carpetas de las que se mandarán, si están en este ordenador ({})", folders.len() + 1), |ui| {
+                    muted(ui, "La de las imágenes de los pacientes, y las siguientes. Si no reconoce alguna, no pulse el botón y mire qué imagen la usa.");
+                    egui::ScrollArea::vertical().id_salt("share_folders").max_height(140.0).show(ui, |ui| folders.iter().for_each(|f| muted(ui, f.as_str())));
+                });
+            }
         }
     });
     ui.add_space(10.0);

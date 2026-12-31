@@ -291,7 +291,7 @@ pub struct Outside {
 /// solo las que se sabe que son.
 fn outside(images: &[crate::model::PatientImage], net: bool) -> Vec<Outside> {
     let root = crate::model::images_dir();
-    let own = |i: &&crate::model::PatientImage| !net || !i.sha.is_empty() && crate::compartidas::find(i, true).is_some_and(|p| p == Path::new(&i.path));
+    let own = |i: &&crate::model::PatientImage| !net || !i.sha.is_empty() && crate::compartidas::find_to_send(i).is_some_and(|p| p == Path::new(&i.path));
     images.iter().filter(|i| !i.demo && !i.path.trim().is_empty() && !Path::new(&i.path).starts_with(&root)).filter(own).map(|i| Outside { id: i.id, path: PathBuf::from(&i.path) }).collect()
 }
 
@@ -638,14 +638,21 @@ fn was_removed(root: &Path, to: &Path, now: &Path) -> bool {
 
 /// Dónde va dentro de la carpeta de imágenes, si es una ruta que no se sale.
 fn target(root: &Path, rel: &str) -> Option<PathBuf> {
-    let ok = !rel.is_empty() && !rel.contains(['\\', '\0']) && rel.split('/').all(|c| !matches!(c, "" | "." | "..") && !(cfg!(windows) && c.contains(':'))) && Path::new(rel).components().all(|c| matches!(c, Component::Normal(_)));
+    // (lo que dice qué imágenes son de este ordenador no viene de fuera)
+    let list = rel.trim_end_matches(['.', ' ']).eq_ignore_ascii_case(".huellas.txt");
+    let ok = !rel.is_empty() && !list && !rel.contains(['\\', '\0']) && rel.split('/').all(|c| !matches!(c, "" | "." | "..") && !(cfg!(windows) && c.contains(':'))) && Path::new(rel).components().all(|c| matches!(c, Component::Normal(_)));
     ok.then(|| rel.split('/').fold(root.to_path_buf(), |d, c| d.join(c)))
 }
 
 /// Quita un fichero recién recuperado y, si se queda vacía, la carpeta de su serie.
 fn discard(p: &Path) -> std::io::Result<()> {
     std::fs::remove_file(p)?;
-    let _ = p.parent().map(std::fs::remove_dir);
+    // (la de una serie guardada por su huella tiene otra por encima)
+    for d in p.ancestors().skip(1).take(2) {
+        if std::fs::remove_dir(d).is_err() {
+            break;
+        }
+    }
     Ok(())
 }
 
@@ -673,6 +680,17 @@ pub fn restore(copies: &Path, password: Option<&str>, pass: Option<&BackupKey>, 
     all.sort();
     if all.is_empty() || dir == copies && !dir.ends_with(DIR) {
         return Err("En esa carpeta no hay una copia de las imágenes: elija la carpeta en la que se guardan las copias.".into());
+    }
+    // fuera de la carpeta de copias de este ordenador van siempre cifradas: lo que
+    // no lo está lo ha podido poner cualquiera que llegue a ella
+    let at_home = dir.canonicalize().ok().zip(crate::tools::backup_dir().join(DIR).canonicalize().ok()).is_some_and(|(a, b)| a == b);
+    if !at_home {
+        let sealed = |p: &Path| p.extension().is_some_and(|x| x == EXT);
+        if all.iter().any(|(.., p)| sealed(p)) {
+            all.retain(|(.., p)| sealed(p));
+        } else if password.is_some() || pass.is_some() {
+            return Err("Las imágenes de esa carpeta no están cifradas, y las de la segunda copia lo están siempre: no se recuperan, porque ha podido ponerlas otra persona. Si son las de la copia de un ordenador suyo, copie esa carpeta en la de copias de este y elija esta.".into());
+        }
     }
     let stations = std::fs::read_dir(dir.join(STATIONS)).into_iter().flatten().flatten().map(|e| e.path());
     let keys: Vec<DataKey> = std::iter::once(dir.clone()).chain(stations).flat_map(|d| keys_in(&d, password, pass)).collect();
@@ -730,6 +748,18 @@ pub fn restore(copies: &Path, password: Option<&str>, pass: Option<&BackupKey>, 
             }
         }
     }
+    // una guardada por su huella tiene que ser la de esa huella
+    let store = root.join(".compartidas");
+    let id_of = |p: &Path| p.strip_prefix(&store).ok()?.components().next().map(|c| store.join(c));
+    let bad: std::collections::HashSet<PathBuf> = written.iter().filter_map(|p| id_of(p)).collect::<std::collections::HashSet<_>>().into_iter().filter(|d| !crate::compartidas::is_kept_right(d)).collect();
+    written.retain(|p| {
+        let wrong = id_of(p).is_some_and(|d| bad.contains(&d));
+        if wrong && discard(p).is_ok() {
+            done.failed += 1;
+            done.error.get_or_insert_with(|| "una imagen no es la que dice su huella, o está incompleta".into());
+        }
+        !wrong
+    });
     // las que se recuperaron antes que su quitada
     for to in &written {
         if was_removed(root, to, to) && discard(to).is_ok() {
@@ -949,7 +979,7 @@ mod tests {
         run(&j, &[], at(2)).unwrap().unwrap();
         // en este ordenador, y en uno nuevo
         for (from, root) in [("copias", "imagenes"), ("usb", "imagenes"), ("copias", "nuevo1"), ("usb", "nuevo2")] {
-            let r = restore(&d.join(from), Some("Sonrisa-2026"), None, &d.join(root), |_, _| {}).unwrap();
+            let r = restore(&d.join(from), (from == "usb").then_some("Sonrisa-2026"), None, &d.join(root), |_, _| {}).unwrap();
             assert!(r.removed == 2 && r.failed == 0, "{from} → {root}: {r:?}");
             let there = d.join(root).join("1001");
             assert!(!there.join("ajena.jpg").exists() && !there.join("TAC").exists() && there.join(".quitadas/ajena.jpg").exists(), "{from} → {root}");
@@ -983,8 +1013,9 @@ mod tests {
     fn each_computer_of_a_shared_folder_has_its_own_copy() {
         let (a, b) = (tmp("equipo_a"), tmp("equipo_b"));
         let common = a.join("comunes");
-        std::fs::create_dir_all(common.join("huella")).unwrap();
-        std::fs::write(common.join("huella/pano.jpg"), b"de todos").unwrap();
+        std::fs::write(a.join("pano.jpg"), b"de todos").unwrap();
+        let id = crate::compartidas::fingerprint(&a.join("pano.jpg")).unwrap();
+        crate::compartidas::put_in_folder(&common, &id, "pano.jpg", &a.join("pano.jpg")).unwrap();
         for (d, text) in [(&a, "la de A"), (&b, "la de B, otra")] {
             std::fs::write(d.join("imagenes/1001/foto.jpg"), text).unwrap();
             let key = BackupKey::with_iterations("Sonrisa-2026", 1000, at(1)).unwrap();
@@ -1040,6 +1071,46 @@ mod tests {
         let _ = (std::fs::remove_file(&far), std::fs::remove_dir_all(&d));
     }
 
+    /// Lo que alguien ponga sin cifrar en la segunda copia no entra en las fichas,
+    /// ni una imagen que no sea la de su huella.
+    #[test]
+    fn what_someone_leaves_in_the_second_copy_is_not_restored() {
+        let d = tmp("puesta");
+        std::fs::write(d.join("imagenes/1001/a.jpg"), b"imagen a").unwrap();
+        let (good, bad) = ("6".repeat(64), "7".repeat(64));
+        let real = crate::compartidas::fingerprint(&d.join("imagenes/1001/a.jpg")).unwrap();
+        for (id, text) in [(&real, "imagen a"), (&bad, "otra")] {
+            std::fs::create_dir_all(d.join("imagenes/.compartidas").join(id)).unwrap();
+            std::fs::write(d.join("imagenes/.compartidas").join(id).join("a.jpg"), text).unwrap();
+        }
+        let key = BackupKey::with_iterations("Sonrisa-2026", 1000, at(1)).unwrap();
+        run(&job(&d, Some(key.clone())), &[], at(1)).unwrap().unwrap();
+        let usb = d.join("usb").join(DIR);
+        std::fs::create_dir_all(usb.join("1001")).unwrap();
+        std::fs::write(usb.join("1001/puesta.jpg"), b"de nadie").unwrap();
+        std::fs::create_dir_all(usb.join("equipos/x")).unwrap();
+        std::fs::write(usb.join("equipos/x/.huellas.txt"), format!("{good}\t/x")).unwrap();
+        let root = d.join("nuevo");
+        let r = restore(&d.join("usb"), Some("Sonrisa-2026"), None, &root, |_, _| {}).unwrap();
+        assert_eq!((r.back, r.failed), (2, 1), "{r:?}");
+        assert!(!root.join("1001/puesta.jpg").exists() && !root.join(".huellas.txt").exists());
+        assert!(root.join(".compartidas").join(&real).join("a.jpg").exists() && !root.join(".compartidas").join(&bad).exists());
+        // si han quitado las buenas y solo quedan esas, se dice
+        for (r, p) in files(&usb) {
+            if r.ends_with(EXT) || r.starts_with("clave") {
+                std::fs::remove_file(p).unwrap();
+            }
+        }
+        for (pw, k) in [(Some("Sonrisa-2026"), None), (None, Some(&key))] {
+            assert!(restore(&d.join("usb"), pw, k, &d.join("otro nuevo"), |_, _| {}).unwrap_err().contains("no están cifradas"));
+        }
+        assert!(!d.join("otro nuevo").exists());
+        for bad in [".huellas.txt", ".HUELLAS.txt", ".huellas.txt. "] {
+            assert_eq!(target(&root, bad), None, "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// En red, la misma ruta puede ser aquí la imagen de otro paciente: no entra
     /// en la copia como si fuera la de la ficha.
     #[test]
@@ -1050,6 +1121,7 @@ mod tests {
         let mine = crate::compartidas::tests::image(910_001, &f, &crate::compartidas::fingerprint(&f).unwrap());
         let theirs = crate::compartidas::tests::image(910_002, &f, &"a".repeat(64));
         let old = crate::compartidas::tests::image(910_003, &f, "");
+        crate::compartidas::remember(&[(mine.sha.clone(), mine.path.clone())]).unwrap();
         let all = [mine, theirs, old];
         let ids = |net| outside(&all, net).iter().map(|o| o.id).collect::<Vec<_>>();
         assert_eq!(ids(true), [910_001]);

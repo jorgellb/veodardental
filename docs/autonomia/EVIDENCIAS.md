@@ -2579,3 +2579,24 @@ Pedido: implementar las cinco mejoras propuestas, en este ordenador. **No está 
 | `cargo test --workspace --all-targets --locked` | 0 | 764 pasan (762 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-098 Seguridad de las mejoras de la 0.2.3
+
+Avisos de la revisión automática de seguridad sobre el código de E-097. Cada uno se comprobó en el código antes de corregirlo:
+
+- **Papelera:** no enseñaba nada de más, porque ninguna de sus listas tiene hoy campos ocultos por perfil. Ahora pasa por el mismo filtro que los datos, para que siga siendo así (`server::tests::the_bin_hides_the_same_as_the_data`).
+- **Compartir las imágenes de antes** podía mandar a los demás un fichero cualquiera cuya ruta hubiera escrito otro puesto. Ahora solo van imágenes y documentos de los de la galería, nunca la configuración, los datos ni las copias (`compartidas::tests::only_images_can_be_shared`), y la pantalla enseña antes de qué carpetas salen (`ui_tests_mejoras::before_sharing_old_images_the_folders_are_shown`). Queda un resto: un PDF o una foto en una carpeta que se liste y nadie mire.
+- **Recuperar de la segunda copia** aceptaba ficheros sin cifrar puestos en ella por otra persona. Ahora solo lo cifrado, y una imagen guardada por su huella tiene que ser la suya (`copia_imagenes::tests::what_someone_leaves_in_the_second_copy_is_not_restored`).
+- **El servidor abría la ruta escrita en una ficha**, que podía ser la dirección de otro equipo. Ya no la mira si no la añadió él (`compartidas::tests::neither_a_copy_nor_the_server_give_another_image`). Consecuencia: las imágenes de un NAS no van en la copia del servidor, y la guía lo dice.
+- **Encontrado al comprobarlo, de antes de la 0.2.3:** el servidor aceptaba de cualquier usuario con sesión un cambio en el programa que abre cada aparato, que después se abre en los demás ordenadores. Ahora hace falta el permiso clínico, como en la pantalla (`server::tests::reception_cannot_change_which_program_a_device_opens`).
+- Cinco de esas pruebas se pasaron también sin las correcciones, y fallaron las cinco.
+- **Sin probar:** en Windows, con un NAS o con dos ordenadores de verdad.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 769 pasan (767 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

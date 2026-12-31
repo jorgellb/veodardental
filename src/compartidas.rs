@@ -89,6 +89,9 @@ pub fn parts(path: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
 }
 
 fn sha_of(path: &Path) -> std::io::Result<(u64, [u8; 32])> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("no es un fichero"));
+    }
     let mut f = std::fs::File::open(path)?;
     let (mut h, mut n, mut buf) = (Sha256::new(), 0u64, vec![0u8; 1 << 20]);
     loop {
@@ -121,6 +124,21 @@ pub fn fingerprint(path: &Path) -> std::io::Result<String> {
     }
     let shas = cuts.iter().map(|(n, p)| sha_of(p).map(|(b, s)| (n.as_str(), b, s))).collect::<std::io::Result<Vec<_>>>()?;
     Ok(series_id(shas.into_iter()))
+}
+
+/// ¿Se puede mandar este fichero a los demás ordenadores? Solo una imagen o un
+/// documento de los de la galería (o la carpeta de una serie), y nada de la
+/// configuración, los datos ni las copias del programa: la ruta la escribe quien
+/// añade la imagen, quizá en otro puesto, y no debe servir para sacar de este
+/// otra cosa.
+pub fn shareable(path: &Path) -> bool {
+    let (Ok(m), Ok(real)) = (std::fs::symlink_metadata(path), path.canonicalize()) else { return false };
+    let inside = |d: PathBuf| d.canonicalize().is_ok_and(|d| real.starts_with(d));
+    let ours = [crate::paths::config(), crate::paths::data()].map(|d| d.join(crate::brand::DIR));
+    if !inside(images_dir()) && (ours.into_iter().any(inside) || inside(crate::tools::backup_dir())) {
+        return false;
+    }
+    if m.is_dir() { parts(path).is_ok_and(|v| v.iter().any(|(_, p)| crate::entrada::is_dicom(p))) } else { m.is_file() && crate::entrada::wanted(path) }
 }
 
 // ───────────────────────────── las de este ordenador ─────────────────────────────
@@ -214,34 +232,42 @@ fn kept(root: &Path, id: &str) -> Option<PathBuf> {
 /// El fichero de una imagen en este ordenador. `net`: hay más ordenadores con
 /// estos datos, así que la ruta de la ficha puede ser la de otro.
 pub fn find(img: &PatientImage, net: bool) -> Option<PathBuf> {
+    look(img, net, true)
+}
+
+/// `raw`: se puede abrir la ruta de la ficha tal como está escrita.
+fn look(img: &PatientImage, net: bool, raw: bool) -> Option<PathBuf> {
     if img.demo || img.path.trim().is_empty() {
         return None;
     }
     let own = PathBuf::from(&img.path);
+    let own_there = || raw && own.exists();
     let restored = || Some(others().join(format!("{}-{}", img.id, base_name(&img.path)))).filter(|p| p.exists());
     if img.sha.is_empty() {
         // de antes de las huellas: lo que diga la ruta, como siempre
         let moved = || if net { None } else { portable(&img.path).filter(|p| p.exists()) };
-        return Some(own).filter(|p| p.exists()).or_else(restored).or_else(moved);
+        return own_there().then(|| own.clone()).or_else(restored).or_else(moved);
     }
     // una dirección de red es la misma desde cualquier puesto; una unidad (Z:) o
     // una carpeta montada, no siempre
-    if own.exists() && (!net || is_mine(&img.sha, &img.path) || crate::elegir::is_unc(&img.path)) {
+    if own_there() && (!net || is_mine(&img.sha, &img.path) || crate::elegir::is_unc(&img.path)) {
         return Some(own);
     }
     [Some(store()), folder_store(), Some(cache())]
         .into_iter()
         .flatten()
         .find_map(|d| kept(&d, &img.sha))
-        .or_else(|| Some(own).filter(|p| net && p.exists() && verified(p, &img.sha)))
+        .or_else(|| (net && own_there() && verified(&own, &img.sha)).then(|| own.clone()))
         .or_else(|| restored().filter(|p| verified(p, &img.sha)))
         .or_else(|| portable(&img.path).filter(|p| p.exists() && verified(p, &img.sha)))
 }
 
-/// El fichero de una imagen que el servidor puede dar a otro puesto: la ruta de
-/// la ficha la escribe un puesto, así que solo vale si es de verdad esa imagen.
+/// El fichero de una imagen que este ordenador puede dar a otro, o llevar a la
+/// copia: lo que ha recibido, lo que añadió él y lo de su carpeta de imágenes. La
+/// ruta de la ficha la escribe un puesto, y si no es de aquí ni se mira: abrir
+/// una dirección de red ajena ya le daría a su dueño la cuenta de Windows.
 pub fn find_to_send(img: &PatientImage) -> Option<PathBuf> {
-    find(img, true).filter(|p| p != Path::new(&img.path) || is_mine(&img.sha, &img.path) || verified(p, &img.sha))
+    look(img, true, is_mine(&img.sha, &img.path))
 }
 
 impl Db {
@@ -372,6 +398,12 @@ pub fn put_in_folder(root: &Path, id: &str, base: &str, from: &Path) -> Result<(
     let mut intake = Intake::default();
     send_parts(from, |name, at, bytes| intake.put(root, id, base, name, at, bytes).map(|_| ()))?;
     intake.finish(root, id, base)
+}
+
+/// ¿Es de verdad la imagen de su huella lo que hay en `dir` (…/huella)?
+pub fn is_kept_right(dir: &Path) -> bool {
+    let id = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    dir.parent().and_then(|root| kept(root, &id)).is_some_and(|p| fingerprint(&p).is_ok_and(|h| h == id))
 }
 
 /// La imagen ya está en la carpeta compartida.
@@ -540,13 +572,44 @@ pub mod tests {
         std::fs::write(&back, b"la de la ficha").unwrap();
         assert_eq!(find(&img, true).as_deref(), Some(back.as_path()));
         let _ = std::fs::remove_file(&back);
-        // una ruta escrita por un puesto, con una huella que no es la suya
-        let secret = d.join("secreto.txt");
-        std::fs::write(&secret, b"contable").unwrap();
-        img.path = secret.display().to_string();
+        // una ruta escrita por otro puesto no se abre, ni con su huella buena
+        let there = d.join("rx.jpg");
+        std::fs::write(&there, b"una de este ordenador").unwrap();
+        (img.path, img.sha) = (there.display().to_string(), fingerprint(&there).unwrap());
         assert_eq!(find_to_send(&img), None);
-        img.sha = fingerprint(&secret).unwrap();
-        assert_eq!(find_to_send(&img).as_deref(), Some(secret.as_path()));
+        remember(&[(img.sha.clone(), img.path.clone())]).unwrap();
+        assert_eq!(find_to_send(&img).as_deref(), Some(there.as_path()), "la que añadió él, sí");
+    }
+
+    /// Una ficha con la ruta de otro fichero no sirve para sacarlo de este ordenador.
+    #[test]
+    fn only_images_can_be_shared() {
+        let d = tmp("compartibles");
+        let put = |p: PathBuf| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"algo").unwrap();
+            p
+        };
+        assert!(shareable(&put(d.join("rx.jpg"))) && shareable(&put(d.join("informe.pdf"))));
+        assert!(shareable(&put(images_dir().join("990044").join("rx.png"))));
+        for bad in [
+            put(d.join("claves.txt")),
+            put(d.join("sin extension")),
+            put(crate::tools::backup_dir().join("x.pdf")),
+            put(crate::paths::config().join(crate::brand::DIR).join("x.pdf")),
+            put(crate::paths::data().join(crate::brand::DIR).join("x.pdf")),
+            d.join("no_esta.jpg"),
+        ] {
+            assert!(!shareable(&bad), "{}", bad.display());
+        }
+        put(d.join("TAC/0.dcm"));
+        put(d.join("papeles/nota.txt"));
+        assert!(shareable(&d.join("TAC")) && !shareable(&d.join("papeles")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(d.join("claves.txt"), d.join("enlace.jpg")).unwrap();
+            assert!(!shareable(&d.join("enlace.jpg")));
+        }
     }
 
     /// La carpeta de imágenes recuperada en otro ordenador o con otro usuario.

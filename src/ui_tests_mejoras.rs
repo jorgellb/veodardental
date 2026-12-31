@@ -764,3 +764,24 @@ fn a_restored_old_copy_does_not_reuse_the_numbers_of_the_bin() {
     a.restore(old, "ensayo").unwrap();
     assert!(a.db.new_id() > later + 900);
 }
+
+/// Antes de compartir las imágenes de antes, se ve de qué carpetas saldrán: la
+/// ruta la pudo escribir otra persona.
+#[test]
+fn before_sharing_old_images_the_folders_are_shown() {
+    let mut h = laptop();
+    let a = h.state_mut();
+    a.remote = Some(crate::server::Remote::new("127.0.0.1:9", "CLAVE", 0));
+    for (id, p) in [(920_001, "/home/ana/Escritorio/nominas.pdf".to_string()), (920_002, crate::model::images_dir().join("1001").join("rx.jpg").display().to_string())] {
+        a.db.images.push(crate::compartidas::tests::image(id, Path::new(&p), ""));
+    }
+    a.screen = Screen::Imagenes;
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Compartir las imágenes de este ordenador").is_some());
+    assert!(h.query_by_label("/home/ana/Escritorio").is_none());
+    h.get_by_label_contains("Carpetas de las que se mandarán").click();
+    steps(&mut h, 20);
+    assert!(h.query_by_label("/home/ana/Escritorio").is_some());
+    let own = crate::model::images_dir().join("1001").display().to_string();
+    assert!(h.query_by_label(&own).is_none(), "la suya no hace falta decirla");
+}

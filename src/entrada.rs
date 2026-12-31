@@ -221,7 +221,7 @@ fn looks_dicom(path: &Path) -> bool {
     path.is_file() && std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head[128..] == b"DICM"
 }
 
-fn is_dicom(path: &Path) -> bool {
+pub fn is_dicom(path: &Path) -> bool {
     let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
     ext == "dcm" || ext == "dicom" || (ext.is_empty() && looks_dicom(path))
 }

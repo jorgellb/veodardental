@@ -1176,6 +1176,8 @@ impl State {
             changes.retain(|c| match c.field.as_str() {
                 "payments" => payment_change_ok(c.key.as_deref().and_then(|k| snap.get("payments", Some(k))), c.after.as_ref(), caja),
                 "bank_moves" | "bank_accounts" => gastos,
+                // qué programa abre cada aparato: quien entra en esa pantalla
+                "connectors" => can(Perm::Clinico),
                 "cash" => caja,
                 "card_txs" => caja || ![c.key.as_deref().and_then(|k| snap.get("card_txs", Some(k))), c.after.as_ref()].iter().any(|j| j.is_some_and(|j| j.contains("\"Devolucion\""))),
                 "financings" => financing_change_ok(c.key.as_deref().and_then(|k| snap.get("financings", Some(k))), c.after.as_ref()),
@@ -2003,11 +2005,19 @@ impl State {
         !view.hides(&i.list) && !view.other_center(&i.list, &i.json) && (i.list != "expenses" || self.user(me).is_some_and(|u| u.profile.can(Perm::Gastos)))
     }
 
+    /// Algo de la papelera con el mismo filtro que los datos: lo que su perfil
+    /// no ve de un registro, tampoco lo ve cuando está borrado.
+    fn bin_shown(view: &View, i: crate::papelera::Item) -> Option<crate::papelera::Item> {
+        let json = Self::outgoing(view, &i.list, &i.json)?;
+        Some(crate::papelera::Item { json, ..i })
+    }
+
     /// Lo borrado que este usuario puede recuperar (ver `papelera`).
     fn bin(&self, me: u32) -> Response {
+        let view = self.view_of(me);
         match crate::papelera::read(&self.path, crate::model::now()) {
             Ok(v) => {
-                let v: Vec<_> = crate::papelera::missing(v, |l, k| self.snap.get(l, Some(k)).is_some()).into_iter().filter(|i| self.bin_ok(me, i)).collect();
+                let v: Vec<_> = crate::papelera::missing(v, |l, k| self.snap.get(l, Some(k)).is_some()).into_iter().filter(|i| self.bin_ok(me, i)).filter_map(|i| Self::bin_shown(&view, i)).collect();
                 reply(200, json!({ "borrado": v }))
             }
             Err(e) => error(500, &e),
@@ -3152,6 +3162,40 @@ mod tests {
         assert!(crate::papelera::path_of(&path).exists());
         boss.stop().unwrap();
         h.join().unwrap();
+    }
+
+    /// Qué programa abre cada aparato no lo cambia quien no entra en esa
+    /// pantalla: se abriría en los demás ordenadores.
+    #[test]
+    fn reception_cannot_change_which_program_a_device_opens() {
+        let (addr, path, h) = start("CLAVE_CON");
+        let (boss, desk) = (signed_in(&addr, "CLAVE_CON", "Despacho", 1, "0000"), signed_in(&addr, "CLAVE_CON", "Recepción", 2, "0000"));
+        let exe = || crate::sync::on_disk(&path).connectors[0].exe.clone();
+        for (r, name) in [(&boss, "bueno.exe"), (&desk, "malo.exe")] {
+            let (mut d, mut sd) = r.load().unwrap();
+            d.station = r.station;
+            d.connectors[0].exe = name.into();
+            r.push(&mut d, &mut sd).unwrap();
+            assert_eq!(exe(), "bueno.exe", "{name}");
+        }
+        boss.stop().unwrap();
+        h.join().unwrap();
+    }
+
+    /// Lo borrado se manda con el mismo filtro que los datos.
+    #[test]
+    fn the_bin_hides_the_same_as_the_data() {
+        let db = Db::sample(crate::model::today());
+        let mut p = db.patients[0].clone();
+        p.notes = "Ansiedad en el sillón".into();
+        let item = |list: &str, json: String| crate::papelera::Item { list: list.into(), key: "1".into(), json, entries: vec![], when: crate::model::now(), user: "Ana".into() };
+        let patient = item("patients", serde_json::to_string(&p).unwrap());
+        let (desk, doctor) = (View::of(crate::users::Profile::Recepcion), View::of(crate::users::Profile::Doctor));
+        assert!(!State::bin_shown(&desk, patient.clone()).unwrap().json.contains("Ansiedad"));
+        assert!(State::bin_shown(&doctor, patient).unwrap().json.contains("Ansiedad"));
+        assert_eq!(State::bin_shown(&desk, item("prescriptions", "{}".into())), None);
+        let visit = item("appointments", serde_json::to_string(&db.appointments[0]).unwrap());
+        assert_eq!(State::bin_shown(&desk, visit.clone()), Some(visit));
     }
 
     /// Una imagen añadida en un puesto llega al servidor y, de él, solo a quien

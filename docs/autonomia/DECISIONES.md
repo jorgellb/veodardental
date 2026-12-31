@@ -347,7 +347,8 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 - Recuperar trae solo lo que falta: no toca lo que ya hay, ni devuelve a una ficha lo que se quitó de ella.
 - La ventana y el servidor de un ordenador no copian a la vez en la misma carpeta: el segundo espera.
 - Con los datos en una carpeta compartida, cada ordenador copia lo suyo en su subcarpeta: la misma ruta puede ser otra imagen. Lo común lo copia uno.
-- En red solo se copian las imágenes de fuera de la carpeta que se sabe que son las de su ficha.
+- En red solo se copian las imágenes de fuera de la carpeta que añadió ese ordenador. Las de un NAS quedan fuera: su copia es aparte, y la guía lo dice.
+- Fuera de la carpeta de copias de este ordenador, lo que no esté cifrado no se recupera: lo ha podido poner cualquiera que llegue a la nube o al USB.
 
 **Consecuencia:** la carpeta de la segunda copia solo crece. Pruebas en `copia_imagenes::tests` y `ui_tests_mejoras::missing_images_come_back_from_the_copies_screen`.
 
@@ -355,7 +356,9 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 **Contexto.** Cada imagen guardaba la ruta del ordenador en el que se añadió. En otro puesto no se veía o, peor, esa misma ruta podía ser la imagen de otro paciente.
 
 **Decisión:**
-- Cada imagen lleva la huella (SHA-256) de su contenido. Un puesto enseña un fichero solo si es el de esa huella, si lo añadió él o si su ruta es una dirección de red. El servidor, antes de mandarlo, comprueba la huella también en las de red.
+- Cada imagen lleva la huella (SHA-256) de su contenido. Un puesto enseña un fichero solo si es el de esa huella, si lo añadió él o si su ruta es una dirección de red.
+- El servidor solo da lo que ha recibido, lo que añadió él y lo de su carpeta de imágenes. La ruta de una ficha la escribe un puesto: el servidor no la abre, porque podría ser otro fichero o la dirección de otro equipo.
+- Un puesto solo manda imágenes y documentos de los de la galería, nunca la configuración, los datos ni las copias. Antes de compartir las de antes, la pantalla enseña de qué carpetas salen.
 - El puesto que la añade la manda al servidor y los demás se la piden. Solo la reciben quienes pueden ver imágenes.
 - Las de antes no llevan huella: se comparten una vez, con un botón, desde el ordenador en el que se añadieron.
 - El campo va dentro de cada imagen y no aparece si está vacío: los puestos con la 0.2.2 siguen entrando, aunque no reparten.
@@ -380,7 +383,7 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 **Decisión:**
 - Se llena al guardar, mirando qué registros han desaparecido: da igual desde qué pantalla o puesto se borre.
 - Va en su propio fichero, cifrado como los datos, durante 30 días. Los datos no cambian de versión.
-- Cada usuario ve y recupera solo lo de las pantallas a las que entra.
+- Cada usuario ve y recupera solo lo de las pantallas a las que entra, con el mismo filtro de campos que los datos.
 - Al restaurar una copia antigua no se vuelve a dar un número que use algo de la papelera: acabaría en la ficha de otro paciente.
 - Más de 40 registros de una vez no pasan por ella: eso es vaciar la clínica o restaurar, que ya dejan una copia.
 
