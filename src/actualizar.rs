@@ -27,7 +27,7 @@ pub const MANIFEST_FILE: &str = "manifiesto.json";
 
 /// Claves públicas (Ed25519) con las que se firman las versiones. Está vacía
 /// hasta que el responsable del producto genere la suya y guarde la privada
-/// fuera del repositorio (B-25). Sin clave, no se acepta ninguna actualización.
+/// fuera del repositorio (B-27). Sin clave, no se acepta ninguna actualización.
 pub const RELEASE_KEYS: &[[u8; 32]] = &[];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -401,7 +401,7 @@ mod tests {
         let (pkg, signed) = package(&r, &k, "0.3.0");
         let keys = [public(&k)];
         assert!(verify_manifest(&signed, &[], "0.2.0").unwrap_err().contains("no tiene clave"), "sin clave, nada");
-        assert!(RELEASE_KEYS.is_empty(), "la clave de verdad la pone el responsable del producto (B-25)");
+        assert!(RELEASE_KEYS.is_empty(), "la clave de verdad la pone el responsable del producto (B-27)");
         let m = verify_manifest(&signed, &keys, "0.2.0").unwrap();
         assert!(check_files(&pkg, &m).is_ok());
         assert!(verify_manifest(&signed, &[public(&keypair())], "0.2.0").unwrap_err().contains("no es de VeodarDental"), "otra clave");

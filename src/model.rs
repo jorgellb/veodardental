@@ -1075,6 +1075,10 @@ pub struct PatientImage {
     /// Imagen de demostración generada por la aplicación (sin fichero).
     #[serde(default)]
     pub demo: bool,
+    /// Huella del contenido: con ella se sabe, en cualquier ordenador, cuál es su
+    /// fichero (ver `compartidas`). Vacía en las de antes de la 0.2.3.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sha: String,
 }
 
 /// Enlace con un programa externo de imagen (radiovisiógrafo, panorámico,

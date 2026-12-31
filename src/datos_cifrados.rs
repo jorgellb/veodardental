@@ -233,7 +233,8 @@ pub fn convert(data: &Path, db: &crate::model::Db, new: &DataKeys) -> Result<(),
     set_keys(new)?;
     std::fs::rename(&tmp, data).map_err(|e| format!("No se pudo poner el fichero nuevo (se queda el anterior, que se sigue abriendo): {e}"))?;
     let _ = crate::paths::create_private(&crate::sync::journal_path(data));
-    Ok(())
+    // la papelera, como los datos
+    crate::papelera::rewrite(data, crate::model::now())
 }
 
 /// Termina o deshace un cambio de cifrado que un corte dejó a medias (ver

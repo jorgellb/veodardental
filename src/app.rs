@@ -173,6 +173,8 @@ pub struct App {
     pub save_error: Option<String>,
     /// Cómo van las copias de seguridad de este ordenador (en red, las del servidor).
     pub backup: crate::tools::BackupStatus,
+    /// La copia de las imágenes, en otro hilo.
+    pub image_copy: crate::copia_imagenes::ImageCopy,
     /// Últimos datos leídos o guardados (para combinar con otros puestos).
     pub base: serde_json::Value,
     /// En red: cómo están los datos en el servidor (lo último recibido o
@@ -206,6 +208,9 @@ pub struct App {
     pub lists: screens::ListsState,
     pub img: screens::imagenes::ImgState,
     pub help: screens::ayuda::Help,
+    pub trash: screens::papelera::Trash,
+    /// Las imágenes que van y vienen de los demás ordenadores.
+    pub share: crate::reparto::Share,
     pub news: crate::novedades::News,
     pub comms: screens::comunicaciones::CommsState,
     pub docs: screens::documentos::DocsState,
@@ -370,6 +375,7 @@ impl App {
             last_save: 0.0,
             save_error: err,
             backup: crate::tools::BackupStatus::from_dir(&crate::tools::backup_dir()),
+            image_copy: Default::default(),
             base,
             synced: crate::sync::Snapshot::default(),
             loaded_view: None,
@@ -387,6 +393,8 @@ impl App {
             lists: screens::ListsState::default(),
             img: screens::imagenes::ImgState::default(),
             help: Default::default(),
+            trash: Default::default(),
+            share: Default::default(),
             news: Default::default(),
             comms: screens::comunicaciones::CommsState::default(),
             docs: screens::documentos::DocsState::default(),
@@ -485,6 +493,22 @@ impl App {
         if let Some(done) = self.second.poll(&self.db.config.backup_extra, self.today, || Some(self.db.clone())) {
             self.backup.record_second(&done);
             self.tools.extra_info = None;
+        }
+    }
+
+    /// La copia de las imágenes: cada día y al pedirla (en red, el servidor; en su
+    /// ordenador, la ventana solo cuando se pide).
+    fn copy_images(&mut self) {
+        let asked = self.image_copy.by_user();
+        if !self.persist || self.remote.is_some() && !self.image_copy.working() || self.pending_start || !self.data_ready() || self.unopened() {
+            return;
+        }
+        if let Some(done) = self.image_copy.poll(&self.db.config.backup_extra, self.remote.is_some() || crate::shared::shared(), || self.db.images.to_vec()) {
+            if asked && let Err(e) = &done {
+                self.warn(e.clone());
+            }
+            self.backup.images_error = done.err();
+            self.tools.images_info = None;
         }
     }
 
@@ -922,8 +946,12 @@ impl App {
             }
         } else {
             crate::tools::create_backup(&self.db, "antes de restaurar").map_err(|e| format!("no se pudo guardar antes la copia de seguridad ({e})"))?;
+            db.next_id = db.next_id.max(self.db.next_id);
             self.db = db;
         }
+        // un número que usa algo de la papelera no se vuelve a dar: al recuperarlo
+        // acabaría en la ficha de otro paciente
+        self.db.next_id = self.db.next_id.max(crate::papelera::highest_id(&Db::path(), crate::model::now()) + 1);
         self.db.audit("Restaurar copia", from);
         self.db.measure(crate::medidas::Kind::Restauracion, 0, 0, true, "");
         self.lists.health_edit = None;
@@ -1169,7 +1197,7 @@ impl App {
 
     /// Tras cambiar algo en el servidor (contraseña, código del móvil): envía
     /// los cambios pendientes o recoge los datos nuevos.
-    fn sync_with_server(&mut self) {
+    pub fn sync_with_server(&mut self) {
         let Some(r) = self.remote.clone() else { return };
         let res = if self.dirty { self.save_now().map(|_| ()) } else { r.pull(self.db.rev).and_then(|d| r.receive(&mut self.db, &mut self.synced, d)) };
         match res {
@@ -1298,7 +1326,14 @@ impl App {
         if !crate::shared::shared() || !self.persist {
             return Err(self.save_error.clone().unwrap_or_else(|| "Los datos de este ordenador no están abiertos para guardar.".into()));
         }
-        match crate::shared::save_synced(&mut self.db, &mut self.base, &Db::path())? {
+        let gone = crate::papelera::changes_since(&self.base, &self.db);
+        let saved = crate::shared::save_synced(&mut self.db, &mut self.base, &Db::path())?;
+        // (lo que otro ordenador haya conservado sigue en los datos)
+        let gone: Vec<_> = gone.into_iter().filter(|c| c.after.is_some() || !c.key.as_deref().is_some_and(|k| crate::papelera::in_db(&self.db, &c.field, k))).collect();
+        if let Err(e) = crate::papelera::note(&Db::path(), &gone, &self.db.config.current_user, crate::model::now()) {
+            eprintln!("Papelera: {e}");
+        }
+        match saved {
             crate::shared::Synced::Merged(n) => Ok(n),
             crate::shared::Synced::Saved => Ok(0),
         }
@@ -2293,6 +2328,19 @@ impl App {
                     let mut d = self.display;
                     ui.checkbox(&mut d.tablet, "Modo tableta (controles grandes)");
                     ui.checkbox(&mut d.high_contrast, "Contraste alto");
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Tamaño de letra").size(13.5).color(MUTED()));
+                    ui.horizontal(|ui| {
+                        let room = theme::window_size(ui.ctx());
+                        for z in theme::ZOOMS {
+                            let fits = theme::fits(room, z);
+                            ui.add_enabled_ui(fits, |ui| {
+                                if ui.selectable_label(d.zoom() == z, format!("{z} %")).on_disabled_hover_text("No cabe en esta ventana: maximícela o use una pantalla más grande").clicked() {
+                                    d.zoom = z;
+                                }
+                            });
+                        }
+                    });
                     if d != self.display {
                         self.set_display(ui.ctx(), d);
                     }
@@ -2316,6 +2364,14 @@ impl App {
             Some(Act::NuevoPaciente) => self.new_patient(),
             Some(Act::Bloquear) => self.lock("Pantalla bloqueada"),
             _ => {}
+        }
+        if let Some(step) = screens::ayuda::zoom_pressed(ctx) {
+            let mut d = self.display;
+            d.zoom = theme::next_zoom(d.zoom(), step, theme::window_size(ctx));
+            if d != self.display {
+                self.set_display(ctx, d);
+                self.notify(format!("Tamaño de letra: {} %", d.zoom()));
+            }
         }
     }
 
@@ -2505,6 +2561,12 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Con la letra al 125 % los paneles pueden dejar un hilo entre ellos: del
+    /// color de la raya que los separa, no negro.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        theme::BORDER().to_normalized_gamma_f32()
+    }
+
     /// Al cerrar: lo que no se haya podido enviar al servidor, a la bandeja.
     fn on_exit(&mut self) {
         if self.remote.is_some() {
@@ -2514,6 +2576,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        theme::fit_zoom(&ctx, self.display);
         theme::fit_height(&ctx, self.display);
         self.track_pilot(&ctx);
         let time = ctx.input(|i| i.time);
@@ -2537,6 +2600,7 @@ impl eframe::App for App {
         self.check_day();
         self.check_patient();
         self.second_copy();
+        self.copy_images();
         screens::imagenes::poll_adding(self);
         // ni en pruebas ni en capturas se consulta nada
         let news = self.persist && self.user_id.is_some() && self.db.config.update_notice && self.can(crate::users::Perm::Configuracion);
@@ -2657,6 +2721,7 @@ impl eframe::App for App {
         screens::ia::poll(self);
         // lo nuevo de las carpetas de los aparatos de imagen
         screens::imagenes::tick(self, time);
+        crate::reparto::tick(self, &ctx, time);
         // envíos por correo (órdenes de laboratorio y correo de prueba)
         screens::laboratorio::poll(self, &ctx);
         screens::correo::poll(self, &ctx);
@@ -2672,6 +2737,7 @@ impl eframe::App for App {
         screens::login::change_pin_dialog(self, &ctx);
         screens::login::recovery_dialogs(self, &ctx);
         screens::ayuda::window(self, &ctx);
+        screens::papelera::window(self, &ctx);
         self.toast(&ctx);
         self.poll_shared(time);
         self.autosave(time);

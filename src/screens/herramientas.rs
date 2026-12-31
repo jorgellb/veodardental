@@ -43,6 +43,21 @@ pub struct ToolsState {
     /// Cifrado de los datos: dónde guardar o de dónde leer la clave, y el último resultado.
     pub data_key_path: String,
     pub data_msg: Option<(bool, String)>,
+    /// Cómo va la copia de las imágenes (cuándo se miró, texto, ¿todo bien?).
+    pub images_info: Option<(f64, String, bool)>,
+    /// Recuperar las imágenes: de qué carpeta, con qué, y cómo va.
+    pub images_from: String,
+    pub images_pw: String,
+    pub images_keyfile: String,
+    pub images_job: Option<std::sync::mpsc::Receiver<Back>>,
+    pub images_msg: Option<(bool, String)>,
+    pub images_ask: bool,
+}
+
+/// Lo que cuenta el hilo que recupera las imágenes.
+pub enum Back {
+    Going(usize, usize),
+    Done(Result<crate::copia_imagenes::Restored, String>),
 }
 
 // ───────────────────────────── Copias de seguridad ─────────────────────────────
@@ -71,16 +86,7 @@ pub fn backups_panel(app: &mut App, ui: &mut Ui) {
         });
         second_copy_status(app, ui);
         ui.add_space(4.0);
-        let pictures = crate::paths::data().join(crate::brand::DIR).join("imagenes");
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("⚠ Las copias no llevan las radiografías, las fotos ni los ficheros adjuntos: copie también su carpeta.").size(13.5).color(WARN));
-            if small(ui, "Abrir la carpeta de imágenes").on_hover_text(pictures.display().to_string()).clicked() {
-                let _ = std::fs::create_dir_all(&pictures);
-                if let Err(e) = crate::screens::imagenes::open_folder(&pictures) {
-                    app.warn(e);
-                }
-            }
-        });
+        images_status(app, ui);
         ui.add_space(4.0);
         // (la carpeta puede ser larga: la fila se parte)
         ui.horizontal_wrapped(|ui| {
@@ -92,7 +98,8 @@ pub fn backups_panel(app: &mut App, ui: &mut Ui) {
                     }
                     Err(e) => app.warn(e),
                 }
-                app.tools.extra_info = None;
+                app.image_copy.now();
+                (app.tools.extra_info, app.tools.images_info) = (None, None);
             }
             if ui.button("📂 Abrir carpeta de copias").clicked()
                 && let Err(e) = crate::screens::imagenes::open_folder(&backup_dir())
@@ -129,6 +136,7 @@ pub fn backups_panel(app: &mut App, ui: &mut Ui) {
             }
         });
         ui.data_mut(|d| d.insert_temp(key, other));
+        images_back(app, ui);
         drill_row(app, ui, list.first().map(|b| b.path.clone()));
     });
     ui.add_space(10.0);
@@ -136,6 +144,123 @@ pub fn backups_panel(app: &mut App, ui: &mut Ui) {
     ui.add_space(10.0);
     data_encryption_card(app, ui);
     restore_dialog(app, ui.ctx());
+}
+
+/// Cómo va la copia de las radiografías, las fotos y los demás ficheros.
+fn images_status(app: &mut App, ui: &mut Ui) {
+    let time = ui.input(|i| i.time);
+    if app.tools.images_info.as_ref().is_none_or(|(t, ..)| time < *t || time - *t > 5.0) {
+        let (text, ok) = crate::copia_imagenes::describe(&backup_dir(), &app.db.config.backup_extra, crate::cifrado::current_key().is_some(), app.today);
+        app.tools.images_info = Some((time, text, ok));
+    }
+    // las de antes de compartirlas pueden estar solo en otro ordenador
+    let away = if crate::reparto::in_network(app) { app.db.images.iter().filter(|i| !i.demo && i.sha.is_empty()).count() } else { 0 };
+    ui.horizontal_wrapped(|ui| {
+        if app.image_copy.working() {
+            ui.spinner();
+            ui.label(RichText::new("Copiando las radiografías, las fotos y los demás ficheros…").size(13.5).color(MUTED()));
+        } else if let Some((_, text, ok)) = &app.tools.images_info {
+            ui.label(RichText::new(text).size(13.5).color(if *ok { OK } else { WARN }));
+        }
+        if let Some(e) = &app.backup.images_error {
+            ui.label(RichText::new(e).size(13.5).color(DANGER));
+        }
+        if small(ui, "Abrir la carpeta de imágenes").on_hover_text(images_dir().display().to_string()).clicked() {
+            let _ = std::fs::create_dir_all(images_dir());
+            if let Err(e) = crate::screens::imagenes::open_folder(&images_dir()) {
+                app.warn(e);
+            }
+        }
+    });
+    if away > 0 {
+        ui.label(RichText::new(format!("⚠ {away} imágenes pueden estar solo en el ordenador en el que se añadieron, sin copia. En él, pulse «Compartir las imágenes de este ordenador» en «Imágenes y enlaces».")).size(13.5).color(WARN));
+    }
+}
+
+/// Recupera de una copia las imágenes que faltan en este ordenador.
+fn images_back(app: &mut App, ui: &mut Ui) {
+    let mut going = None;
+    if let Some(rx) = &app.tools.images_job {
+        going = Some((0, 0));
+        while let Ok(m) = rx.try_recv() {
+            match m {
+                Back::Going(n, of) => going = Some((n, of)),
+                Back::Done(r) => {
+                    going = None;
+                    app.tools.images_ask = matches!(&r, Err(e) if e == NEEDS_PASSWORD) || app.tools.images_ask && r.is_err();
+                    app.tools.images_msg = Some(match r {
+                        Ok(r) => {
+                            let bad = r.error.map(|e| format!(" {} no se han podido recuperar: {e}.", r.failed)).unwrap_or_default();
+                            let removed = if r.removed > 0 { format!(" {} se habían quitado de su ficha y no vuelven a ella.", r.removed) } else { String::new() };
+                            (bad.is_empty(), format!("{} ficheros recuperados; {} ya estaban.{removed}{bad}", r.back, r.there))
+                        }
+                        Err(e) => (false, e),
+                    });
+                    break;
+                }
+            }
+        }
+        if going.is_none() {
+            app.tools.images_job = None;
+            app.tools.images_pw.clear();
+        }
+    }
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        crate::elegir::field(ui, "images_from", "Recuperar las imágenes de esta carpeta de copias", &mut app.tools.images_from, 360.0, crate::elegir::What::Folder);
+        if app.tools.images_ask {
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Contraseña de las copias").size(13.5).color(MUTED()));
+                ui.add_sized([200.0, 34.0], egui::TextEdit::singleline(&mut app.tools.images_pw).password(true));
+            });
+            crate::elegir::field(ui, "images_key", "…o fichero de la clave de recuperación", &mut app.tools.images_keyfile, 260.0, crate::elegir::What::File(crate::elegir::ANY));
+        }
+    });
+    let button = ui.add_enabled(app.tools.images_job.is_none(), egui::Button::new("Recuperar las imágenes que faltan")).on_hover_text("Las que ya están en este ordenador no se tocan");
+    if button.clicked() {
+        let from = app.tools.images_from.trim().trim_matches('"').to_string();
+        // sin elegir otra, la segunda copia o, si no hay, la de este ordenador
+        let from = [from, app.db.config.backup_extra.trim().to_string()].into_iter().find(|f| !f.is_empty()).map(PathBuf::from).unwrap_or_else(backup_dir);
+        start_images_back(app, from);
+    }
+    if let Some((n, of)) = going {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new(if of == 0 { "Recuperando las imágenes…".to_string() } else { format!("Recuperando las imágenes… {n} de {of}") }).color(MUTED()));
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+    } else if let Some((ok, m)) = &app.tools.images_msg {
+        ui.label(RichText::new(m).color(if *ok { OK } else { WARN }));
+    }
+}
+
+fn start_images_back(app: &mut App, from: PathBuf) {
+    let file = app.tools.images_keyfile.trim().trim_matches('"').to_string();
+    let key = if file.is_empty() {
+        crate::cifrado::current_key()
+    } else {
+        match crate::cifrado::read_key_file(std::path::Path::new(&file)) {
+            Ok(k) => Some(k),
+            Err(e) => {
+                app.tools.images_msg = Some((false, e));
+                return;
+            }
+        }
+    };
+    let pw = Some(app.tools.images_pw.clone()).filter(|p| !p.is_empty());
+    app.db.audit("Recuperar imágenes", &from.display().to_string());
+    app.changed();
+    app.tools.images_msg = None;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = crate::copia_imagenes::restore(&from, pw.as_deref(), key.as_ref(), &images_dir(), |n, of| {
+            if n % 20 == 1 || n == of {
+                let _ = tx.send(Back::Going(n, of));
+            }
+        });
+        let _ = tx.send(Back::Done(r));
+    });
+    app.tools.images_job = Some(rx);
 }
 
 /// Cifrado de los datos de este ordenador (ver `crate::datos_cifrados`).
@@ -384,11 +509,15 @@ fn set_password(app: &mut App, old: Option<crate::cifrado::BackupKey>) {
         app.tools.key_msg = Some((false, e));
         return;
     }
-    app.tools.key_pw.clear();
+    let password = std::mem::take(&mut app.tools.key_pw);
     app.tools.key_pw2.clear();
     app.tools.extra_info = None;
     let extra = app.db.config.backup_extra.trim().to_string();
     let moved = if extra.is_empty() || !std::path::Path::new(&extra).is_dir() { Ok(0) } else { rekey_folder(std::path::Path::new(&extra), old.as_ref(), &new) };
+    let moved = moved.and_then(|n| if extra.is_empty() { Ok(n) } else { crate::copia_imagenes::rekey(std::path::Path::new(&extra), old.as_ref(), &new, &password).map(|_| n) });
+    // con la primera contraseña, las imágenes ya pueden ir a la segunda copia
+    app.image_copy.now();
+    app.tools.images_info = None;
     let first = old.is_none();
     app.db.audit(
         if first { "Cifrar las copias" } else { "Cambiar la contraseña de las copias" },
@@ -458,7 +587,7 @@ fn restore_dialog(app: &mut App, ctx: &egui::Context) {
                     if danger(ui, "Restaurar").clicked() {
                         match app.restore(db.clone(), &path.display().to_string()) {
                             Ok(()) => {
-                                app.notify("Copia restaurada. Vuelva a entrar con su usuario.");
+                                app.notify("Copia restaurada. Vuelva a entrar con su usuario. Si faltan radiografías o fotos, están los botones de recuperarlas en «Copias de seguridad».");
                                 close = true;
                             }
                             Err(e) => app.warn(format!("No se restauró: {e}")),

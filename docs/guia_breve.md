@@ -11,6 +11,8 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
 ## Encontrar las cosas
 - **Buscador de arriba:** escriba el nombre, el NIF o el móvil de un paciente. También encuentra pantallas, ajustes y temas de la ayuda: escriba, por ejemplo, «Copias de seguridad».
 - **Ayuda:** el botón «?» de arriba o la tecla F1. Dentro están estas guías y los atajos de teclado.
+- **Letra más grande:** en el menú de su nombre, arriba, o con Ctrl y las teclas + y −. Se guarda en cada ordenador.
+- **Borró algo sin querer:** «Papelera», en la agenda y en presupuestos. Se puede recuperar durante 30 días.
 - **Menú más corto:** Dirección puede quitar lo que la clínica no use en Configuración › «Datos de la clínica», en «Menú». No se borra nada y el buscador lo sigue encontrando.
 
 ## Recepción
@@ -21,7 +23,7 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
 
   Para una serie (cada semana, cada mes), elija la repetición antes de guardar. En una cita ya guardada, «🖨 Tarjeta» imprime el día y la hora para dárselos al paciente.
 - **Aceptaron y no tienen cita:** en «Presupuestos», «Aceptados sin cita» enseña a quién llamar, y desde ahí se le da la cita.
-- **Llegadas:** al llegar el paciente, márquelo en la cita y pasará a la «Sala de espera».
+- **Llegadas:** al llegar el paciente, márquelo en la cita y pasará a la «Sala de espera». Si Dirección lo activa en Configuración › «Cita online», el paciente puede avisar con su móvil leyendo el «Cartel de la llegada».
 - **Cobrar:**
   1. Con la caja abierta («Abrir caja»), desde la ficha o desde «Cobros».
   2. Importe y forma de pago.
@@ -41,7 +43,7 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
 ## Profesionales
 - **Ficha del paciente:** alertas y alergias arriba; historia, odontograma, periodontograma, presupuestos, recetas, imágenes y documentos en sus pestañas.
 - **Lo hecho y lo pendiente:** se marca en el odontograma o en la historia. Lo que viene de otro programa (migración) se ve como historia: ni se factura ni se liquida otra vez.
-- **Imágenes:** en la pestaña «Imágenes» de la ficha, arrástrelas desde una carpeta o búsquelas con «📂 Elegir…». Se copian a la carpeta del paciente, así que después puede retirar el USB. Con varios ordenadores, póngalas antes en una carpeta compartida y elíjalas desde ahí: lo que se copia a un ordenador solo se ve en él.
+- **Imágenes:** en la pestaña «Imágenes» de la ficha, arrástrelas desde una carpeta o búsquelas con «📂 Elegir…». Se copian a la carpeta del paciente, así que después puede retirar el USB. Con varios ordenadores, se ven en todos al poco rato, según los permisos de cada uno. Si una no aparece, el programa dice por qué.
 - **Consentimientos y cuestionarios:** se firman en el puesto o por enlace, y lo firmado no se puede cambiar.
 
 ## Si algo va mal

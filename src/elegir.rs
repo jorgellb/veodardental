@@ -172,7 +172,7 @@ pub fn on_network(p: &Path) -> bool {
     cfg!(target_os = "linux") && std::fs::read_to_string("/proc/self/mounts").is_ok_and(|m| on_network_mount(&m, &real))
 }
 
-fn is_unc(p: &str) -> bool {
+pub fn is_unc(p: &str) -> bool {
     p.starts_with(r"\\?\UNC\") || p.starts_with(r"\\") && !p.starts_with(r"\\?\") && !p.starts_with(r"\\.\")
 }
 

@@ -99,6 +99,20 @@ pub fn pressed(ctx: &egui::Context) -> Option<Act> {
     })
 }
 
+/// Ctrl y +, − o 0: agrandar (1), reducir (-1) o volver al tamaño normal (0) la letra.
+pub fn zoom_pressed(ctx: &egui::Context) -> Option<i32> {
+    use egui::gui_zoom::kb_shortcuts as k;
+    ctx.input_mut(|i| {
+        if i.consume_shortcut(&k::ZOOM_RESET) {
+            Some(0)
+        } else if i.consume_shortcut(&k::ZOOM_IN) || i.consume_shortcut(&k::ZOOM_IN_SECONDARY) {
+            Some(1)
+        } else {
+            i.consume_shortcut(&k::ZOOM_OUT).then_some(-1)
+        }
+    })
+}
+
 fn key_text(k: egui::Key, cmd: bool, shift: bool) -> String {
     let mut v = vec![];
     if cmd {
@@ -372,6 +386,9 @@ fn page(app: &mut App, ui: &mut Ui) {
             for (k, cmd, shift, _, what) in SHORTCUTS {
                 info_row(ui, &key_text(k, cmd, shift), what);
             }
+            let cmd = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+            info_row(ui, &format!("{cmd} + y {cmd} −"), "Letra más grande o más pequeña en este ordenador");
+            info_row(ui, &format!("{cmd} 0"), "Volver al tamaño de letra normal");
             info_row(ui, "Intro", "En el buscador, abrir el primer resultado");
             info_row(ui, "Esc", "Vaciar el buscador o cerrar esta ayuda");
         }

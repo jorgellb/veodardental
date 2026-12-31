@@ -203,6 +203,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     Err(e) => app.warn(format!("No se pudo crear la hoja: {e}")),
                 }
             }
+            if ui.button("🗑 Papelera").on_hover_text("Citas borradas en los últimos 30 días, para recuperarlas").clicked() {
+                crate::screens::papelera::open(app);
+            }
             if ui.button("🗓 Festivos y bloqueos").clicked() {
                 app.agenda.blocks_open = true;
                 app.agenda.blk_date = app.agenda.date;
@@ -274,6 +277,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                             app.agenda.week_doctor = c.id;
                         }
                     }
+                }
+                // con la letra grande o muchos profesionales no cabe
+                if ui.available_size_before_wrap().x < 170.0 {
+                    return;
                 }
                 right_aligned(ui, |ui| {
                     ui.add(egui::Slider::new(&mut app.agenda.px_per_min, 0.8..=2.5).show_value(false).text("Zoom"));

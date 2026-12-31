@@ -143,6 +143,9 @@ fn image_bytes(img: &PatientImage) -> Result<Vec<u8>, String> {
     if std::path::Path::new(&img.path).is_dir() {
         return Err(format!("{} es una carpeta (estudio DICOM): expórtela como fichero para adjuntarla.", img.path));
     }
+    if !std::path::Path::new(&img.path).exists() {
+        return Err(format!("{} no está en este ordenador: ábrala antes en la ficha del paciente, en «Imágenes».", crate::compartidas::base_name(&img.path)));
+    }
     std::fs::read(&img.path).map_err(|e| format!("No se puede leer {}: {e}", img.path))
 }
 
@@ -155,7 +158,9 @@ pub fn package(db: &Db, w: &LabWork) -> Result<(Vec<u8>, Vec<String>), String> {
     z.write_all(order_html(db, w).as_bytes()).map_err(|e| e.to_string())?;
     let mut warnings = vec![];
     let mut total: u64 = 0;
-    for (k, img) in attached(db, w).iter().enumerate() {
+    for (k, img) in attached(db, w).into_iter().enumerate() {
+        // en red, esa ruta puede ser aquí la imagen de otro paciente
+        let img = &db.on_disk(img);
         // lo que no cabe en un correo no se mete (ni se llega a leer)
         let size = if img.demo { 0 } else { std::fs::metadata(&img.path).map(|m| m.len()).unwrap_or(0) };
         if total + size > MAX_PACKAGE {
@@ -237,7 +242,7 @@ mod tests {
         let big = dir.join("escaneo.stl");
         std::fs::File::create(&big).unwrap().set_len(MAX_PACKAGE + 1).unwrap();
         let img = db.new_id();
-        db.images.push(PatientImage { id: img, patient_id: 101, kind: ImageKind::Escaneo3D, date: today(), teeth: vec![36], path: big.display().to_string(), source: "Importada".into(), notes: String::new(), demo: false });
+        db.images.push(PatientImage { id: img, patient_id: 101, kind: ImageKind::Escaneo3D, date: today(), teeth: vec![36], path: big.display().to_string(), source: "Importada".into(), notes: String::new(), demo: false, sha: String::new() });
         db.lab_works.iter_mut().find(|w| w.id == id).unwrap().attachments.push(img);
         let w = db.lab_works.iter().find(|w| w.id == id).unwrap().clone();
         let (zip, warnings) = package(&db, &w).unwrap();

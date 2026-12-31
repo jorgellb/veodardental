@@ -19,7 +19,9 @@ mod chat;
 mod cifrado;
 mod colegiado;
 mod comms;
+mod compartidas;
 mod compras;
+mod copia_imagenes;
 mod cuadro;
 mod datafono;
 mod datos_cifrados;
@@ -55,6 +57,7 @@ mod insurer;
 mod jornada;
 mod lab_order;
 mod libros;
+mod llegada;
 mod local;
 mod mail;
 mod medidas;
@@ -64,6 +67,7 @@ mod mssql;
 mod nomenclator;
 mod novedades;
 mod pago;
+mod papelera;
 mod paths;
 mod perio_voz;
 mod phone;
@@ -75,6 +79,7 @@ mod propiedades;
 mod record;
 mod registro;
 mod rendimiento;
+mod reparto;
 mod rgpd;
 mod rx_link;
 mod sample;
@@ -300,7 +305,7 @@ fn main() -> eframe::Result<()> {
 
     let size: [f32; 2] = arg("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1440.0, 900.0]);
     let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("VeodarDental — Gestión de clínica dental").with_inner_size(size).with_min_inner_size([1100.0, 680.0]).with_app_id("veodardental").with_icon(std::sync::Arc::new(brand::window_icon())),
+        viewport: egui::ViewportBuilder::default().with_title("VeodarDental — Gestión de clínica dental").with_inner_size(size).with_min_inner_size(theme::MIN_WINDOW).with_app_id("veodardental").with_icon(std::sync::Arc::new(brand::window_icon())),
         ..Default::default()
     };
     // suavizado de bordes (MSAA) para los dibujos del odontograma y el periodontograma
@@ -364,7 +369,7 @@ fn main() -> eframe::Result<()> {
                 let source = a.db.connectors.iter().find(|c| c.kind == kind).map(|c| c.name.clone()).unwrap_or_else(|| "Importada".into());
                 let teeth = arg("--pieza").and_then(|s| s.parse::<u8>().ok()).into_iter().collect();
                 let id = a.db.new_id();
-                a.db.images.push(model::PatientImage { id, patient_id: pid, kind, date: a.today, teeth, path, source, notes: String::new(), demo: false });
+                a.db.images.push(model::PatientImage { id, patient_id: pid, kind, date: a.today, teeth, path, source, notes: String::new(), demo: false, sha: String::new() });
                 a.img.selected = Some(id);
             }
             // el enlace con un aparato abierto en «Imágenes y enlaces» («--enlace 3»)
@@ -548,6 +553,13 @@ fn main() -> eframe::Result<()> {
             }
             if shot_mode && std::env::args().any(|x| x == "--bienvenida") {
                 a.login.welcome = Some(screens::login::Welcome::of(a.user_id));
+            }
+            // lo borrado, y el tamaño de letra (en %)
+            if shot_mode && std::env::args().any(|x| x == "--papelera") {
+                a.trash = screens::papelera::Trash::sample(&a.db);
+            }
+            if let Some(z) = arg("--letra").and_then(|s| s.parse::<u16>().ok()) {
+                a.display.zoom = z;
             }
             if let Some(r) = arg("--report").and_then(|s| s.parse::<usize>().ok()) {
                 a.lists.report_tab = r;

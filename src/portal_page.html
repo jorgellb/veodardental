@@ -111,7 +111,14 @@ footer{text-align:center;color:var(--mu);font-size:13px;margin-top:20px;line-hei
       el('div',{},[el('div',{cls:'big',text:cap(c.etiqueta)+' · '+c.hora}),el('div',{cls:'det',text:c.motivo+(c.profesional?' · '+c.profesional:'')+' · '+c.minutos+' min'}),el('span',{cls:'pill '+st[1],text:st[0]})])
     ]));
     var box=el('div');
-    if(c.estado==='planificada'||c.estado==='confirmada'){
+    if(c.ha_llegado)card.appendChild(el('div',{cls:'msg m-ok',text:'La clínica ya sabe que ha llegado. Tome asiento: le llamaremos.'}));
+    else if(c.puede_llegar){
+      var arr=el('button',{cls:'btn main wide',text:'He llegado',onclick:function(){arr.disabled=true;api('/llegada',{}).then(function(r){if(r.ok){C.ha_llegado=true;C.puede_llegar=false;render();}else{note(box,false,r.error);arr.disabled=false;}});}});
+      card.appendChild(arr);
+      card.appendChild(el('p',{cls:'hint',style:'margin:6px 0 0',text:'Púlselo cuando esté en la clínica.'}));
+    }
+    if(c.ha_llegado){}
+    else if(c.estado==='planificada'||c.estado==='confirmada'){
       var acts=el('div',{cls:'actions'});
       var conf=el('button',{cls:'btn main',text:c.estado==='confirmada'?'✓ Confirmada':'Confirmo que iré',onclick:function(){conf.disabled=true;api('/confirmar',{}).then(function(r){note(box,r.ok,r.ok?r.mensaje:r.error);if(r.ok){C.estado='confirmada';C.puede_confirmar=false;setTimeout(render,1600);}else conf.disabled=false;});}});
       if(!c.puede_confirmar)conf.disabled=true;

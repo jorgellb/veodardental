@@ -678,3 +678,89 @@ fn the_budget_filters_fit_with_the_count() {
         assert!(n > 0 && r.right() < 1262.0, "{hgt}: {r:?}");
     }
 }
+
+/// La copia de las imágenes se ve en «Copias de seguridad», y lo que falta
+/// vuelve con el botón, sin tocar lo que ya está.
+#[test]
+fn missing_images_come_back_from_the_copies_screen() {
+    use crate::screens::config::{CfgTab, open};
+    let d = tmp("copias_imagenes");
+    let images = crate::model::images_dir();
+    let (lost, kept) = (images.join("901").join("perdida.png"), images.join("901").join("queda.png"));
+    std::fs::create_dir_all(images.join("901")).unwrap();
+    png(&lost);
+    png(&kept);
+    let mut h = laptop();
+    h.state_mut().db.config.backup_extra.clear();
+    h.state_mut().persist = true;
+    h.state_mut().image_copy.now();
+    let copied = crate::tools::backup_dir().join("imagenes_copia");
+    until(&mut h, "la copia de las imágenes", |a| !a.image_copy.working());
+    assert!(copied.is_dir() && h.state().backup.images_error.is_none(), "{:?}", h.state().backup.images_error);
+    h.state_mut().persist = false;
+    std::fs::remove_file(&lost).unwrap();
+    std::fs::write(&kept, b"retocada").unwrap();
+    open(h.state_mut(), CfgTab::Copias);
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Abrir la carpeta de imágenes").is_some());
+    assert!(h.query_by_label_contains("no llevan las radiografías").is_none(), "el aviso antiguo");
+    h.get_by_label("Recuperar las imágenes que faltan").scroll_to_me();
+    steps(&mut h, 3);
+    h.get_by_label("Recuperar las imágenes que faltan").click();
+    until(&mut h, "las imágenes recuperadas", |a| a.tools.images_msg.is_some());
+    let (ok, text) = h.state().tools.images_msg.clone().unwrap();
+    assert!(ok && lost.is_file(), "{text}");
+    assert_eq!(std::fs::read(&kept).unwrap(), b"retocada", "lo que ya estaba no se toca");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Quien llega y avisa con el móvil pasa solo a la sala de espera.
+#[test]
+fn a_patient_who_scans_the_code_goes_to_the_waiting_room() {
+    let mut h = laptop();
+    let now = chrono::Local::now().naive_local();
+    let a = h.state_mut();
+    a.db.booking.enabled = true;
+    a.db.booking.station = crate::screens::cita_online::me();
+    a.db.booking.port = 0;
+    a.db.booking.arrival = true;
+    a.db.booking.arrival_code = crate::portal::new_token();
+    let p = a.db.patients.iter_mut().find(|p| p.id == 101).unwrap();
+    (p.mobile, p.birth) = ("600 111 222".into(), chrono::NaiveDate::from_ymd_opt(1980, 5, 7));
+    a.db.appointments.retain(|x| x.patient_id != Some(101));
+    let mut x = a.db.appointments[0].clone();
+    (x.id, x.date, x.start, x.patient_id, x.state, x.arrived_at) = (99_001, now.date(), now.time(), Some(101), crate::model::ApptState::Confirmada, None);
+    a.db.appointments.push(x);
+    let code = a.db.booking.arrival_code.clone();
+    until(&mut h, "la página", |a| a.booking.server.is_some());
+    let port = h.state().booking.server.as_ref().unwrap().port;
+    let r = ureq::post(&format!("http://127.0.0.1:{port}/api/llegada/{code}")).set("Content-Type", "application/x-www-form-urlencoded").send_string("movil=600111222&nacimiento=7/5/1980").unwrap();
+    assert_eq!(r.status(), 200);
+    let state = |a: &App| a.db.appointments.iter().find(|x| x.id == 99_001).map(|x| (x.state, x.arrived_at.is_some()));
+    until(&mut h, "la sala de espera", |a| state(a) == Some((crate::model::ApptState::SalaEspera, true)));
+    let (text, ..) = h.state().toast.as_ref().expect("un aviso");
+    assert!(text.contains("ha llegado"), "{text}");
+}
+
+/// Tras restaurar una copia antigua, un paciente nuevo no recibe el número de
+/// otro que sigue en la papelera: lo recuperado acabaría en su ficha.
+#[test]
+fn a_restored_old_copy_does_not_reuse_the_numbers_of_the_bin() {
+    use crate::model::Db;
+    let mut h = laptop();
+    steps(&mut h, 2);
+    let a = h.state_mut();
+    let old = Db::sample(crate::model::today());
+    let mut later = a.db.next_id;
+    for _ in 0..30 {
+        later = a.db.new_id();
+    }
+    std::fs::create_dir_all(Db::path().parent().unwrap()).unwrap();
+    a.restore(old.clone(), "ensayo").unwrap();
+    assert!(old.next_id < later && a.db.new_id() > later);
+    // y si los datos no se habían podido abrir, solo lo sabe la papelera
+    let gone = crate::sync::Change { field: "appointments".into(), key: Some((later + 500).to_string()), before: Some(format!(r#"{{"id":{},"patient_id":{}}}"#, later + 500, later + 900)), after: None };
+    crate::papelera::note(&Db::path(), &[gone], "Ana", crate::model::now()).unwrap();
+    a.restore(old, "ensayo").unwrap();
+    assert!(a.db.new_id() > later + 900);
+}

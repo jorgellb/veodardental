@@ -5,6 +5,7 @@
 
 use crate::app::{App, PatTab};
 use crate::model::*;
+use crate::reparto::in_network;
 use crate::theme::*;
 use egui::{Align2, Color32, ColorImage, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use std::collections::HashMap;
@@ -372,9 +373,10 @@ fn adjust(img: &ColorImage, a: Adjust) -> ColorImage {
     ColorImage::from_rgba_unmultiplied([nw, nh], &px)
 }
 
-fn file_kind(path: &str) -> &'static str {
-    let l = path.to_lowercase();
-    if l.ends_with(".dcm") || l.ends_with(".dicom") || Path::new(path).is_dir() {
+fn file_kind(img: &PatientImage) -> &'static str {
+    let l = img.path.to_lowercase();
+    // (la huella de una serie de cortes empieza por «s»: vale aunque esté en otro ordenador)
+    if l.ends_with(".dcm") || l.ends_with(".dicom") || img.sha.starts_with('s') || Path::new(&img.path).is_dir() {
         "dicom"
     } else if l.ends_with(".stl") || l.ends_with(".ply") || l.ends_with(".obj") {
         "3d"
@@ -388,7 +390,7 @@ pub fn analyzable(img: &PatientImage) -> Result<(), String> {
     if img.demo {
         return Ok(());
     }
-    match file_kind(&img.path) {
+    match file_kind(img) {
         "dicom" => Err("Los estudios DICOM o de TAC no se analizan directamente: exporte un corte como imagen (PNG o JPG) y añádalo a la galería.".into()),
         "3d" => Err("Los modelos 3D no se pueden analizar como imagen.".into()),
         _ if !Path::new(&img.path).exists() => Err("El fichero de la imagen ya no existe en esta ruta.".into()),
@@ -427,7 +429,7 @@ impl ImgState {
         }
         let base = if img.demo {
             demo_image(img)
-        } else if file_kind(&img.path) == "img" {
+        } else if file_kind(img) == "img" {
             load_file(&img.path)?
         } else {
             return None;
@@ -627,19 +629,36 @@ fn add_removed(list: &Path, path: &Path) -> std::io::Result<()> {
     writeln!(std::fs::OpenOptions::new().create(true).append(true).open(list)?, "{}", path.display())
 }
 
-fn known_paths(app: &App) -> std::collections::HashSet<String> {
-    app.db.images.iter().map(|i| i.path.clone()).filter(|p| !p.is_empty()).collect()
+/// ¿Es esta ficha la del fichero que hay aquí en esa ruta? En red, puede ser la
+/// de una imagen de otro ordenador que se llama igual.
+fn same_file(i: &PatientImage, path: &str, net: bool) -> bool {
+    i.path == path && (!net || i.sha.is_empty() || crate::compartidas::find(i, true).is_some_and(|p| p == Path::new(path)))
+}
+
+/// Las rutas de lo que ya está en alguna ficha. Solo hace falta mirar las de las
+/// carpetas en las que se busca.
+fn known_paths(app: &App, src: &[crate::entrada::Source]) -> std::collections::HashSet<String> {
+    let net = in_network(app);
+    let inside = |p: &Path| src.iter().any(|s| p.starts_with(&s.base));
+    // las recuperadas de otro ordenador tienen apuntada la carpeta de aquel
+    let moved = app.db.images.iter().filter(|_| !net).filter_map(|i| crate::compartidas::portable(&i.path)).filter(|p| inside(p)).map(|p| p.display().to_string());
+    app.db.images.iter().filter(|i| inside(Path::new(&i.path)) && same_file(i, &i.path, net)).map(|i| i.path.clone()).chain(moved).collect()
 }
 
 /// Pone una imagen encontrada en la galería de un paciente.
 pub fn assign(app: &mut App, f: &crate::entrada::Found, pid: u32) {
     let path = f.path.display().to_string();
     app.img.inbox.retain(|x| x.path != f.path);
-    if app.db.images.iter().any(|i| i.path == path) {
+    let net = in_network(app);
+    if app.db.images.iter().any(|i| same_file(i, &path, net)) {
         return;
     }
+    if app.persist {
+        // la huella se calcula en otro hilo: un TAC puede ocupar cientos de megas
+        let _ = crate::compartidas::remember(&[(crate::compartidas::PENDING.into(), path.clone())]);
+    }
     let id = app.db.new_id();
-    app.db.images.push(PatientImage { id, patient_id: pid, kind: f.kind, date: f.date.unwrap_or(app.today), teeth: vec![], path, source: f.source.clone(), notes: String::new(), demo: false });
+    app.db.images.push(PatientImage { id, patient_id: pid, kind: f.kind, date: f.date.unwrap_or(app.today), teeth: vec![], path, source: f.source.clone(), notes: String::new(), demo: false, sha: String::new() });
     app.changed();
 }
 
@@ -658,8 +677,8 @@ struct Copied {
     kind: ImageKind,
     /// Por qué podría ser de otra persona, si el fichero lo dice.
     doubt: Option<String>,
-    /// Se queda en la carpeta de red donde estaba.
-    in_place: bool,
+    /// Su huella (vacía, si no se ha podido leer).
+    sha: String,
 }
 
 /// Añade ficheros a la ficha de un paciente. Se guardan en su carpeta, con las
@@ -681,22 +700,18 @@ pub fn add_files(app: &mut App, ctx: &egui::Context, pid: u32, files: Vec<PathBu
             }
             let in_place = stations && f.exists() && crate::elegir::on_network(f);
             let path = if in_place { f.clone() } else { crate::elegir::copy_into(f, &dir)? };
+            let sha = crate::compartidas::fingerprint(&path).unwrap_or_default();
             let tags = crate::entrada::tags_of(&path);
             let doubt = match crate::entrada::judge_in_patient_folder(&people, pid, tags.as_ref()) {
                 crate::entrada::Verdict::Suggest(_, why) => Some(format!("«{name}»: {}", why.replace("Está en la carpeta de", "Se ha puesto en la ficha de"))),
                 _ => None,
             };
-            Ok(Copied { kind: kind.unwrap_or_else(|| crate::entrada::kind_of(&path, tags.as_ref(), default)), path, doubt, in_place })
+            Ok(Copied { kind: kind.unwrap_or_else(|| crate::entrada::kind_of(&path, tags.as_ref(), default)), path, doubt, sha })
         };
         let _ = tx.send(files.iter().map(one).collect());
         ctx.request_repaint();
     });
     app.img.adding.push(Adding { patient: pid, teeth, rx, done: None });
-}
-
-/// ¿Hay más ordenadores trabajando con estos datos?
-fn in_network(app: &App) -> bool {
-    app.remote.is_some() || crate::shared::shared()
 }
 
 /// ¿Queda algo por copiar o por poner en la galería? Con la pantalla bloqueada,
@@ -722,20 +737,21 @@ pub fn poll_adding(app: &mut App) {
     let (done, waiting): (Vec<Adding>, Vec<Adding>) = std::mem::take(&mut app.img.adding).into_iter().partition(|a| a.done.is_some());
     app.img.adding = waiting;
     for Adding { patient: pid, teeth, done, .. } in done {
-        let (mut n, mut only_here, mut notes) = (0, 0, vec![]);
+        let (mut n, mut mine, mut notes) = (0, vec![], vec![]);
+        let net = in_network(app);
         for r in done.unwrap_or_default() {
             match r {
                 Ok(c) => {
                     let path = c.path.display().to_string();
                     app.img.dismissed.remove(&c.path);
-                    only_here += usize::from(!c.in_place);
                     notes.extend(c.doubt);
-                    if app.db.images.iter().any(|i| i.path == path) {
+                    if app.db.images.iter().any(|i| same_file(i, &path, net)) {
                         notes.push(format!("«{}» ya estaba en la galería.", c.path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()));
                         continue;
                     }
                     let id = app.db.new_id();
-                    app.db.images.push(PatientImage { id, patient_id: pid, kind: c.kind, date: app.today, teeth: teeth.clone(), path, source: "Importada".into(), notes: String::new(), demo: false });
+                    app.db.images.push(PatientImage { id, patient_id: pid, kind: c.kind, date: app.today, teeth: teeth.clone(), path: path.clone(), source: "Importada".into(), notes: String::new(), demo: false, sha: c.sha.clone() });
+                    mine.push((if c.sha.is_empty() { crate::compartidas::PENDING.to_string() } else { c.sha }, path));
                     if app.patient == Some(pid) {
                         app.img.selected = Some(id);
                     }
@@ -747,16 +763,16 @@ pub fn poll_adding(app: &mut App) {
         if n > 0 {
             app.changed();
         }
-        let added = match (n, only_here) {
-            (0, _) => String::new(),
-            (1, 0) => "Imagen añadida a la galería del paciente. ".into(),
-            (n, 0) => format!("{n} imágenes añadidas a la galería del paciente. "),
-            (1, _) => "Imagen guardada en la carpeta del paciente y añadida a su galería. ".into(),
-            (n, _) => format!("{n} imágenes guardadas en la carpeta del paciente y añadidas a su galería. "),
-        };
-        if n > 0 && only_here > 0 && in_network(app) {
-            notes.push("Solo se verá en este ordenador: para verla en todos los puestos, póngala antes en una carpeta compartida y elíjala desde ahí.".into());
+        if app.persist
+            && let Err(e) = crate::compartidas::remember(&mine)
+        {
+            notes.push(format!("No se ha podido apuntar que son de este ordenador, y los demás no las verán: {e}"));
         }
+        let added = match n {
+            0 => String::new(),
+            1 => "Imagen guardada y añadida a la galería del paciente. ".into(),
+            n => format!("{n} imágenes guardadas y añadidas a la galería del paciente. "),
+        };
         if !app.allowed(crate::app::Screen::Pacientes) {
             continue;
         }
@@ -773,7 +789,7 @@ pub fn import_folder(app: &mut App, pid: u32) -> usize {
     let mut src = vec![crate::entrada::Source { name: "Carpeta del paciente".into(), kind: ImageKind::Periapical, base: app.db.patient_image_dir(pid), auto: false, patient: Some(pid) }];
     src.extend(sources(app));
     // al pulsar «Importar» no se espera a que los ficheros lleven un rato sin cambiar
-    let found = crate::entrada::scan(&src, &crate::entrada::people(&app.db), &known_paths(app), std::time::SystemTime::now() + crate::entrada::SETTLE);
+    let found = crate::entrada::scan(&src, &crate::entrada::people(&app.db), &known_paths(app, &src), std::time::SystemTime::now() + crate::entrada::SETTLE);
     let mut added = 0;
     for f in found {
         if app.img.dismissed.contains(&f.path) {
@@ -804,8 +820,10 @@ pub fn tick(app: &mut App, time: f64) {
         let Ok(found) = rx.try_recv() else { return };
         app.img.scan = None;
         let mut added = 0;
+        let net = in_network(app);
         for f in found {
-            if app.img.dismissed.contains(&f.path) || app.db.images.iter().any(|i| i.path == f.path.display().to_string()) {
+            let path = f.path.display().to_string();
+            if app.img.dismissed.contains(&f.path) || app.db.images.iter().any(|i| same_file(i, &path, net)) {
                 continue;
             }
             match f.verdict {
@@ -832,7 +850,7 @@ pub fn tick(app: &mut App, time: f64) {
     if srcs.is_empty() {
         return;
     }
-    let (people, known) = (crate::entrada::people(&app.db), known_paths(app));
+    let (people, known) = (crate::entrada::people(&app.db), known_paths(app, &srcs));
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(crate::entrada::scan(&srcs, &people, &known, std::time::SystemTime::now()));
@@ -1057,6 +1075,8 @@ pub fn patient_tab(app: &mut App, ui: &mut Ui, pid: u32) {
                 let ctx = ui.ctx().clone();
                 egui::ScrollArea::vertical().id_salt("gal").max_height(560.0).show(ui, |ui| {
                     for img in &list {
+                        let (img, here) = app.share.shown(app.db.in_network(), img);
+                        let img = &img;
                         let sel = app.img.selected == Some(img.id);
                         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 86.0), Sense::click());
                         let p = ui.painter().clone();
@@ -1078,7 +1098,18 @@ pub fn patient_tab(app: &mut App, ui: &mut Ui, pid: u32) {
                             let r = Rect::from_center_size(th.center(), vec2(size[0] as f32 * k, size[1] as f32 * k));
                             p.image(tid, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                         } else {
-                            p.text(th.center(), Align2::CENTER_CENTER, if file_kind(&img.path) == "3d" { "3D" } else { "DICOM" }, sbf(14.0), Color32::from_rgb(140, 200, 255));
+                            let kind = file_kind(img);
+                            // las planas se traen al verlas en la lista; los estudios grandes, al abrirlos
+                            if !here && kind == "img" && app.remote.is_some() && ui.is_rect_visible(rect) {
+                                app.share.want(img, false);
+                            }
+                            let text = match kind {
+                                "3d" => "3D",
+                                "dicom" => "DICOM",
+                                _ if matches!(app.share.bringing(img), Some(crate::reparto::Bringing::Waiting | crate::reparto::Bringing::Going(_))) => "…",
+                                _ => "No está aquí",
+                            };
+                            p.text(th.center(), Align2::CENTER_CENTER, text, sbf(14.0), Color32::from_rgb(140, 200, 255));
                         }
                         let teeth: Vec<String> = img.teeth.iter().map(|t| t.to_string()).collect();
                         p.text(rect.min + vec2(118.0, 12.0), Align2::LEFT_TOP, img.kind.short(), sbf(14.5), TEXT);
@@ -1113,8 +1144,32 @@ fn kind_icon(k: ImageKind) -> &'static str {
     }
 }
 
+/// En el lienzo de una imagen que no está en este ordenador: cómo va o por qué.
+fn missing(app: &mut App, ui: &mut Ui, img: &PatientImage, rect: Rect) {
+    use crate::reparto::Bringing;
+    let state = app.share.bringing(img).cloned();
+    let can = app.remote.is_some() && !img.sha.is_empty();
+    if can && state.is_none() && file_kind(img) == "img" {
+        app.share.want(img, false);
+    }
+    let text = crate::reparto::why_missing(app, img);
+    let p = ui.painter().with_clip_rect(rect);
+    let g = p.layout(text, sbf(15.0), Color32::from_rgb(170, 200, 240), (rect.width() - 60.0).max(120.0));
+    p.galley(pos2(rect.center().x - g.size().x / 2.0, rect.center().y - 20.0 - g.size().y), g, Color32::WHITE);
+    let label = match state {
+        None => "Traer el estudio del servidor",
+        Some(Bringing::Failed(_)) => "Volver a intentarlo",
+        _ => return,
+    };
+    if can && ui.put(Rect::from_center_size(rect.center() + vec2(0.0, 14.0), vec2(250.0, 36.0)), egui::Button::new(label)).clicked() {
+        app.share.want(img, true);
+    }
+}
+
 fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
     let Some(img) = app.db.images.iter().find(|i| i.id == id).cloned() else { return };
+    let record = img.clone();
+    let (img, here) = app.share.shown(app.db.in_network(), &img);
     if let Some(other) = app.img.compare.filter(|o| *o != id && app.db.images.iter().any(|i| i.id == *o && i.patient_id == img.patient_id)) {
         crate::screens::visor3d::compare(app, ui, id, other);
         return;
@@ -1125,7 +1180,7 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
     card(ui, |ui| {
         ui.set_width(vw - 40.0);
         // con poco sitio, los botones van debajo del título
-        let tight = vw < 700.0;
+        let tight = vw < 800.0;
         let head = |ui: &mut Ui| {
             ui.label(RichText::new(img.kind.label()).family(sb()).size(17.0));
             pill(ui, &fmt_date(img.date), INFO);
@@ -1148,8 +1203,7 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
                 }
                 ui.toggle_value(&mut app.img.adjust.invert, "Negativo");
                 // comparar con otra imagen plana del mismo paciente
-                let others: Vec<(u32, String)> =
-                    app.db.images.iter().filter(|o| o.patient_id == img.patient_id && o.id != img.id && (o.demo || file_kind(&o.path) == "img")).map(|o| (o.id, format!("{} · {}", fmt_date(o.date), o.kind.label()))).collect();
+                let others: Vec<(u32, String)> = app.db.images.iter().filter(|o| o.patient_id == img.patient_id && o.id != img.id && (o.demo || file_kind(o) == "img")).map(|o| (o.id, format!("{} · {}", fmt_date(o.date), o.kind.label()))).collect();
                 if !in_viewer && !others.is_empty() {
                     crate::theme::combo("img_compare").width(220.0).selected_text("Comparar con…").show_ui(ui, |ui| {
                         for (oid, label) in others {
@@ -1191,7 +1245,9 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
         app.img.pan = egui::Vec2::ZERO;
     }
     let ctx = ui.ctx().clone();
-    if in_viewer {
+    if !here {
+        missing(app, ui, &img, rect);
+    } else if in_viewer {
         let name = app.db.patient_name(img.patient_id);
         crate::screens::visor3d::show(&mut app.img.v3d, ui, &img, rect, &name);
         ui.add_space(6.0);
@@ -1207,14 +1263,11 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
                 }
             }
             None => {
-                let txt = match file_kind(&img.path) {
+                let txt = match file_kind(&img) {
                     "3d" => "Modelo 3D (STL): ábralo con el programa del escáner",
                     _ => "Estudio DICOM / TAC: ábralo con el visor 3D",
                 };
-                p.text(rect.center() - vec2(0.0, 16.0), Align2::CENTER_CENTER, txt, sbf(16.0), Color32::from_rgb(170, 200, 240));
-                if !img.path.is_empty() && !Path::new(&img.path).exists() {
-                    p.text(rect.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, "(el fichero ya no existe en esta ruta)", FontId::proportional(13.0), Color32::from_rgb(230, 120, 120));
-                }
+                p.text(rect.center(), Align2::CENTER_CENTER, txt, sbf(16.0), Color32::from_rgb(170, 200, 240));
             }
         }
     }
@@ -1253,7 +1306,7 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
                 if danger(ui, "Quitar").clicked() {
                     delete = true;
                 }
-                if (matches!(m.kind, ImageKind::Tac | ImageKind::Escaneo3D) || file_kind(&m.path) != "img") && ui.button("Abrir en visor 3D").clicked() {
+                if (matches!(m.kind, ImageKind::Tac | ImageKind::Escaneo3D) || file_kind(m) != "img") && ui.button("Abrir en visor 3D").clicked() {
                     open_with = Some(m.kind);
                 }
             });
@@ -1263,12 +1316,15 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
             app.changed();
         }
         if delete {
+            // en red, en esa ruta puede haber aquí otra imagen: esa no se toca
+            let img = &record;
+            let theirs = in_network(app) && !same_file(img, &img.path, true);
             let (path, pid) = (PathBuf::from(&img.path), img.patient_id);
             app.db.images.retain(|i| i.id != id);
             app.img.selected = None;
             app.changed();
             // si la tiene también otra ficha, el fichero se queda donde está
-            let used = app.db.images.iter().any(|i| i.path == img.path);
+            let used = theirs || app.db.images.iter().any(|i| i.path == img.path);
             let aside = if used || img.path.is_empty() { Ok(false) } else { crate::elegir::set_aside(&path, &app.db.patient_image_dir(pid)) };
             if aside != Ok(true) && !used && !img.path.is_empty() {
                 remember_removed(app, path);
@@ -1285,11 +1341,46 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
     // análisis con inteligencia artificial
     if let Some(cur) = app.db.images.iter().find(|i| i.id == id).cloned() {
         ui.add_space(8.0);
+        let cur = app.share.shown(app.db.in_network(), &cur).0;
         crate::screens::ia::image_panel(app, ui, &cur);
     }
 }
 
 // ───────────────────────────── pantalla de enlaces ─────────────────────────────
+
+/// En red: cómo van las imágenes que se mandan a los demás ordenadores.
+fn share_card(app: &mut App, ui: &mut Ui) {
+    if !in_network(app) {
+        return;
+    }
+    let old = app.db.images.iter().filter(|i| !i.demo && i.sha.is_empty() && !i.path.is_empty()).count();
+    if old == 0 && app.share.progress.is_none() && app.share.problem.is_none() {
+        return;
+    }
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if let Some((n, of)) = app.share.progress {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(format!("Mandando las imágenes de este ordenador a los demás: {n} de {of}")).color(MUTED()));
+            });
+        }
+        if let Some(p) = &app.share.problem {
+            ui.label(RichText::new(format!("⚠ No se han podido mandar todas las imágenes de este ordenador: {p} Se volverá a intentar.")).color(WARN));
+        }
+        if old > 0 {
+            ui.horizontal_wrapped(|ui| {
+                muted(ui, format!("{old} imágenes se añadieron antes de que se compartieran solas y pueden verse solo en un ordenador. Pulse este botón en el ordenador en el que se añadieron."));
+                if app.share.sharing_old() {
+                    ui.spinner();
+                } else if ui.button("Compartir las imágenes de este ordenador").clicked() {
+                    crate::reparto::share_old(app);
+                }
+            });
+        }
+    });
+    ui.add_space(10.0);
+}
 
 pub fn screen(app: &mut App, ui: &mut Ui) {
     title(ui, "Imágenes y enlaces", "Conexión con los equipos de radiología, TAC, cámaras y escáneres");
@@ -1308,6 +1399,7 @@ pub fn screen(app: &mut App, ui: &mut Ui) {
         kpi(ui, w, "Enlaces activos", &active.to_string(), &format!("de {} configurados", app.db.connectors.len()), OK);
     });
     ui.add_space(10.0);
+    share_card(app, ui);
     inbox_card(app, ui, None);
     let avail = ui.available_width().min(ui.clip_rect().max.x - ui.cursor().min.x - 6.0);
     ui.horizontal_top(|ui| {

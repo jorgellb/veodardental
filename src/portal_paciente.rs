@@ -244,7 +244,7 @@ impl Session {
 
 // ───────────────────────────── las páginas ─────────────────────────────
 
-const STYLE: &str = "body{margin:0;font-family:system-ui,Arial,sans-serif;color:#1e293b;background:#f4f7fb}.wrap{max-width:640px;margin:0 auto;padding:24px 16px}.card{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:18px;margin-bottom:12px}h1{font-size:21px}h2{font-size:17px;margin:0 0 8px}input{width:100%;border:1px solid #cbd5e1;border-radius:12px;padding:11px;font-size:16px;margin:4px 0 10px}button{width:100%;background:#0d9488;border:0;color:#fff;border-radius:14px;padding:13px;font-size:16px;font-weight:600}.mu{color:#64748b}.err{color:#dc2626}a{color:#0d9488}li{margin:4px 0}";
+pub const STYLE: &str = "body{margin:0;font-family:system-ui,Arial,sans-serif;color:#1e293b;background:#f4f7fb}.wrap{max-width:640px;margin:0 auto;padding:24px 16px}.card{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:18px;margin-bottom:12px}h1{font-size:21px}h2{font-size:17px;margin:0 0 8px}input{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:12px;padding:11px;font-size:16px;margin:4px 0 10px}button{width:100%;background:#0d9488;border:0;color:#fff;border-radius:14px;padding:13px;font-size:16px;font-weight:600}.mu{color:#64748b}.err{color:#dc2626}a{color:#0d9488}li{margin:4px 0}";
 
 fn page(lang: Lang, clinic: &str, body: &str) -> String {
     let e = crate::booking::esc_html;

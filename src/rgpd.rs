@@ -220,7 +220,8 @@ pub fn export_zip(db: &Db, pid: u32, dest: &Path, who: &str) -> Result<usize, St
     let mut files: Vec<(String, Vec<u8>)> = vec![("datos.json".into(), data.into_bytes()), ("datos_adicionales.json".into(), serde_json::to_vec_pretty(&extra).map_err(|e| e.to_string())?)];
     let mut missing = vec![];
     for (i, img) in db.images.iter().filter(|i| i.patient_id == pid && !i.demo).enumerate() {
-        let p = Path::new(&img.path);
+        let here = db.on_disk(img);
+        let p = Path::new(&here.path);
         match std::fs::read(p) {
             Ok(b) if exportable(p) => files.push((format!("ficheros/{:03}_{}", i + 1, crate::record::safe_name(&p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())), b)),
             _ => missing.push(img.path.clone()),
@@ -232,7 +233,7 @@ pub fn export_zip(db: &Db, pid: u32, dest: &Path, who: &str) -> Result<usize, St
         manifest += &format!("{n}\t{}\t{}\n", sha(b), b.len());
     }
     if !missing.is_empty() {
-        manifest += &format!("\nFicheros que no están en este ordenador (solo su ruta, en datos.json): {}\n", missing.len());
+        manifest += &format!("\nFicheros que no están en este ordenador (solo su ruta, en datos.json; ábralos antes en la ficha del paciente y repita la exportación): {}\n", missing.len());
     }
     let mut buf = std::io::Cursor::new(Vec::new());
     {
@@ -342,6 +343,7 @@ mod tests {
             source: String::new(),
             notes: String::new(),
             demo: false,
+            sha: String::new(),
         });
         // una «imagen» que apunta a otro fichero del ordenador no sale en el ZIP
         let key = dir.join("clave_privada.pem");
@@ -357,6 +359,7 @@ mod tests {
             source: String::new(),
             notes: String::new(),
             demo: false,
+            sha: String::new(),
         });
         #[cfg(unix)]
         {
@@ -373,6 +376,7 @@ mod tests {
                 source: String::new(),
                 notes: String::new(),
                 demo: false,
+                sha: String::new(),
             });
         }
         let out = dir.join("export.zip");

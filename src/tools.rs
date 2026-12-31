@@ -218,6 +218,9 @@ pub struct BackupStatus {
     /// Si la última segunda copia (el disco USB, la nube) falló, por qué.
     #[serde(rename = "segunda", default)]
     pub second_error: Option<String>,
+    /// Si la última copia de las imágenes falló, por qué.
+    #[serde(rename = "imagenes", default)]
+    pub images_error: Option<String>,
 }
 
 impl BackupStatus {
@@ -228,10 +231,12 @@ impl BackupStatus {
 
     /// Apunta cómo ha ido una copia.
     pub fn record(&mut self, r: &Result<PathBuf, String>, when: NaiveDateTime) {
+        // (la de las imágenes va aparte)
+        let images_error = self.images_error.take();
         match r {
-            Ok(_) => *self = BackupStatus { last_ok: Some(when), ..Default::default() },
-            Err(e) if e.starts_with(ONLY_SECOND_FAILED) => *self = BackupStatus { last_ok: Some(when), error: None, second_error: Some(e.clone()) },
-            Err(e) => self.error = Some(e.clone()),
+            Ok(_) => *self = BackupStatus { last_ok: Some(when), images_error, ..Default::default() },
+            Err(e) if e.starts_with(ONLY_SECOND_FAILED) => *self = BackupStatus { last_ok: Some(when), error: None, second_error: Some(e.clone()), images_error },
+            Err(e) => (self.error, self.images_error) = (Some(e.clone()), images_error),
         }
     }
 
@@ -254,7 +259,7 @@ impl BackupStatus {
             None => Some("No hay ninguna copia de seguridad de los datos.".into()),
             // se hace cada día que se trabaja: tres días sin copia (más que un fin de semana) es raro
             Some(t) if (now - t).num_days() > 3 => Some(format!("Hace {} días que no se hace copia de seguridad.{last}", (now - t).num_days())),
-            _ => None,
+            _ => self.images_error.clone(),
         }
     }
 }

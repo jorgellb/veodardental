@@ -39,7 +39,7 @@ pub struct BookingUi {
     pub check_result: Option<Result<String, String>>,
 }
 
-fn me() -> String {
+pub fn me() -> String {
     crate::shared::machine_name()
 }
 
@@ -1126,6 +1126,12 @@ fn link_action(app: &mut App, appt: u32, action: ApptAction, holds: &mut Vec<Bus
                 app.notify(format!("{who} pide por internet cambiar su cita del {when} al {new}."));
             }
         }
+        ApptAction::Arrive => {
+            if app.db.portal_arrive(appt) {
+                app.changed();
+                app.notify(format!("{who} ha llegado (cita de las {}).", a.start.format("%H:%M")));
+            }
+        }
         ApptAction::Health(form) => {
             if app.db.portal_health(appt, form) {
                 app.changed();
@@ -1262,6 +1268,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     let stats = app.booking.server.as_ref().map(|s| s.shared.lock().map(|g| (g.received, g.refused)).unwrap_or_default());
     let docs: Vec<(u32, String, String)> = app.db.collaborators.iter().filter(|d| d.active).map(|d| (d.id, d.alias.clone(), d.specialty.clone())).collect();
     let mut poster = false;
+    let mut arrival_poster = false;
     let mut open_page = false;
     let mut goto_mail = false;
     ui.columns(2, |cols| {
@@ -1424,6 +1431,33 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                 ui.label(RichText::new("Falta la dirección para los pacientes (https): sin ella el enlace sólo abre en este ordenador.").size(12.0).color(WARN));
             }
         });
+        cols[0].add_space(8.0);
+        card(&mut cols[0], |ui| {
+            ui.set_width(ui.available_width());
+            let c = &mut app.db.booking;
+            section(ui, "Llegada con el móvil");
+            muted(ui, "El paciente lee un código QR en el mostrador, escribe su móvil y su fecha de nacimiento, y su cita pasa sola a la sala de espera. En «Mi cita» le basta con pulsar «He llegado». La página no dice a nadie si una persona tiene cita.");
+            ui.add_space(4.0);
+            ui.checkbox(&mut c.arrival, "Avisar de la llegada con el móvil");
+            if c.arrival && c.arrival_code.is_empty() {
+                c.arrival_code = crate::portal::new_token();
+            }
+            if c.arrival {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Cartel de la llegada").on_hover_text("Cartel con el código QR para imprimir y poner en el mostrador").clicked() {
+                        arrival_poster = true;
+                    }
+                    if ui.button("Cambiar el código").on_hover_text("El cartel que haya puesto dejará de valer: imprima otro").clicked() {
+                        c.arrival_code = crate::portal::new_token();
+                    }
+                });
+                if !c.enabled {
+                    ui.label(RichText::new("Falta «Permitir pedir cita por internet»: sin esa página, el código no abre nada.").size(12.0).color(WARN));
+                } else if c.public_url.trim().is_empty() {
+                    ui.label(RichText::new("Falta la dirección para los pacientes (https): sin ella el código no abre en su móvil.").size(12.0).color(WARN));
+                }
+            }
+        });
         // ── motivos ──
         card(&mut cols[1], |ui| {
             ui.set_width(ui.available_width());
@@ -1562,6 +1596,12 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             app.warn(e);
         }
     }
+    if arrival_poster {
+        let html = arrival_poster_html(&app.db, &format!("{}/llegada/{}", patient_url(app).trim_end_matches('/'), app.db.booking.arrival_code));
+        if let Err(e) = crate::screens::centros::open_html(ui.ctx(), "cartel_llegada.html", html) {
+            app.warn(e);
+        }
+    }
     if serde_json::to_string(&app.db.booking).unwrap_or_default() != before {
         app.changed();
     }
@@ -1569,18 +1609,27 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
 
 /// Cartel para la sala de espera o el mostrador con el código QR de la página.
 pub fn poster_html(db: &Db, url: &str) -> String {
+    qr_poster(db, url, "Pida su cita por internet", "Escanee el código con la cámara del móvil, elija el día y la hora, y listo.", url)
+}
+
+/// Cartel del mostrador para avisar de la llegada.
+pub fn arrival_poster_html(db: &Db, url: &str) -> String {
+    qr_poster(db, url, "¿Tiene cita? Avise de que ha llegado", "Escanee el código con la cámara del móvil y escriba su móvil y su fecha de nacimiento.", "Si lo prefiere, avise en el mostrador.")
+}
+
+fn qr_poster(db: &Db, url: &str, title: &str, how: &str, foot: &str) -> String {
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     format!(
-        "<!doctype html><html lang='es'><head><meta charset='utf-8'><title>Pida su cita por internet</title><style>
+        "<!doctype html><html lang='es'><head><meta charset='utf-8'><title>{title}</title><style>
 body{{font-family:Inter,Segoe UI,Arial,sans-serif;color:#0b1324;margin:0;display:flex;justify-content:center}}
 .p{{width:180mm;margin:20mm auto;text-align:center;border:2px solid #0d9488;border-radius:14mm;padding:16mm 12mm}}
 h1{{font-size:34pt;margin:0 0 4mm;letter-spacing:-.5pt}} .s{{font-size:15pt;color:#475569;margin-bottom:10mm}}
 .q{{display:inline-block;padding:6mm;border-radius:8mm;background:#f0fdfa}} .u{{font-size:13pt;color:#0f766e;margin-top:6mm;word-break:break-all}}
 .c{{margin-top:10mm;font-size:13pt;color:#334155}} @media print{{.p{{margin:10mm auto}}}}
-</style></head><body><div class='p'><h1>Pida su cita por internet</h1><div class='s'>Escanee el código con la cámara del móvil, elija el día y la hora, y listo.</div>
+</style></head><body><div class='p'><h1>{title}</h1><div class='s'>{how}</div>
 <div class='q'>{}</div><div class='u'>{}</div><div class='c'><b>{}</b><br>{} · {}</div></div></body></html>",
         crate::verifactu::qr_svg(url, 80.0),
-        esc(url),
+        esc(foot),
         esc(&db.config.name),
         esc(&db.config.address),
         esc(&db.config.phone)

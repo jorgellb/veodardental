@@ -20,7 +20,18 @@ Entonces enseña datos de ejemplo y no guarda nada, para no escribir encima de l
 2. Si el fichero está dañado o falta, restaure la última copia como se explica arriba. Para entrar, los usuarios de ejemplo tienen la contraseña 0000. Los ficheros que no se abren se apartan en su misma carpeta, con «apartado» en el nombre y sin borrarlos: guárdelos hasta que soporte los vea.
 
 ## Las radiografías, las fotos y los ficheros adjuntos
-Las copias llevan todos los datos, pero no esos ficheros: están en la carpeta que abre «Abrir la carpeta de imágenes», en Configuración › «Copias de seguridad», y hay que copiarla aparte. Para recuperarlos en otro ordenador, restaure la copia de los datos y ponga esa carpeta en el mismo sitio.
+Se copian aparte de los datos, una vez al día y solo lo nuevo:
+- **En este ordenador**, en la carpeta «imagenes_copia» de las copias. No ocupan más sitio y protegen de borrarlas por error, no de que se estropee el disco. Las que se abrieron desde otro disco no entran en esta: solo van en la segunda copia, y la pantalla dice cuántas son.
+- **En la segunda copia**, siempre cifradas con la contraseña de las copias. **Sin esa contraseña no se mandan**: el programa lo avisa en Configuración › «Copias de seguridad».
+
+Para recuperarlas, también en otro ordenador:
+1. Restaure antes la copia de los datos.
+2. En Configuración › «Copias de seguridad», elija la carpeta de las copias en «Recuperar las imágenes de esta carpeta de copias» y pulse «Recuperar las imágenes que faltan». Si pide la contraseña, es la de las copias; también vale el fichero de la clave de recuperación.
+3. Las que ya estén en el ordenador no se tocan.
+
+De esta copia no se borra nada solo. Si otra versión de una imagen ocupa su sitio, se guarda también la de antes. Pero si otro programa la cambia sin moverla de su sitio, la copia de este ordenador cambia con ella: la de antes queda solo en la segunda copia.
+
+Lo que se quitó de una ficha no vuelve a ella al recuperar: sigue en la carpeta de las quitadas de ese paciente.
 
 ## Comprobar que las copias sirven (cada mes)
 - «Ensayo de restauración de la última copia» abre la copia en una carpeta aparte y comprueba:

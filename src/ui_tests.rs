@@ -3888,7 +3888,7 @@ fn tablet_mode_has_touch_sized_controls_and_fits_1280() {
         let ctx = h.ctx.clone();
         let a = h.state_mut();
         a.user_id = a.db.users.iter().find(|u| u.name.starts_with("Dir")).map(|u| u.id);
-        a.set_display(&ctx, crate::theme::Display { tablet: true, high_contrast: false });
+        a.set_display(&ctx, crate::theme::Display { tablet: true, ..Default::default() });
     }
     for _ in 0..3 {
         h.step();
@@ -3919,7 +3919,7 @@ fn tablet_mode_has_touch_sized_controls_and_fits_1280() {
     assert!(problems.is_empty(), "en modo tableta se sale de la pantalla:\n{}", problems.join("\n"));
     // contraste alto: el texto secundario, más oscuro (y se deja como estaba)
     let ctx = h.ctx.clone();
-    h.state_mut().set_display(&ctx, crate::theme::Display { tablet: false, high_contrast: true });
+    h.state_mut().set_display(&ctx, crate::theme::Display { high_contrast: true, ..Default::default() });
     assert_eq!(crate::theme::MUTED(), crate::theme::palette(true).muted);
     h.state_mut().set_display(&ctx, crate::theme::Display::default());
     assert_eq!(crate::theme::MUTED(), crate::theme::palette(false).muted);

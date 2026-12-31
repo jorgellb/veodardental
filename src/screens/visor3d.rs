@@ -53,11 +53,11 @@ impl Default for V3d {
     }
 }
 
-fn is_3d(path: &str) -> Option<bool> {
-    let l = path.to_lowercase();
+fn is_3d(img: &PatientImage) -> Option<bool> {
+    let l = img.path.to_lowercase();
     if l.ends_with(".stl") || l.ends_with(".ply") || l.ends_with(".obj") {
         Some(true)
-    } else if l.ends_with(".dcm") || l.ends_with(".dicom") || std::path::Path::new(path).is_dir() {
+    } else if l.ends_with(".dcm") || l.ends_with(".dicom") || img.sha.starts_with('s') || std::path::Path::new(&img.path).is_dir() {
         Some(false)
     } else {
         None
@@ -66,7 +66,7 @@ fn is_3d(path: &str) -> Option<bool> {
 
 /// ¿Se ve con este visor?
 pub fn handles(img: &PatientImage) -> bool {
-    !img.demo && is_3d(&img.path).is_some()
+    !img.demo && is_3d(img).is_some()
 }
 
 impl V3d {
@@ -81,7 +81,7 @@ impl V3d {
         }
         *self = V3d { for_image: Some(img.id), start: self.start.take(), ..Default::default() };
         let path = std::path::PathBuf::from(&img.path);
-        let mesh = is_3d(&img.path) == Some(true);
+        let mesh = is_3d(img) == Some(true);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let out = if mesh { crate::stl::read(&path).map(|m| Loaded::Mesh(Arc::new(m))) } else { crate::dicom::read_series(&path).map(|d| Loaded::Dicom(Arc::new(d))) };
@@ -330,6 +330,11 @@ pub fn compare(app: &mut crate::app::App, ui: &mut Ui, a: u32, b: u32) {
     let h = (ui.available_height() - 40.0).clamp(300.0, 560.0);
     ui.horizontal_top(|ui| {
         for (label, img) in [("Antes", &old), ("Después", &new)] {
+            let (img, here) = app.share.shown(app.db.in_network(), img);
+            let img = &img;
+            if !here && app.remote.is_some() {
+                app.share.want(img, false);
+            }
             ui.vertical(|ui| {
                 ui.set_width(w);
                 let teeth = if img.teeth.is_empty() { String::new() } else { format!(" · piezas {}", img.teeth.iter().map(|t| t.to_string()).collect::<Vec<_>>().join("-")) };
@@ -345,7 +350,8 @@ pub fn compare(app: &mut crate::app::App, ui: &mut Ui, a: u32, b: u32) {
                         p.image(tid, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                     }
                     None => {
-                        p.text(rect.center(), Align2::CENTER_CENTER, "Esta imagen no se puede mostrar aquí", sbf(14.0), Color32::from_rgb(170, 200, 240));
+                        let why = if here { "Esta imagen no se puede mostrar aquí".to_string() } else { crate::reparto::why_missing(app, img) };
+                        p.text(rect.center(), Align2::CENTER_CENTER, why, sbf(14.0), Color32::from_rgb(170, 200, 240));
                     }
                 }
             });
@@ -380,6 +386,7 @@ mod tests {
             source: "Importada".into(),
             notes: String::new(),
             demo: false,
+            sha: String::new(),
         };
         let mut v = V3d::default();
         let t = std::time::Instant::now();

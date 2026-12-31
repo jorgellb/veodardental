@@ -200,6 +200,8 @@ pub struct PubLink {
     pub health_needed: bool,
     pub health_sent: bool,
     pub change_pending: bool,
+    /// Ya está en la clínica.
+    pub arrived: bool,
     /// Documentos del paciente que esperan su firma: (código del enlace, título).
     pub docs: Vec<(String, String)>,
 }
@@ -242,6 +244,7 @@ pub fn publish_links(db: &Db, today: NaiveDate) -> HashMap<String, PubLink> {
                 health_needed: db.booking.ask_health && db.health_needed(a),
                 health_sent: l.health_at.is_some(),
                 change_pending: db.booking_requests.iter().any(|r| r.replaces == Some(a.id) && r.state == crate::booking::ReqState::Pendiente),
+                arrived: crate::llegada::is_here(a.state),
                 docs: if db.booking.docs { a.patient_id.map(|pid| db.docs_to_sign(pid)).unwrap_or_default() } else { vec![] },
             },
         );
@@ -261,6 +264,8 @@ pub fn link_json(p: &Published, l: &PubLink, now: NaiveDateTime) -> serde_json::
     } else {
         vec![]
     };
+    // con un rato de retraso aún se puede avisar de la llegada
+    let arrive = crate::llegada::can_arrive(p, l, now);
     serde_json::json!({
         "ok": true,
         "clinica": p.clinic, "direccion": p.address, "telefono": p.phone,
@@ -269,7 +274,9 @@ pub fn link_json(p: &Published, l: &PubLink, now: NaiveDateTime) -> serde_json::
         "etiqueta": crate::booking::day_label(l.date),
         "hora": l.start.format("%H:%M").to_string(),
         "minutos": l.minutes, "motivo": l.reason, "profesional": l.doctor_name,
-        "estado": if past && l.state != "anulada" { "pasada" } else { l.state },
+        "estado": if past && l.state != "anulada" && !arrive && !(l.arrived && l.date == now.date()) { "pasada" } else { l.state },
+        "puede_llegar": arrive,
+        "ha_llegado": l.arrived && l.date == now.date(),
         "puede_confirmar": !past && l.state == "planificada",
         "puede_cambiar": can_modify(p, l, now) && !l.change_pending,
         "cambio_pendiente": l.change_pending,

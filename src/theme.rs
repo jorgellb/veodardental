@@ -264,6 +264,52 @@ pub struct Display {
     pub tablet: bool,
     #[serde(default)]
     pub high_contrast: bool,
+    /// Tamaño de la letra (y de todo lo demás), en tanto por ciento; 0, el normal.
+    #[serde(default)]
+    pub zoom: u16,
+}
+
+/// Los tamaños de letra que se pueden elegir.
+pub const ZOOMS: [u16; 5] = [90, 100, 110, 125, 150];
+/// Lo mínimo para que quepan las pantallas; más grande no se pone la letra.
+pub const MIN_WINDOW: Vec2 = vec2(1100.0, 680.0);
+
+impl Display {
+    pub fn zoom(self) -> u16 {
+        if ZOOMS.contains(&self.zoom) { self.zoom } else { 100 }
+    }
+}
+
+/// ¿Cabe todo en una ventana de este tamaño con esta letra?
+pub fn fits(window: Vec2, zoom: u16) -> bool {
+    let z = zoom as f32 / 100.0;
+    zoom <= 100 || (window.x / z >= MIN_WINDOW.x && window.y / z >= MIN_WINDOW.y)
+}
+
+/// El tamaño siguiente (`step` 1), el anterior (-1) o el normal (0), de los que caben.
+pub fn next_zoom(now: u16, step: i32, window: Vec2) -> u16 {
+    match step {
+        1 => ZOOMS.into_iter().find(|z| *z > now && fits(window, *z)).unwrap_or(now),
+        -1 => ZOOMS.into_iter().rev().find(|z| *z < now).unwrap_or(now),
+        _ => 100,
+    }
+}
+
+/// La ventana, medida con la letra normal.
+pub fn window_size(ctx: &egui::Context) -> Vec2 {
+    ctx.content_rect().size() * ctx.zoom_factor()
+}
+
+/// Pone el tamaño de letra de este ordenador. Si la ventana se hace pequeña, el
+/// más grande que quepa, sin cambiar lo elegido.
+pub fn fit_zoom(ctx: &egui::Context, d: Display) {
+    // las teclas de egui no tienen límite ni se guardan: las lleva el programa
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    let window = window_size(ctx);
+    let z = ZOOMS.into_iter().rev().find(|z| *z <= d.zoom() && fits(window, *z)).unwrap_or(100) as f32 / 100.0;
+    if (ctx.zoom_factor() - z).abs() > 0.001 {
+        ctx.set_zoom_factor(z);
+    }
 }
 
 fn display_path() -> std::path::PathBuf {
@@ -997,5 +1043,39 @@ mod tests {
         }
         assert!(contrast_ratio(palette(false).muted, SIDEBAR) >= 4.5);
         assert!(contrast_ratio(HEADING, SIDEBAR) >= 7.0);
+    }
+
+    /// La letra solo crece hasta donde caben las pantallas, y un valor raro en el
+    /// fichero no la cambia.
+    #[test]
+    fn the_letters_grow_only_as_far_as_the_window_allows() {
+        let (laptop, desk) = (vec2(1366.0, 768.0), vec2(1920.0, 1040.0));
+        assert_eq!(next_zoom(100, 1, laptop), 110);
+        assert_eq!(next_zoom(110, 1, laptop), 110);
+        assert_eq!(next_zoom(110, 1, desk), 125);
+        assert_eq!(next_zoom(125, 1, desk), 150);
+        assert_eq!((next_zoom(100, -1, laptop), next_zoom(90, -1, laptop), next_zoom(150, 0, desk)), (90, 90, 100));
+        assert!(fits(vec2(900.0, 500.0), 100), "la normal, siempre");
+        assert_eq!((Display { zoom: 700, ..Default::default() }.zoom(), Display::default().zoom()), (100, 100));
+        let old: Display = serde_json::from_str(r#"{"tablet":true}"#).unwrap();
+        assert!(old.tablet && old.zoom() == 100);
+    }
+
+    /// Una ventana que se hace pequeña baja la letra, sin olvidar la elegida.
+    #[test]
+    fn a_smaller_window_uses_the_largest_letters_that_fit() {
+        let ctx = egui::Context::default();
+        let run = |w: f32, h: f32, z: u16| {
+            for _ in 0..3 {
+                let size = vec2(w, h) / ctx.zoom_factor();
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() }, |ui| fit_zoom(ui.ctx(), Display { zoom: z, ..Default::default() }));
+                out.textures_delta.clear();
+            }
+            (ctx.zoom_factor() * 100.0).round()
+        };
+        assert_eq!(run(1920.0, 1080.0, 150), 150.0);
+        assert_eq!(run(1366.0, 768.0, 150), 110.0);
+        assert_eq!(run(1920.0, 1080.0, 150), 150.0);
+        assert_eq!(run(1920.0, 1080.0, 90), 90.0);
     }
 }

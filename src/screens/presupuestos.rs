@@ -48,7 +48,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let rate = if acc + rej > 0 { acc as f32 / (acc + rej) as f32 * 100.0 } else { 0.0 };
     let pend_amount: f64 = pend.iter().map(|b| b.total()).sum();
     let expired = pend.iter().filter(|b| b.expires() < app.today).count();
-    title(ui, "Presupuestos", "Libro de presupuestos de la clínica");
+    let mut trash = false;
+    ui.horizontal(|ui| {
+        title(ui, "Presupuestos", "Libro de presupuestos de la clínica");
+        right_aligned(ui, |ui| trash = ui.button("🗑 Papelera").on_hover_text("Presupuestos borrados en los últimos 30 días, para recuperarlos").clicked());
+    });
     let w = kpi_w(ui, 4);
     ui.horizontal(|ui| {
         kpi(ui, w, "Pendientes de aceptar", &pend.len().to_string(), &format!("{} en juego", money(pend_amount)), WARN);
@@ -59,6 +63,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         ui.add_space(4.0);
         kpi(ui, w, "Caducados sin respuesta", &expired.to_string(), "conviene llamar", DANGER);
     });
+    if trash {
+        crate::screens::papelera::open(app);
+        return;
+    }
     ui.add_space(10.0);
     card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {

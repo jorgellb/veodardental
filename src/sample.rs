@@ -516,7 +516,7 @@ impl Db {
             (107, ImageKind::Periapical, 12, vec![21], "Radiovisiógrafo (RVG)", "Endodoncia 21"),
         ] {
             let id = db.new_id();
-            db.images.push(PatientImage { id, patient_id: pid, kind, date: past(ago), teeth, path: String::new(), source: src.into(), notes: notes.into(), demo: true });
+            db.images.push(PatientImage { id, patient_id: pid, kind, date: past(ago), teeth, path: String::new(), source: src.into(), notes: notes.into(), demo: true, sha: String::new() });
         }
         for c in db.connectors.iter_mut() {
             c.enabled = c.id <= 4;

@@ -218,6 +218,32 @@ pub const CATALOG: &[(&str, [&str; 4])] = &[
             "To sign in, enter your ID number (DNI/NIE) and your date of birth (if you sign in for a minor in your care, your ID number and the minor's date of birth).",
         ],
     ),
+    ("He llegado", ["Ja he arribat", "Iritsi naiz", "Xa cheguei", "I have arrived"]),
+    ("Móvil", ["Mòbil", "Mugikorra", "Móbil", "Mobile number"]),
+    ("Avisar de que he llegado", ["Avisar que he arribat", "Iritsi naizela jakinarazi", "Avisar de que cheguei", "Let the clinic know I am here"]),
+    (
+        "Escriba su móvil y su fecha de nacimiento (si viene con un menor, la fecha de nacimiento del menor).",
+        [
+            "Escriviu el vostre mòbil i la vostra data de naixement (si veniu amb un menor, la data de naixement del menor).",
+            "Idatzi zure mugikorra eta jaiotze-data (adingabe batekin bazatoz, adingabearen jaiotze-data).",
+            "Escriba o seu móbil e a súa data de nacemento (se vén cun menor, a data de nacemento do menor).",
+            "Enter your mobile number and your date of birth (if you are bringing a child, the child's date of birth).",
+        ],
+    ),
+    (
+        "Gracias. Si los datos son los de una cita de ahora, la clínica ya sabe que ha llegado: tome asiento y le llamaremos. Si tarda o ha escrito algo mal, avise en el mostrador.",
+        [
+            "Gràcies. Si les dades són les d'una cita d'ara, la clínica ja sap que heu arribat: seieu i us cridarem. Si triga o heu escrit res malament, aviseu al taulell.",
+            "Eskerrik asko. Datuak oraingo hitzordu batenak badira, klinikak badaki iritsi zarela: eseri eta deituko dizugu. Berandutzen bada edo zerbait gaizki idatzi baduzu, esan mostradorean.",
+            "Grazas. Se os datos son os dunha cita de agora, a clínica xa sabe que chegou: tome asento e chamarémoslle. Se tarda ou escribiu algo mal, avise no mostrador.",
+            "Thank you. If the details match an appointment around now, the clinic knows you are here: please take a seat and we will call you. If it takes long or you mistyped something, please tell the front desk.",
+        ],
+    ),
+    ("El móvil o la fecha no parecen correctos.", ["El mòbil o la data no semblen correctes.", "Mugikorra edo data ez dirudite zuzenak.", "O móbil ou a data non parecen correctos.", "The mobile number or the date does not look right."]),
+    (
+        "Demasiados intentos. Avise en el mostrador, por favor.",
+        ["Massa intents. Aviseu al taulell, si us plau.", "Saiakera gehiegi. Esan mostradorean, mesedez.", "Demasiados intentos. Avise no mostrador, por favor.", "Too many attempts. Please tell the front desk."],
+    ),
     ("DNI/NIE", ["DNI/NIE", "NAN/AIZ", "DNI/NIE", "ID number (DNI/NIE)"]),
     ("Fecha de nacimiento (dd/mm/aaaa)", ["Data de naixement (dd/mm/aaaa)", "Jaiotze-data (ee/hh/uuuu)", "Data de nacemento (dd/mm/aaaa)", "Date of birth (dd/mm/yyyy)"]),
     ("Entrar", ["Entrar", "Sartu", "Entrar", "Sign in"]),

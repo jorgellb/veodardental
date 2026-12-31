@@ -41,12 +41,14 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
   - [ ] «Guardar la clave de recuperación» en otro sitio, nunca junto a las copias (el programa no lo deja).
   - [ ] «Hacer copia ahora».
   - [ ] «Ensayo de restauración de la última copia»: todas las comprobaciones en verde.
-  - [ ] **Las copias no llevan las radiografías, las fotos ni los ficheros adjuntos.** Están en la carpeta que abre «Abrir la carpeta de imágenes»: póngala también en la copia de su sistema (o cópiela al disco USB) y compruébelo cada mes. Sale sin cifrar: use un disco cifrado.
+  - [ ] **Las radiografías, las fotos y los demás ficheros** se copian solos cada día, pero a la segunda copia solo van si hay contraseña de las copias. Compruebe que la línea de las imágenes está en verde.
+  - [ ] Con varios ordenadores, en los que ya tenían imágenes de antes, pulse una vez «Compartir las imágenes de este ordenador», en «Imágenes y enlaces»: así se ven en todos y entran en la copia del servidor.
 
 ## 4. Datos de la clínica
 - [ ] **Antes de meter nada suyo**, en «Puesta en marcha», «Empezar con la clínica vacía…» quita los pacientes y los datos de ejemplo. Quita **todos** los pacientes: no lo pulse después de importar o de empezar a trabajar.
 - [ ] Siga la lista de «Puesta en marcha»: datos de la clínica, profesionales, gabinetes, tarifas, facturación y comunicaciones.
 - [ ] En «Datos de la clínica», ponga el logo (sale en lo que se imprime) y quite del menú lo que no se use.
+- [ ] Si quiere que los pacientes avisen de que han llegado, marque «Avisar de la llegada con el móvil» en «Cita online» e imprima el «Cartel de la llegada». Necesita la página publicada en internet.
 - [ ] Si quiere saber cuándo hay otra versión, marque «Avisar cuando haya una versión nueva» en la ayuda, en «Acerca de». Pregunta una vez al día a la página donde se publica el programa, sin enviar datos de la clínica, y no instala nada solo.
 - [ ] Si viene de otro programa, en Configuración › «Importar datos»:
   1. «Migración completa desde otro programa».

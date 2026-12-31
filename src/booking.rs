@@ -106,6 +106,12 @@ pub struct BookingConfig {
     pub offer_max: u32,
     /// No ofrecer huecos con menos de estas horas por delante.
     pub offer_min_hours: u32,
+    /// El paciente avisa con el móvil de que ha llegado (ver `llegada`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub arrival: bool,
+    /// Código del cartel de la llegada: cambiándolo, el anterior deja de valer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub arrival_code: String,
 }
 
 impl Default for BookingConfig {
@@ -138,6 +144,8 @@ impl Default for BookingConfig {
             offer_slots: true,
             offer_max: 5,
             offer_min_hours: 3,
+            arrival: false,
+            arrival_code: String::new(),
         }
     }
 }
@@ -274,6 +282,9 @@ pub struct Published {
     pub portal: HashMap<String, crate::portal_paciente::PubPortal>,
     /// Dirección pública de la página (para que Redsys avise y devuelva al paciente).
     pub public_url: String,
+    /// Código del cartel de la llegada, si está activada, y las citas de hoy.
+    pub arrival_code: Option<String>,
+    pub arrivals: Vec<crate::llegada::PubArrival>,
 }
 
 /// Profesionales que se ofrecen en la página.
@@ -327,6 +338,8 @@ pub fn publish(db: &Db, today: NaiveDate) -> Published {
         surveys: crate::encuestas::publish_surveys(db, today.and_time(chrono::Local::now().naive_local().time())),
         portal: crate::portal_paciente::publish_portal(db, today),
         public_url: c.public_url.trim().trim_end_matches('/').to_string(),
+        arrival_code: Some(c.arrival_code.clone()).filter(|x| c.arrival && !x.is_empty()),
+        arrivals: crate::llegada::publish_arrivals(db, today),
     }
 }
 
@@ -593,6 +606,8 @@ pub enum ApptAction {
     /// Pide cambiarla a otra hora (una solicitud con `replaces`).
     Change(Incoming),
     Health(crate::health::HealthForm),
+    /// Ya está en la clínica.
+    Arrive,
 }
 
 /// Lo que llega de la página al programa.
@@ -908,7 +923,7 @@ fn portal(mut req: tiny_http::Request, sh: &Mutex<Shared>, tx: &Sender<WebEvent>
             drop(g);
             json(req, 200, v);
         }
-        (tiny_http::Method::Post, act @ ("confirmar" | "anular" | "cambiar" | "salud")) => {
+        (tiny_http::Method::Post, act @ ("confirmar" | "anular" | "cambiar" | "salud" | "llegada")) => {
             if too_many(&mut g, &format!("act:{token}"), 20, 3600) {
                 drop(g);
                 return fail(req, 429, "Demasiados intentos. Llame a la clínica, por favor.");
@@ -932,6 +947,14 @@ fn portal(mut req: tiny_http::Request, sh: &Mutex<Shared>, tx: &Sender<WebEvent>
                         l.state = "confirmada";
                     }
                     ApptAction::Confirm
+                }
+                "llegada" => {
+                    if !crate::llegada::can_arrive(p, &link, now) {
+                        drop(g);
+                        return fail(req, 409, if link.arrived { "La clínica ya sabe que ha llegado. Tome asiento: le llamaremos." } else { "Ahora no se puede avisar desde aquí. Avise en el mostrador, por favor." });
+                    }
+                    mark_arrived(&mut g.published, link.appt);
+                    ApptAction::Arrive
                 }
                 "anular" => {
                     if !can_modify(p, &link, now) {
@@ -1026,6 +1049,7 @@ fn portal(mut req: tiny_http::Request, sh: &Mutex<Shared>, tx: &Sender<WebEvent>
                 ApptAction::Cancel(_) => "Su cita ha quedado anulada. Si quiere otra, puede pedirla cuando quiera.".into(),
                 ApptAction::Change(_) if auto => "Su cita se ha cambiado a la nueva hora.".into(),
                 ApptAction::Change(_) => "Hemos recibido su petición de cambio. Le confirmaremos la nueva hora lo antes posible; mientras tanto, su cita sigue como estaba.".into(),
+                ApptAction::Arrive => format!("¡Gracias, {}! La clínica ya sabe que ha llegado. Tome asiento: le llamaremos.", link.first_name),
                 ApptAction::Health(_) => "¡Gracias! Hemos recibido su cuestionario. Lo revisaremos con usted en la consulta.".into(),
             };
             if tx.send(WebEvent::Appt { appt: link.appt, action: event }).is_err() {
@@ -1045,6 +1069,70 @@ fn portal(mut req: tiny_http::Request, sh: &Mutex<Shared>, tx: &Sender<WebEvent>
 #[serde(default)]
 struct TextBody {
     texto: String,
+}
+
+/// Se sabe ya, sin esperar a que el programa vuelva a publicar la agenda.
+fn mark_arrived(p: &mut Published, appt: u32) {
+    p.arrivals.iter_mut().filter(|a| a.appt == appt).for_each(|a| a.arrived = true);
+    p.links.values_mut().filter(|l| l.appt == appt).for_each(|l| l.arrived = true);
+}
+
+/// Llegada con el código QR del mostrador (ver `llegada`): `GET /llegada/{código}` y
+/// `POST /api/llegada/{código}` (`movil`, `nacimiento`).
+#[allow(clippy::too_many_arguments)]
+fn arrival_portal(mut req: tiny_http::Request, sh: &Mutex<Shared>, tx: &Sender<WebEvent>, wake: &dyn Fn(), ip: &str, now: NaiveDateTime, path: &str) {
+    use crate::llegada::{DONE, TOO_MANY, WRONG, arriving, page, typed};
+    let lock = || sh.lock().unwrap_or_else(|e| e.into_inner());
+    let lang = page_lang(&req, Default::default());
+    let code = path.trim_start_matches("/api").trim_start_matches("/llegada/").to_string();
+    let mut g = lock();
+    if !g.published.accepting || !g.published.arrival_code.as_ref().is_some_and(|c| crate::users::ct_eq(c.as_bytes(), code.as_bytes())) {
+        let blocked = too_many(&mut g, &format!("bad:{ip}"), 20, 3600);
+        g.refused += 1;
+        drop(g);
+        return respond(req, if blocked { 429 } else { 404 }, "text/plain; charset=utf-8", "Este código ya no vale. Avise en el mostrador, por favor.".into());
+    }
+    let clinic = g.published.clinic.clone();
+    let html = |req: tiny_http::Request, status: u16, answer| respond(req, status, "text/html; charset=utf-8", page(lang, &clinic, &code, answer));
+    match (req.method().clone(), path.starts_with("/api/")) {
+        (tiny_http::Method::Get, false) => {
+            drop(g);
+            html(req, 200, None)
+        }
+        (tiny_http::Method::Post, true) => {
+            // con el wifi de la clínica, todos llegan desde la misma dirección
+            let many = too_many(&mut g, &format!("arrip:{ip}"), 120, 3600);
+            drop(g);
+            if many {
+                return html(req, 429, Some((false, TOO_MANY)));
+            }
+            let Some(body) = read_body(&mut req) else { return respond(req, 413, "text/plain; charset=utf-8", "Demasiado grande.".into()) };
+            let f = crate::pago::parse_form(&String::from_utf8_lossy(&body));
+            let field = |k: &str| f.get(k).map(String::as_str).unwrap_or("");
+            let Some((phone, check)) = typed(&code, field("movil"), field("nacimiento")) else { return html(req, 400, Some((false, WRONG))) };
+            let mut g = lock();
+            // se cuentan todos, también los buenos: que se corte no dice si se acertó
+            if too_many(&mut g, &format!("arrtel:{phone}"), RX_MAX_FAILS, RX_LOCK_SECS) {
+                drop(g);
+                return html(req, 429, Some((false, TOO_MANY)));
+            }
+            if let Some(appt) = arriving(&g.published.arrivals, &check, now) {
+                mark_arrived(&mut g.published, appt);
+                g.received += 1;
+                drop(g);
+                if tx.send(WebEvent::Appt { appt, action: ApptAction::Arrive }).is_ok() {
+                    wake();
+                }
+            } else {
+                drop(g);
+            }
+            html(req, 200, Some((true, DONE)))
+        }
+        _ => {
+            drop(g);
+            respond(req, 405, "text/plain; charset=utf-8", "Método no permitido.".into())
+        }
+    }
 }
 
 /// Hueco libre para la lista de espera: `/hueco/{código}` (la página) y `/api/hueco/{código}[/reservar|/no-me-viene-bien]`.
@@ -1813,6 +1901,10 @@ pub fn listen(port: u16, lan: bool, published: Published, wake: impl Fn() + Send
                     drop(g);
                     portal(req, &sh, &tx, &wake, &ip, now, &path, &url);
                 }
+                (_, x) if x.starts_with("/llegada/") || x.starts_with("/api/llegada/") => {
+                    drop(g);
+                    arrival_portal(req, &sh, &tx, &wake, &ip, now, &path);
+                }
                 (_, x) if x.starts_with("/hueco/") || x.starts_with("/api/hueco/") => {
                     drop(g);
                     offer_portal(req, &sh, &tx, &wake, &ip, now, &path);
@@ -2126,6 +2218,15 @@ mod tests {
         for id in next {
             let t = db.appt_token(id);
             println!("enlace: http://127.0.0.1:18791/mi-cita/{t}");
+        }
+        // la llegada con el móvil: el cartel y una cita de ahora
+        db.booking.arrival = true;
+        db.booking.arrival_code = crate::portal::new_token();
+        println!("llegada: http://127.0.0.1:18791/llegada/{}", db.booking.arrival_code);
+        if let Some(a) = db.appointments.iter_mut().find(|a| a.date == today && a.state == ApptState::Planificada) {
+            a.start = chrono::Local::now().time();
+            let id = a.id;
+            println!("cita de ahora: http://127.0.0.1:18791/mi-cita/{}", db.appt_token(id));
         }
         // y de los presupuestos pendientes, para probar la firma
         let pend: Vec<u32> = db.budgets.iter().filter(|b| b.state == BudgetState::Pendiente && !b.lines.is_empty()).map(|b| b.id).take(2).collect();

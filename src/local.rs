@@ -102,6 +102,10 @@ impl LocalStore {
         }
         db.rev = rev;
         self.rev = rev;
+        // lo borrado, a la papelera (lo guardado ya está guardado: si falla, solo se avisa)
+        if let Err(e) = crate::papelera::note(&self.path, &changes, &db.config.current_user, crate::model::now()) {
+            eprintln!("Papelera: {e}");
+        }
         for ch in &changes {
             self.synced.set(&ch.field, ch.key.as_deref(), ch.after.clone());
         }

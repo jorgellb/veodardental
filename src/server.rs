@@ -275,6 +275,7 @@ fn data_mismatch(req: &Request) -> Option<&'static str> {
         _ => Some(UPDATE_STATION),
     }
 }
+const UNKNOWN: &str = "no existe";
 const OLD_SERVER: &str = "El servidor de la clínica tiene una versión anterior de VeodarDental: actualice el programa en el ordenador servidor.";
 const WRONG_KEY: &str = "La clave de la clínica no es correcta (o ese ordenador no es el servidor de la clínica).";
 const NO_CONNECTION: &str = "No hay conexión con el servidor de la clínica.";
@@ -536,10 +537,12 @@ impl Request {
 pub struct Response {
     pub code: u16,
     pub body: String,
+    /// Un trozo de una imagen: va tal cual, en lugar de `body`.
+    pub raw: Option<Vec<u8>>,
 }
 
 fn reply(code: u16, v: Value) -> Response {
-    Response { code, body: v.to_string() }
+    Response { code, body: v.to_string(), raw: None }
 }
 
 fn error(code: u16, msg: &str) -> Response {
@@ -633,12 +636,14 @@ fn write_response(w: &mut impl Write, resp: &Response, gzip_ok: bool) -> std::io
         501 => "Not Implemented",
         _ => "Error",
     };
-    let packed = (gzip_ok && resp.body.len() > 64 * 1024).then(|| gzip(resp.body.as_bytes())).filter(|z| !z.is_empty());
-    let (body, encoding) = match &packed {
-        Some(z) => (z.as_slice(), "Content-Encoding: gzip\r\n"),
-        None => (resp.body.as_bytes(), ""),
+    let packed = (gzip_ok && resp.raw.is_none() && resp.body.len() > 64 * 1024).then(|| gzip(resp.body.as_bytes())).filter(|z| !z.is_empty());
+    let (body, encoding) = match (&resp.raw, &packed) {
+        (Some(raw), _) => (raw.as_slice(), ""),
+        (_, Some(z)) => (z.as_slice(), "Content-Encoding: gzip\r\n"),
+        _ => (resp.body.as_bytes(), ""),
     };
-    write!(w, "HTTP/1.1 {} {reason}\r\nContent-Type: application/json; charset=utf-8\r\n{encoding}Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", resp.code, body.len())?;
+    let kind = if resp.raw.is_some() { "application/octet-stream" } else { "application/json; charset=utf-8" };
+    write!(w, "HTTP/1.1 {} {reason}\r\nContent-Type: {kind}\r\n{encoding}Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", resp.code, body.len())?;
     w.write_all(body)?;
     w.flush()
 }
@@ -748,6 +753,8 @@ struct State {
     last_backup_day: Option<chrono::NaiveDate>,
     /// Cuándo se miró si faltaba la segunda copia.
     second: crate::tools::SecondCopy,
+    /// La copia de las imágenes, en otro hilo.
+    image_copy: crate::copia_imagenes::ImageCopy,
     /// Cómo fue la última copia diaria (se enseña en los puestos a Dirección).
     backup: crate::tools::BackupStatus,
     /// Sesiones abiertas, por la huella (SHA-256) de su código.
@@ -768,6 +775,8 @@ struct State {
     /// Revisión del último cambio de lo que ve algún usuario (sus centros o
     /// su perfil): los puestos que vienen de antes recogen los datos enteros.
     visibility_rev: u64,
+    /// Imágenes que están mandando los puestos (ver `compartidas`).
+    intake: crate::compartidas::Intake,
 }
 
 /// Cuántas veces en la última ventana (y, si `add`, apunta una más).
@@ -916,6 +925,7 @@ impl State {
             journal_bytes: 0,
             last_backup_day: None,
             second: Default::default(),
+            image_copy: Default::default(),
             backup: crate::tools::BackupStatus::from_dir(&crate::tools::backup_dir()),
             sessions,
             sessions_saved: Instant::now(),
@@ -928,6 +938,7 @@ impl State {
             history,
             history_throttle: Default::default(),
             visibility_rev: 0,
+            intake: Default::default(),
         }
     }
 
@@ -990,6 +1001,14 @@ impl State {
         let extra = self.snap.setting("backup_extra").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
         if let Some(done) = self.second.poll(&extra, today, || self.snap.to_db().ok()) {
             self.backup.record_second(&done);
+        }
+        let images = self.snap.records.get("images");
+        let all = || images.into_iter().flat_map(|r| r.iter()).filter_map(|(_, j)| serde_json::from_str(j).ok()).collect();
+        if let Some(done) = self.image_copy.poll(&extra, true, all) {
+            if let Err(e) = &done {
+                eprintln!("{e}");
+            }
+            self.backup.images_error = done.err();
         }
         Ok(())
     }
@@ -1519,6 +1538,10 @@ impl State {
         if visibility {
             self.visibility_rev = self.rev();
         }
+        let who = self.user(user).map(|u| u.name).unwrap_or_default();
+        if let Err(e) = crate::papelera::note(&self.path, &server_side, &who, crate::model::now()) {
+            eprintln!("Papelera: {e}");
+        }
         let station = self.session_station(user).unwrap_or(station);
         self.note_history(user, station, crate::accesos::Action::Modificacion, history);
         Ok(sent)
@@ -1974,6 +1997,123 @@ impl State {
         }
     }
 
+    /// ¿Puede este usuario ver y recuperar esto de la papelera?
+    fn bin_ok(&self, me: u32, i: &crate::papelera::Item) -> bool {
+        let view = self.view_of(me);
+        !view.hides(&i.list) && !view.other_center(&i.list, &i.json) && (i.list != "expenses" || self.user(me).is_some_and(|u| u.profile.can(Perm::Gastos)))
+    }
+
+    /// Lo borrado que este usuario puede recuperar (ver `papelera`).
+    fn bin(&self, me: u32) -> Response {
+        match crate::papelera::read(&self.path, crate::model::now()) {
+            Ok(v) => {
+                let v: Vec<_> = crate::papelera::missing(v, |l, k| self.snap.get(l, Some(k)).is_some()).into_iter().filter(|i| self.bin_ok(me, i)).collect();
+                reply(200, json!({ "borrado": v }))
+            }
+            Err(e) => error(500, &e),
+        }
+    }
+
+    /// Recupera algo de la papelera: el registro entero lo pone el servidor
+    /// (el puesto puede no ver todos sus campos).
+    fn bin_put_back(&mut self, req: &Request, me: u32) -> Response {
+        let v: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+        let (list, key) = (v["lista"].as_str().unwrap_or(""), v["clave"].as_str().unwrap_or(""));
+        let items = match crate::papelera::read(&self.path, crate::model::now()) {
+            Ok(v) => v,
+            Err(e) => return error(500, &e),
+        };
+        let Some(i) = items.into_iter().find(|i| i.list == list && i.key == key) else { return error(404, "Ya no está en la papelera.") };
+        if !self.bin_ok(me, &i) {
+            return error(403, "Este usuario no puede recuperarlo.");
+        }
+        let name = self.user(me).map(|u| u.name).unwrap_or_default();
+        let r = self.modify(&[&i.list, "entries", "patients", "audit_log"], |db| {
+            db.config.current_user = name;
+            crate::papelera::put_back(db, &i)
+        });
+        match r {
+            Err(e) => error(500, &e),
+            Ok(Err(e)) => error(400, &e),
+            Ok(Ok(note)) => reply(200, json!({ "aviso": note })),
+        }
+    }
+
+    /// La imagen de esta huella, si este usuario ve algún registro que la tenga.
+    fn image_seen(&self, me: u32, sha: &str) -> Result<crate::model::PatientImage, Response> {
+        if self.view_of(me).hides("images") {
+            return Err(error(403, "Este usuario no puede ver las imágenes."));
+        }
+        let ok = crate::compartidas::valid_id(sha);
+        // (casi todas se descartan sin leer el registro entero)
+        let mut list = self.snap.records.get("images").into_iter().flat_map(|r| r.iter()).filter(|(_, j)| ok && j.contains(sha));
+        list.find_map(|(_, j)| serde_json::from_str::<crate::model::PatientImage>(j).ok().filter(|i| i.sha == sha)).ok_or_else(|| error(404, NO_IMAGE))
+    }
+
+    /// De las huellas que pregunta un puesto, las que el servidor no tiene.
+    fn images_missing(&self, req: &Request, me: u32) -> Response {
+        if self.view_of(me).hides("images") {
+            return error(403, "Este usuario no puede ver las imágenes.");
+        }
+        let asked: std::collections::HashSet<String> = serde_json::from_slice::<Vec<String>>(&req.body).unwrap_or_default().into_iter().take(IMAGES_ASKED).collect();
+        let all = self.snap.records.get("images").into_iter().flat_map(|r| r.iter()).filter_map(|(_, j)| serde_json::from_str::<crate::model::PatientImage>(j).ok());
+        let mut seen = std::collections::HashSet::new();
+        let missing: Vec<String> = all.filter(|i| asked.contains(&i.sha) && seen.insert(i.sha.clone()) && crate::compartidas::find_to_send(i).is_none()).map(|i| i.sha).collect();
+        // de las que no están en ninguna ficha no se dice nada: aún no han llegado
+        reply(200, json!({ "faltan": missing, "conocidas": seen }))
+    }
+
+    /// Un trozo de una imagen que manda el puesto en el que se añadió.
+    fn image_put(&mut self, req: &Request, me: u32) -> Response {
+        let sha = req.param("sha").unwrap_or("").to_string();
+        let img = match self.image_seen(me, &sha) {
+            Ok(i) => i,
+            Err(r) => return r,
+        };
+        let base = crate::compartidas::base_name(&img.path);
+        // un fichero suelto se guarda con el nombre de la ficha
+        let name = if sha.starts_with('s') { req.param("nombre").and_then(unhex).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default() } else { base.clone() };
+        let from = req.param("desde").and_then(|d| d.parse().ok()).unwrap_or(0);
+        match self.intake.put(&crate::compartidas::store(), &sha, &base, &name, from, &req.body) {
+            Ok(n) => reply(200, json!({ "hasta": n })),
+            Err(e) => error(400, &e),
+        }
+    }
+
+    fn image_end(&mut self, req: &Request, me: u32) -> Response {
+        let sha = req.param("sha").unwrap_or("").to_string();
+        let img = match self.image_seen(me, &sha) {
+            Ok(i) => i,
+            Err(r) => return r,
+        };
+        match self.intake.finish(&crate::compartidas::store(), &sha, &crate::compartidas::base_name(&img.path)) {
+            Ok(()) => reply(200, json!({ "ok": true })),
+            Err(e) => error(400, &e),
+        }
+    }
+
+    /// Los ficheros de una imagen o, con `nombre`, un trozo de uno.
+    fn image_get(&self, req: &Request, me: u32) -> Response {
+        let img = match self.image_seen(me, req.param("sha").unwrap_or("")) {
+            Ok(i) => i,
+            Err(r) => return r,
+        };
+        let Some(path) = crate::compartidas::find_to_send(&img) else { return error(404, NO_IMAGE) };
+        let Some(name) = req.param("nombre") else {
+            let list = match crate::compartidas::parts(&path) {
+                Ok(l) => l,
+                Err(e) => return error(500, &format!("El servidor no puede leer la imagen: {e}")),
+            };
+            let list: Vec<(String, u64)> = list.into_iter().map(|(n, p)| (n, std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))).collect();
+            return reply(200, json!({ "partes": list }));
+        };
+        let name = unhex(name).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
+        match crate::compartidas::read_chunk(&path, &name, req.param("desde").and_then(|d| d.parse().ok()).unwrap_or(0)) {
+            Ok(b) => Response { code: 200, body: String::new(), raw: Some(b) },
+            Err(e) => error(500, &format!("El servidor no puede leer la imagen: {e}")),
+        }
+    }
+
     fn set_pin(&mut self, req: &Request, me: u32) -> Response {
         let Ok(b) = serde_json::from_slice::<PinBody>(&req.body) else { return error(400, "Petición no válida.") };
         let admin = self.is_admin(me);
@@ -2082,7 +2222,7 @@ impl State {
                     ("GET", "/estado") => reply(200, json!({ "rev": self.rev() })),
                     ("GET", "/datos") => {
                         let view = self.view_of(me);
-                        Response { code: 200, body: self.snap.to_json_with(&|list, rec| Self::outgoing(&view, list, rec)) }
+                        Response { code: 200, body: self.snap.to_json_with(&|list, rec| Self::outgoing(&view, list, rec)), raw: None }
                     }
                     ("GET", "/cambios") => self.since(param("desde"), &[], self.view_of(me)),
                     ("POST", "/cambios" | "/cadena") if data_mismatch(req).is_some() => error(426, data_mismatch(req).unwrap_or(UPDATE_STATION)),
@@ -2091,12 +2231,19 @@ impl State {
                         Err(e) => error(400, &e),
                     },
                     ("POST", "/cadena") => self.chain_op(req, me),
+                    ("GET", "/papelera") => self.bin(me),
+                    ("POST", "/papelera") if data_mismatch(req).is_some() => error(426, data_mismatch(req).unwrap_or(UPDATE_STATION)),
+                    ("POST", "/papelera") => self.bin_put_back(req, me),
+                    ("POST", "/imagen/faltan") => self.images_missing(req, me),
+                    ("POST", "/imagen") => self.image_put(req, me),
+                    ("POST", "/imagen/fin") => self.image_end(req, me),
+                    ("GET", "/imagen") => self.image_get(req, me),
                     ("POST", "/historia") => self.history_access(req, me),
                     ("GET", "/historia") => self.history_read(req, me),
                     ("POST", "/contrasena") => self.set_pin(req, me),
                     ("POST", "/movil") => self.totp(req, me),
                     ("POST", "/codigo-recuperacion") => self.recovery_code(me),
-                    _ => error(404, "no existe"),
+                    _ => error(404, UNKNOWN),
                 }
             }
         };
@@ -2231,6 +2378,7 @@ pub fn run(opts: &RunOptions) -> Result<(), String> {
         return Err(e);
     }
     let path = Db::path();
+    crate::compartidas::clean_parts(&crate::compartidas::store());
     let listener = TcpListener::bind(("0.0.0.0", cfg.port)).map_err(|e| format!("No se puede abrir el puerto {}: {e}", cfg.port))?;
     println!("VeodarDental · servidor de datos (conexiones cifradas)");
     println!("  Datos: {}", path.display());
@@ -2517,6 +2665,16 @@ fn read_all(r: ureq::Response) -> Result<String, String> {
     read_limited(r, MAX_ANSWER)
 }
 
+/// El servidor no tiene la imagen: el puesto en el que se añadió no la ha mandado.
+pub const NO_IMAGE: &str = "El servidor todavía no tiene esta imagen.";
+/// Huellas por las que se pregunta de una vez.
+const IMAGES_ASKED: usize = 2000;
+
+/// Una orden que el servidor no conoce: es de una versión anterior.
+fn too_old(e: String) -> String {
+    if e == UNKNOWN { OLD_SERVER.into() } else { e }
+}
+
 fn parse(text: &str) -> Result<Value, String> {
     serde_json::from_str(text).map_err(|e| format!("Respuesta no válida del servidor: {e}"))
 }
@@ -2752,6 +2910,70 @@ impl Remote {
         self.post("/historia", &json!({ "paciente": patient, "contexto": context }).to_string()).map(|_| ())
     }
 
+    /// Lo que hay en la papelera del servidor para el usuario de la sesión.
+    pub fn bin(&self) -> Result<Vec<crate::papelera::Item>, String> {
+        let v = parse(&self.get("/papelera").map_err(too_old)?)?;
+        serde_json::from_value(v["borrado"].clone()).map_err(|e| format!("Respuesta no válida del servidor: {e}"))
+    }
+
+    /// Recupera algo de la papelera del servidor; llega con los cambios siguientes.
+    pub fn bin_put_back(&self, list: &str, key: &str) -> Result<Option<String>, String> {
+        let v = parse(&self.post("/papelera", &json!({ "lista": list, "clave": key }).to_string()).map_err(too_old)?)?;
+        Ok(v["aviso"].as_str().map(str::to_string))
+    }
+
+    /// De estas huellas, las que el servidor no tiene y las que ya conoce por
+    /// alguna ficha.
+    pub fn images_missing(&self, shas: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
+        let (mut missing, mut known) = (vec![], vec![]);
+        for part in shas.chunks(IMAGES_ASKED) {
+            let v = parse(&self.post("/imagen/faltan", &json!(part).to_string()).map_err(too_old)?)?;
+            let list = |k: &str| serde_json::from_value::<Vec<String>>(v[k].clone()).map_err(|e| format!("Respuesta no válida del servidor: {e}"));
+            missing.extend(list("faltan")?);
+            known.extend(list("conocidas")?);
+        }
+        Ok((missing, known))
+    }
+
+    /// Manda una imagen de este ordenador, a trozos.
+    pub fn image_send(&self, sha: &str, path: &std::path::Path) -> Result<(), String> {
+        crate::compartidas::send_parts(path, |name, at, bytes| {
+            self.verify_server()?;
+            let r = self.request("POST", &format!("/imagen?sha={sha}&nombre={}&desde={at}", hex(name.as_bytes()))).set("Content-Type", "application/octet-stream").send_bytes(bytes).map_err(err_text).map_err(too_old)?;
+            read_all(r).map(|_| ())
+        })?;
+        self.post(&format!("/imagen/fin?sha={sha}"), "").map(|_| ())
+    }
+
+    /// Trae una imagen a `root`, la carpeta de paso de este ordenador. Solo se
+    /// queda si es la de su huella.
+    pub fn image_fetch(&self, sha: &str, base: &str, root: &std::path::Path, mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
+        let v = parse(&self.get(&format!("/imagen?sha={sha}")).map_err(too_old)?)?;
+        let parts: Vec<(String, u64)> = serde_json::from_value(v["partes"].clone()).map_err(|e| format!("Respuesta no válida del servidor: {e}"))?;
+        let total: u64 = parts.iter().map(|p| p.1).sum();
+        let (mut intake, mut before) = (crate::compartidas::Intake::default(), 0);
+        for (name, size) in parts {
+            let name = if sha.starts_with('s') { name } else { base.to_string() };
+            let mut at = 0;
+            loop {
+                let asked = if sha.starts_with('s') { hex(name.as_bytes()) } else { String::new() };
+                let r = self.request("GET", &format!("/imagen?sha={sha}&nombre={asked}&desde={at}")).set("Accept-Encoding", "identity").call().map_err(err_text)?;
+                let mut b = vec![];
+                r.into_reader().take(crate::compartidas::CHUNK as u64 + 1).read_to_end(&mut b).map_err(|e| e.to_string())?;
+                if b.is_empty() && at < size {
+                    return Err("La imagen ha llegado incompleta.".into());
+                }
+                at = intake.put(root, sha, base, &name, at, &b)?;
+                progress(before + at, total);
+                if at >= size {
+                    break;
+                }
+            }
+            before += at;
+        }
+        intake.finish(root, sha, base)
+    }
+
     /// Registro de accesos a una historia (solo Dirección) y su integridad.
     pub fn history_log(&self, patient: u32) -> Result<(Vec<crate::accesos::Entry>, String), String> {
         let v = parse(&self.get(&format!("/historia?paciente={patient}"))?)?;
@@ -2897,6 +3119,94 @@ mod tests {
             Entry::NeedCode(_) => panic!("no debería pedir código"),
         }
         r
+    }
+
+    /// Lo que se borra desde un puesto queda en la papelera del servidor, y se
+    /// recupera desde otro según lo que ve cada uno.
+    #[test]
+    fn what_a_station_deletes_can_be_recovered_from_another() {
+        let (addr, path, h) = start("CLAVE_PAP");
+        let (boss, desk) = (signed_in(&addr, "CLAVE_PAP", "Despacho", 1, "0000"), signed_in(&addr, "CLAVE_PAP", "Recepción", 2, "0000"));
+        let (mut d, mut sd) = boss.load().unwrap();
+        d.station = boss.station;
+        boss.push(&mut d, &mut sd).unwrap();
+        let appt = d.appointments[2].clone();
+        let expense = d.expenses[0].id;
+        d.appointments.retain(|a| a.id != appt.id);
+        d.expenses.retain(|e| e.id != expense);
+        boss.push(&mut d, &mut sd).unwrap();
+        assert_eq!(boss.bin().unwrap().len(), 2);
+        // recepción no lleva los gastos: ni lo ve ni lo recupera
+        let seen = desk.bin().unwrap();
+        assert_eq!(seen.iter().map(|i| i.list.as_str()).collect::<Vec<_>>(), ["appointments"]);
+        assert!(!seen[0].user.is_empty());
+        assert!(desk.bin_put_back("expenses", &expense.to_string()).unwrap_err().contains("no puede"));
+        assert!(desk.bin_put_back("appointments", "999999").unwrap_err().contains("Ya no está"));
+        assert_eq!(desk.bin_put_back("appointments", &appt.id.to_string()).unwrap(), None);
+        let delta = boss.pull(d.rev).unwrap();
+        boss.receive(&mut d, &mut sd, delta).unwrap();
+        assert_eq!(serde_json::to_string(d.appointments.iter().find(|a| a.id == appt.id).unwrap()).unwrap(), serde_json::to_string(&appt).unwrap());
+        assert_eq!(boss.bin().unwrap().len(), 1, "lo recuperado ya no sale");
+        // sin entrar, nada
+        assert!(Remote::new(&addr, "CLAVE_PAP", 0).bin().is_err());
+        assert!(crate::papelera::path_of(&path).exists());
+        boss.stop().unwrap();
+        h.join().unwrap();
+    }
+
+    /// Una imagen añadida en un puesto llega al servidor y, de él, solo a quien
+    /// puede verla; lo que no es de ninguna ficha, o llega distinto, no se guarda.
+    #[test]
+    fn an_image_added_in_one_station_reaches_the_others() {
+        use crate::compartidas as co;
+        let (addr, path, h) = start("CLAVE_IMG");
+        let dir = path.parent().unwrap().to_path_buf();
+        let (boss, desk) = (signed_in(&addr, "CLAVE_IMG", "Gabinete", 1, "0000"), signed_in(&addr, "CLAVE_IMG", "Recepción", 2, "0000"));
+        let (mut d, mut sd) = boss.load().unwrap();
+        d.station = boss.station;
+        // una radiografía de más de un trozo y un TAC de tres cortes
+        let one = dir.join("pano ñ.jpg");
+        std::fs::write(&one, (0..co::CHUNK + 1234).map(|i| (i % 251) as u8).collect::<Vec<_>>()).unwrap();
+        let serie = dir.join("TAC de prueba");
+        std::fs::create_dir_all(&serie).unwrap();
+        for i in 0..3u8 {
+            std::fs::write(serie.join(format!("corte {i}.dcm")), vec![i; 5000 + i as usize]).unwrap();
+        }
+        let (a, b) = (co::fingerprint(&one).unwrap(), co::fingerprint(&serie).unwrap());
+        assert!(boss.image_send(&a, &one).unwrap_err().contains("todavía"), "sin ficha no se admite");
+        for (n, p, sha) in [(1, &one, &a), (2, &serie, &b)] {
+            let mut img = co::tests::image(910_000 + n, p, sha);
+            // la ruta del gabinete, que en el servidor no existe
+            img.path = format!(r"D:\gabinete\{}", p.file_name().unwrap().to_str().unwrap());
+            d.images.push(img);
+        }
+        boss.push(&mut d, &mut sd).unwrap();
+        let both = [a.clone(), b.clone(), "f".repeat(64)];
+        let (missing, known) = boss.images_missing(&both).unwrap();
+        assert_eq!((missing.len(), known.len()), (2, 2), "de la que no es de ninguna ficha no se dice nada");
+        boss.image_send(&a, &one).unwrap();
+        boss.image_send(&b, &serie).unwrap();
+        assert!(boss.images_missing(&both).unwrap().0.is_empty());
+        // otra en su lugar no entra, y la buena sigue
+        assert!(boss.image_send(&b, &one).is_err());
+        let cache = dir.join("vistas");
+        let mut last = 0.0;
+        boss.image_fetch(&a, "pano ñ.jpg", &cache, |n, of| last = n as f32 / of as f32).unwrap();
+        boss.image_fetch(&b, "TAC de prueba", &cache, |_, _| {}).unwrap();
+        assert_eq!(last, 1.0);
+        assert_eq!(co::fingerprint(&cache.join(&a).join("pano ñ.jpg")).unwrap(), a);
+        assert_eq!(co::fingerprint(&cache.join(&b).join("TAC de prueba")).unwrap(), b);
+        // recepción no ve imágenes: ni las pide, ni las manda, ni sabe cuáles hay
+        for e in [desk.image_fetch(&a, "x.jpg", &cache, |_, _| {}).unwrap_err(), desk.image_send(&a, &one).unwrap_err(), desk.images_missing(&both).unwrap_err()] {
+            assert!(e.contains("no puede ver las imágenes"), "{e}");
+        }
+        // sin entrar, nada; y ninguna huella mal escrita sirve de ruta
+        assert!(Remote::new(&addr, "CLAVE_IMG", 0).image_fetch(&a, "x.jpg", &cache, |_, _| {}).is_err());
+        for bad in ["..", "../../etc", "", &a[..10]] {
+            assert!(boss.image_fetch(bad, "x", &cache, |_, _| {}).is_err(), "{bad}");
+        }
+        boss.stop().unwrap();
+        h.join().unwrap();
     }
 
     #[test]
@@ -3870,7 +4180,7 @@ mod tests {
 
     #[test]
     fn big_answers_travel_compressed() {
-        let r = Response { code: 200, body: format!("{{\"x\": \"{}\"}}", "datos ".repeat(50_000)) };
+        let r = Response { code: 200, body: format!("{{\"x\": \"{}\"}}", "datos ".repeat(50_000)), raw: None };
         let mut out = vec![];
         write_response(&mut out, &r, true).unwrap();
         let text = String::from_utf8_lossy(&out);

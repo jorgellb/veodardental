@@ -325,7 +325,7 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 - Lo que se quita de una galería se aparta en `.quitadas`, dentro de la carpeta del paciente, sin borrarlo. Si está en la carpeta de un aparato, se apunta para que no vuelva a entrar.
 - Con varios puestos, lo que ya está en una carpeta de red se queda donde está. Lo demás se copia a ese ordenador y el programa avisa de que solo se verá en él.
 
-**Consecuencia:** pruebas en `elegir::tests` y `ui_tests_mejoras`. Que todos los puestos vean las imágenes sin una carpeta compartida queda para más adelante.
+**Consecuencia:** pruebas en `elegir::tests` y `ui_tests_mejoras`. Desde D-37, el servidor las reparte y todos los puestos las ven sin una carpeta compartida.
 
 ## D-35 La declaración responsable la suscribe Veodar S.L., no el programa
 **Contexto.** El Reglamento (Real Decreto 1007/2023, art. 13) exige una declaración responsable de quien produce el sistema, visible en él y en cada versión. Es un compromiso legal de la empresa.
@@ -335,3 +335,53 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 - Solo deja de ser borrador al rellenar `SIGNED` en `src/declaracion.rs` con quién, cuándo y dónde. Una prueba comprueba que lo suscrito sea para la versión que se compila.
 
 **Consecuencia:** hasta que Veodar S.L. la suscriba, no vale como declaración.
+
+## D-36 La copia de las imágenes: cifrada fuera, y sin borrar nada
+**Contexto.** Las copias llevaban los datos, pero no las radiografías, las fotos ni los adjuntos: si se estropeaba el disco, se perdían.
+
+**Decisión:**
+- Cada día, y al pulsar «Hacer copia ahora», se copia solo lo nuevo o cambiado, en `imagenes_copia`.
+- En el mismo ordenador es un enlace al mismo fichero: no ocupa más y protege de borrarlo, no de que falle el disco ni de que otro programa lo reescriba en su sitio. Lo que está en otro disco no se puede enlazar y no se copia, para no llenar este: solo va en la segunda copia, y la pantalla lo dice.
+- A la segunda copia (USB o nube) solo van si hay contraseña de las copias, y siempre cifradas, también los nombres. Sin contraseña no se mandan y la pantalla lo avisa: son datos de salud.
+- De la copia no se borra nada. Si una imagen cambia, se guardan también las de antes, hasta nueve.
+- Recuperar trae solo lo que falta: no toca lo que ya hay, ni devuelve a una ficha lo que se quitó de ella.
+- La ventana y el servidor de un ordenador no copian a la vez en la misma carpeta: el segundo espera.
+- Con los datos en una carpeta compartida, cada ordenador copia lo suyo en su subcarpeta: la misma ruta puede ser otra imagen. Lo común lo copia uno.
+- En red solo se copian las imágenes de fuera de la carpeta que se sabe que son las de su ficha.
+
+**Consecuencia:** la carpeta de la segunda copia solo crece. Pruebas en `copia_imagenes::tests` y `ui_tests_mejoras::missing_images_come_back_from_the_copies_screen`.
+
+## D-37 Las imágenes se reparten por su huella, no por su ruta
+**Contexto.** Cada imagen guardaba la ruta del ordenador en el que se añadió. En otro puesto no se veía o, peor, esa misma ruta podía ser la imagen de otro paciente.
+
+**Decisión:**
+- Cada imagen lleva la huella (SHA-256) de su contenido. Un puesto enseña un fichero solo si es el de esa huella, si lo añadió él o si su ruta es una dirección de red. El servidor, antes de mandarlo, comprueba la huella también en las de red.
+- El puesto que la añade la manda al servidor y los demás se la piden. Solo la reciben quienes pueden ver imágenes.
+- Las de antes no llevan huella: se comparten una vez, con un botón, desde el ordenador en el que se añadieron.
+- El campo va dentro de cada imagen y no aparece si está vacío: los puestos con la 0.2.2 siguen entrando, aunque no reparten.
+- En una carpeta compartida de Windows van sin cifrar, como ya iban las que se ponían en ella.
+
+**Consecuencia:** pruebas en `compartidas::tests` y `server::tests::an_image_added_in_one_station_reaches_the_others`.
+
+## D-38 La llegada con el móvil no dice quién tiene cita
+**Contexto.** El paciente lee un QR en el mostrador y escribe su móvil y su fecha de nacimiento. La página está en internet: no puede servir para averiguar si alguien es paciente o está hoy en la clínica.
+
+**Decisión:**
+- Contesta lo mismo se encuentre la cita o no, y pide avisar en el mostrador si tarda.
+- El cartel lleva un código secreto que se puede cambiar. Cinco intentos por móvil cada media hora, contando también los buenos.
+- Solo marca la cita de hoy, desde 90 minutos antes hasta 60 después, y una sola vez.
+- Apagada de serie.
+
+**Consecuencia:** quien se equivoca al escribir no recibe un aviso claro. Pruebas en `llegada::tests` y `ui_tests_mejoras::a_patient_who_scans_the_code_goes_to_the_waiting_room`.
+
+## D-39 La papelera la lleva quien guarda los datos
+**Contexto.** Una cita o un presupuesto borrados por error no se podían recuperar sin restaurar una copia entera.
+
+**Decisión:**
+- Se llena al guardar, mirando qué registros han desaparecido: da igual desde qué pantalla o puesto se borre.
+- Va en su propio fichero, cifrado como los datos, durante 30 días. Los datos no cambian de versión.
+- Cada usuario ve y recupera solo lo de las pantallas a las que entra.
+- Al restaurar una copia antigua no se vuelve a dar un número que use algo de la papelera: acabaría en la ficha de otro paciente.
+- Más de 40 registros de una vez no pasan por ella: eso es vaciar la clínica o restaurar, que ya dejan una copia.
+
+**Consecuencia:** pruebas en `papelera::tests` y `server::tests::what_a_station_deletes_can_be_recovered_from_another`.

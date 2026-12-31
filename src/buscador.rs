@@ -21,14 +21,16 @@ pub enum Cmd {
     NuevaCita,
     NuevoPaciente,
     SinCita,
+    Papelera,
     Contrasena,
     Bloquear,
 }
 
-const CMDS: [(Cmd, &str, &str); 5] = [
+const CMDS: [(Cmd, &str, &str); 6] = [
     (Cmd::NuevaCita, "Nueva cita", "dar cita crear citar"),
     (Cmd::NuevoPaciente, "Nuevo paciente", "alta crear ficha"),
     (Cmd::SinCita, "Aceptados sin cita", "tratamientos pendientes llamar presupuestos"),
+    (Cmd::Papelera, "Papelera", "borrado borrada recuperar deshacer cita presupuesto eliminado"),
     (Cmd::Contrasena, "Cambiar mi contraseña", "clave pin acceso"),
     (Cmd::Bloquear, "Bloquear la pantalla", "salir cerrar sesion cambiar usuario"),
 ];
@@ -70,7 +72,7 @@ fn cfg_words(t: CfgTab) -> &'static str {
         CfgTab::Usuarios => "contraseñas perfiles recuperacion codigo doble factor",
         CfgTab::Facturacion => "verifactu series iva tpv datafono certificado",
         CfgTab::Correo => "email smtp gmail",
-        CfgTab::CitaOnline => "internet web reservas",
+        CfgTab::CitaOnline => "internet web reservas llegada qr cartel",
         CfgTab::Telefonia => "llamadas centralita",
         CfgTab::Whatsapp => "recordatorios mensajes",
         CfgTab::Receta => "medicamentos farmacia",
@@ -165,6 +167,7 @@ pub fn open(app: &mut App, t: Target) {
                 app.lists.budget_text.clear();
                 app.screen = Screen::Presupuestos;
             }
+            Cmd::Papelera => crate::screens::papelera::open(app),
             Cmd::Contrasena => app.login.show_change = true,
             Cmd::Bloquear => app.lock("Pantalla bloqueada"),
         },

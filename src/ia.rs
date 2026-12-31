@@ -1001,6 +1001,7 @@ mod tests {
             source: "Importada".into(),
             notes: "Apellidoreservado".into(),
             demo: false,
+            sha: String::new(),
         };
         let rgb = crate::screens::imagenes::rgb_for_ai(&img).unwrap();
         let _ = std::fs::remove_file(&path);

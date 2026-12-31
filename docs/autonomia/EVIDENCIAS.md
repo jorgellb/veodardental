@@ -2545,3 +2545,37 @@ Pedido: añadir más mejoras antes de publicar otra versión. **No está publica
 | `cargo test --workspace --all-targets --locked` | 0 | 729 pasan (727 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-097 Más mejoras de la 0.2.3: imágenes, papelera, letra y llegada
+
+Pedido: implementar las cinco mejoras propuestas, en este ordenador. **No está publicada:** falta el permiso expreso.
+
+- **Copia de las imágenes** cada día: en este ordenador y, cifrada con la contraseña de las copias, en la segunda carpeta. Se recuperan las que falten desde la pantalla (D-36).
+- **Imágenes en todos los ordenadores**, repartidas por su huella y según los permisos de cada uno (D-37).
+- **Llegada con el móvil:** el paciente lee un QR en el mostrador o pulsa «He llegado» en «Mi cita», y pasa a la sala de espera. Viene apagada (D-38).
+- **Papelera** de 30 días para citas, presupuestos, documentos, recetas, gastos y contactos (D-39).
+- **Tamaño de letra** para cada ordenador, del 90 al 150 %, también con el teclado.
+- **Una revisión independiente** del código nuevo dio doce fallos. Cada uno se comprobó en el código, se corrigió y tiene su prueba, salvo lo que se indica:
+  - la ventana y el servidor podían copiar a la vez y dejar huecos (`copia_imagenes::tests::two_programs_copying_at_once_leave_no_gaps`);
+  - lo recuperado de una copia, o lo que daba el servidor, podía ser la imagen de otro paciente (`compartidas::tests::neither_a_copy_nor_the_server_give_another_image`, `copia_imagenes::tests::another_image_with_the_same_path_is_not_copied_as_this_one`);
+  - recuperar devolvía a la ficha lo que se había quitado de ella (`copia_imagenes::tests::a_removed_image_is_not_brought_back_to_the_record`);
+  - la copia fallaba con imágenes en otro disco (`copia_imagenes::tests::what_is_in_another_disk_goes_only_to_the_second_copy`); el aviso que salía sin haberla pedido nadie se corrigió sin prueba propia;
+  - con los datos en una carpeta compartida solo copiaba el primer ordenador del día (`copia_imagenes::tests::each_computer_of_a_shared_folder_has_its_own_copy`);
+  - un segundo cambio perdía la primera versión (`copia_imagenes::tests::every_version_before_is_kept`). Si otro programa reescribe la imagen en su sitio, la copia de este ordenador cambia con ella: queda así y la guía lo dice;
+  - un ordenador nuevo con la misma contraseña volvía a copiarlo todo (`copia_imagenes::tests::a_new_computer_goes_on_with_the_same_copy`);
+  - tres imágenes que no se podían mandar paraban las demás (`reparto::tests::some_images_that_cannot_be_sent_do_not_stop_the_rest`);
+  - tras restaurar una copia antigua, lo recuperado de la papelera podía acabar en la ficha de otro (`ui_tests_mejoras::a_restored_old_copy_does_not_reuse_the_numbers_of_the_bin`);
+  - en una carpeta compartida, borrar una cita y dar otra a la vez no dejaba rastro en la papelera (`papelera::tests::a_deleted_visit_is_noticed_even_if_another_one_is_given`);
+  - un envío abandonado no se podía repetir a la primera (`compartidas::tests::an_abandoned_upload_starts_again`).
+- Seis de esas pruebas se pasaron también sin las correcciones, y fallaron las seis.
+- **Capturas miradas:** copias, papelera, letra al 125 y 150 %, galería, «Cita online», «Mi cita» y la página de la llegada. En esta las casillas se salían de la tarjeta: corregido.
+- **Sin probar:** nada de esto en Windows ni en macOS, ni con dos ordenadores de verdad; el reparto y la copia, solo con carpetas y un servidor en este mismo ordenador. El QR no se ha leído con un móvil.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 764 pasan (762 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

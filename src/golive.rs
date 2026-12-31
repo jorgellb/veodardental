@@ -772,6 +772,7 @@ mod tests {
             assert!(!db.mail.enabled && !db.mail.auto_send, "correo");
             assert!(!db.ia.enabled && db.ia.agents.iter().all(|a| a.api_key.is_empty()), "IA");
             assert!(!db.booking.enabled, "páginas públicas");
+            assert!(!db.booking.arrival && db.booking.arrival_code.is_empty(), "llegada con el móvil");
             assert!(!db.config.pay_online.enabled, "pago por internet");
             assert!(!db.config.update_notice, "aviso de versión nueva");
             assert!(db.erx.url.is_empty() && db.erx.repo_addr.is_empty(), "receta electrónica");

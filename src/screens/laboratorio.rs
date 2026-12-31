@@ -160,6 +160,7 @@ fn detail(app: &mut App, ui: &mut Ui) {
         // las imágenes son datos clínicos (Recepción no las recibe)
         let clinical = app.can(crate::users::Perm::Clinico);
         let mut cost_changed = false;
+        let net = app.db.in_network();
         if let Some(w) = app.db.lab_works.iter_mut().find(|w| w.id == id) {
             let before = serde_json::to_string(w).unwrap_or_default();
             let cost_before = w.cost;
@@ -249,11 +250,22 @@ fn detail(app: &mut App, ui: &mut Ui) {
             for img in imgs {
                 let mut on = w.attachments.contains(&img.id);
                 let teeth: Vec<String> = img.teeth.iter().map(|t| t.to_string()).collect();
-                let folder = !img.demo && std::path::Path::new(&img.path).is_dir();
-                let text = format!("{}{} · {}{}", img.kind.short(), if teeth.is_empty() { String::new() } else { format!(" {}", teeth.join("-")) }, fmt_date(img.date), if folder { " (carpeta)" } else { "" });
+                let (shown, here) = app.share.shown(net, img);
+                let where_ = if !here {
+                    " (en otro ordenador)"
+                } else if !img.demo && std::path::Path::new(&shown.path).is_dir() {
+                    " (carpeta)"
+                } else {
+                    ""
+                };
+                let text = format!("{}{} · {}{}", img.kind.short(), if teeth.is_empty() { String::new() } else { format!(" {}", teeth.join("-")) }, fmt_date(img.date), where_);
                 if ui.checkbox(&mut on, RichText::new(text).size(13.0)).changed() {
                     if on {
                         w.attachments.push(img.id);
+                        // para tenerla aquí al preparar el envío
+                        if !here && app.remote.is_some() {
+                            app.share.want(img, false);
+                        }
                     } else {
                         w.attachments.retain(|x| *x != img.id);
                     }

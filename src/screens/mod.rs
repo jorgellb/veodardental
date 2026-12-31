@@ -42,6 +42,7 @@ pub mod odontograma;
 pub mod ortodoncia;
 pub mod pacientes;
 pub mod pagos;
+pub mod papelera;
 pub mod perio;
 pub mod presupuestos;
 pub mod puestos;
@@ -333,7 +334,7 @@ fn run_confirm(app: &mut App, action: ConfirmAction) {
             let deposit = if done { None } else { app.db.deposit_on_cancel(id, false, crate::model::now()) };
             app.db.appointments.retain(|a| a.id != id);
             app.db.refresh_recalls(app.today);
-            app.notify(deposit.map_or("Cita eliminada.".to_string(), |m| format!("Cita eliminada. {m}")));
+            app.notify(deposit.map_or("Cita eliminada. Está en la papelera 30 días.".to_string(), |m| format!("Cita eliminada (está en la papelera). {m}")));
         }
         ConfirmAction::DeleteEntry(id) => {
             if let Err(e) = app.db.delete_entry(id) {
@@ -354,7 +355,7 @@ fn run_confirm(app: &mut App, action: ConfirmAction) {
                     e.budget_id = None;
                 }
             }
-            app.notify("Presupuesto borrado.");
+            app.notify("Presupuesto borrado. Está en la papelera 30 días.");
         }
         ConfirmAction::ResetSample => {
             app.db = crate::model::Db::sample(app.today);

@@ -1212,7 +1212,7 @@ impl Db {
                         _ => ImageKind::Documento,
                     };
                     let id = self.new_id();
-                    self.images.push(PatientImage { id, patient_id: pid, kind, date, teeth: vec![], path, source: format!("Importada de {source}"), notes: t.get(row, "titulo"), demo: false });
+                    self.images.push(PatientImage { id, patient_id: pid, kind, date, teeth: vec![], path, source: format!("Importada de {source}"), notes: t.get(row, "titulo"), demo: false, sha: String::new() });
                     id
                 }
                 Entity::Pacientes | Entity::Saldos => continue,
