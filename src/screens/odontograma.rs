@@ -524,7 +524,7 @@ fn side_panel(app: &mut App, ui: &mut Ui, pid: u32, entries: &[MedEntry]) {
         let total: f64 = planned.iter().map(|e| e.amount()).sum();
         ui.label(RichText::new(format!("{} tratamientos · {}", planned.len(), money(total))).color(MUTED()));
         ui.add_space(4.0);
-        egui::ScrollArea::vertical().max_height(180.0).id_salt("odg_planned").show(ui, |ui| {
+        crate::theme::list_area(180.0).id_salt("odg_planned").show(ui, |ui| {
             for e in &planned {
                 let teeth: Vec<String> = e.teeth.iter().map(|x| x.to_string()).collect();
                 ui.horizontal(|ui| {

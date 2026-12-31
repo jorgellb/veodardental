@@ -15,6 +15,8 @@ pub struct CommsState {
     pub doc_tpl_sel: Option<u32>,
     pub last_skipped: usize,
     pub free_text: String,
+    /// Llevar la vista al mensaje de la ficha (se acaba de dejar escrito).
+    pub show_free: bool,
     pub free_channel: Channel,
     /// Envío de correos en curso.
     pub outbox: Option<Outbox>,
@@ -36,6 +38,7 @@ impl Default for CommsState {
             doc_tpl_sel: Some(1),
             last_skipped: 0,
             free_text: String::new(),
+            show_free: false,
             free_channel: Channel::WhatsApp,
             outbox: None,
             queued: vec![],
@@ -393,7 +396,7 @@ fn messages(app: &mut App, ui: &mut Ui) {
                     empty_state(ui, "No hay mensajes con este filtro. Pulse «Generar mensajes de hoy».");
                 }
                 let mut pick = None;
-                egui::ScrollArea::vertical().id_salt("msgl").max_height(470.0).show(ui, |ui| {
+                crate::theme::list_area(470.0).id_salt("msgl").show(ui, |ui| {
                     for (i, m) in list.iter().enumerate() {
                         let failed = m.state == MsgState::Pendiente && !m.error.is_empty() && !m.uncertain;
                         let st_col = match m.state {
@@ -761,11 +764,18 @@ pub fn patient_block(app: &mut App, ui: &mut Ui, pid: u32) {
             }
             // sitio para «Enviar» (más ancho con los controles grandes del modo tableta)
             let reserve = ui.spacing().button_padding.x * 2.0 + 80.0;
-            ui.add_sized([(ui.available_width() - reserve).max(120.0), ui.spacing().interact_size.y], egui::TextEdit::singleline(&mut app.comms.free_text).hint_text("Escriba un mensaje para el paciente…"));
+            let w = (ui.available_width() - reserve).max(120.0);
+            let text = ui.add(egui::TextEdit::multiline(&mut app.comms.free_text).hint_text("Escriba un mensaje para el paciente…").desired_rows(2).desired_width(w));
+            if std::mem::take(&mut app.comms.show_free) {
+                text.scroll_to_me(Some(egui::Align::Center));
+                text.request_focus();
+            }
             if primary(ui, "Enviar").clicked() && !app.comms.free_text.trim().is_empty() {
                 let ch = app.comms.free_channel;
                 let to = if ch == Channel::Email { p.email.clone() } else { p.mobile.clone() };
-                if to.is_empty() {
+                if p.restricted.is_some() || p.blocked.is_some() {
+                    app.warn("Este paciente pidió limitar el uso de sus datos: no se le envían mensajes.");
+                } else if to.is_empty() {
                     app.warn("El paciente no tiene ese dato de contacto.");
                 } else {
                     let id = app.db.new_id();

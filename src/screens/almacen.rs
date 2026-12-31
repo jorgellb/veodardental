@@ -198,7 +198,7 @@ fn products(app: &mut App, ui: &mut Ui) {
                     .cloned()
                     .collect();
                 let mut pick = None;
-                egui::ScrollArea::vertical().id_salt("prodl").max_height(460.0).show(ui, |ui| {
+                crate::theme::list_area(460.0).id_salt("prodl").show(ui, |ui| {
                     for (i, p) in list.iter().enumerate() {
                         let low = p.stock <= p.min_stock;
                         let ord = app.db.on_order(p.id);
@@ -737,7 +737,7 @@ fn consumptions(app: &mut App, ui: &mut Ui) {
         tbl.header(ui);
         let list = app.db.consumptions.clone();
         let mut remove = None;
-        egui::ScrollArea::vertical().id_salt("consl").max_height(420.0).show(ui, |ui| {
+        crate::theme::list_area(420.0).id_salt("consl").show(ui, |ui| {
             for (i, c) in list.iter().enumerate() {
                 let r = tbl.row(
                     ui,

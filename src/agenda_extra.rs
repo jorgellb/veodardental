@@ -133,7 +133,8 @@ impl Db {
     }
 
     /// Hoja imprimible con las citas del día (por doctor) del centro activo.
-    pub fn day_sheet_html(&self, date: NaiveDate) -> String {
+    /// `missing`: lo que falta para cada cita (ver `recepcion`).
+    pub fn day_sheet_html(&self, date: NaiveDate, missing: &[(u32, Vec<String>)]) -> String {
         let center = cid(self.config.current_center);
         let mut body = String::new();
         for d in self.collaborators.iter().filter(|c| c.active && self.works_in(c.id, center)) {
@@ -142,21 +143,22 @@ impl Db {
                 continue;
             }
             list.sort_by_key(|a| a.start);
-            body.push_str(&format!("<h2>{} <small>{}</small></h2><table><tr><th>Hora</th><th>Paciente</th><th>Teléfono</th><th>Motivo</th><th>Gabinete</th><th>Alertas</th></tr>", esc(&d.alias), esc(&d.specialty)));
+            body.push_str(&format!("<h2>{} <small>{}</small></h2><table><tr><th>Hora</th><th>Paciente</th><th>Teléfono</th><th>Motivo</th><th>Gabinete</th><th>Alertas</th><th>Falta</th></tr>", esc(&d.alias), esc(&d.specialty)));
             for a in list {
                 let (phone, alert) = match a.patient_id.and_then(|p| self.patient(p)) {
                     Some(p) => (p.mobile.clone(), format!("{} {}", p.alerts, p.allergies).trim().to_string()),
                     None => (a.phone.clone(), String::new()),
                 };
                 body.push_str(&format!(
-                    "<tr><td><b>{}</b> ({} min)</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class='al'>{}</td></tr>",
+                    "<tr><td><b>{}</b> ({} min)</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class='al'>{}</td><td>{}</td></tr>",
                     a.start.format("%H:%M"),
                     a.minutes,
                     esc(&self.appt_name(a)),
                     esc(&phone),
                     esc(&a.reason),
                     esc(&self.box_name(a.box_id)),
-                    esc(&alert)
+                    esc(&alert),
+                    esc(&missing.iter().find(|m| m.0 == a.id).map(|m| m.1.join(" · ")).unwrap_or_default())
                 ));
             }
             body.push_str("</table>");
@@ -492,7 +494,7 @@ mod tests {
         assert_eq!(fee, round2((prod - lab) * 0.40));
         let html = db.settlement_html(2, from, d());
         assert!(html.contains("Base de los honorarios") && html.contains("160,00"), "{html}");
-        assert!(db.day_sheet_html(d()).contains("<table>"));
+        assert!(db.day_sheet_html(d(), &[]).contains("<table>"));
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub struct AgendaState {
     pub blk_reason: String,
     pub hol_date: NaiveDate,
     pub hol_name: String,
+    /// Justificante de asistencia que se está preparando.
+    pub proof: Option<crate::recepcion::Proof>,
 }
 
 impl AgendaState {
@@ -64,6 +66,7 @@ impl AgendaState {
             blk_reason: "Formación".into(),
             hol_date: d,
             hol_name: "Fiesta local".into(),
+            proof: None,
         }
     }
 }
@@ -197,7 +200,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 app.screen = crate::app::Screen::Pizarra;
             }
             if ui.button("🖨 Imprimir día").on_hover_text("Hoja con las citas del día por doctor").clicked() {
-                let html = app.db.day_sheet_html(app.agenda.date);
+                let missing = if app.agenda.date >= app.today { app.day_missing(app.agenda.date) } else { Default::default() };
+                let html = app.db.day_sheet_html(app.agenda.date, &missing);
                 match crate::screens::centros::open_html(ui.ctx(), &format!("agenda_{}.html", app.agenda.date.format("%Y%m%d")), html) {
                     Ok(_) => app.notify("Agenda del día abierta para imprimir."),
                     Err(e) => app.warn(format!("No se pudo crear la hoja: {e}")),
@@ -634,6 +638,38 @@ fn slot_at(pp: Pos2, rect: Rect, time_w: f32, col_w: f32, head_h: f32, ppm: f32,
     Some((c.date, c.doctor, t))
 }
 
+/// Lo que hay que tener listo para las citas del día que se ve.
+fn missing_card(app: &mut App, ui: &mut Ui, date: NaiveDate) {
+    if date < app.today {
+        return;
+    }
+    let list = app.day_missing(date);
+    if list.is_empty() {
+        return;
+    }
+    let mut open = None;
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        section(ui, &format!("Falta para este día ({})", list.len()));
+        crate::theme::list_area(220.0).id_salt("day_missing").show(ui, |ui| {
+            for (id, what) in list.iter() {
+                let Some(a) = app.db.appointments.iter().find(|a| a.id == *id) else { continue };
+                if ui.link(RichText::new(format!("{} {}", hm(a.start), app.db.appt_name(a))).size(14.5)).on_hover_text(if a.patient_id.is_some() { "Abrir su ficha" } else { "Abrir la cita" }).clicked() {
+                    open = Some(a.clone());
+                }
+                ui.add(egui::Label::new(RichText::new(what.join(" · ")).size(13.5).color(WARN)).wrap());
+                ui.add_space(3.0);
+            }
+        });
+    });
+    ui.add_space(8.0);
+    match open {
+        Some(a) if a.patient_id.is_some() => app.open_patient(a.patient_id.unwrap_or_default(), PatTab::Resumen),
+        Some(a) => app.dialog = Dialog::Appointment(ApptDraft { a, is_new: false, search: String::new(), repeat: 0, repeat_count: 4, from_id: None, wait_id: None }),
+        None => {}
+    }
+}
+
 fn side(app: &mut App, ui: &mut Ui) {
     // citas pedidas por internet que esperan respuesta
     crate::screens::cita_online::agenda_card(app, ui);
@@ -672,7 +708,7 @@ fn side(app: &mut App, ui: &mut Ui) {
         if list.is_empty() {
             muted(ui, "No hay pacientes pendientes.");
         }
-        egui::ScrollArea::vertical().id_salt("recep").max_height(250.0).show(ui, |ui| {
+        crate::theme::list_area(250.0).id_salt("recep").show(ui, |ui| {
             for a in list.iter().take(12) {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
@@ -700,6 +736,7 @@ fn side(app: &mut App, ui: &mut Ui) {
         });
     });
     ui.add_space(8.0);
+    missing_card(app, ui, date);
     // Búsqueda de huecos
     card(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -797,7 +834,42 @@ fn side(app: &mut App, ui: &mut Ui) {
     });
 }
 
+/// El justificante de asistencia de una cita: las horas se pueden corregir
+/// antes de imprimirlo.
+fn proof_dialog(app: &mut App, ctx: &egui::Context, a: &Appointment, mut p: crate::recepcion::Proof) {
+    let (mut print, mut close) = (false, false);
+    crate::theme::modal("proof_dialog").show(ctx, |ui| {
+        ui.set_width(520.0);
+        title(ui, "Justificante de asistencia", &format!("{} · {}", app.db.appt_name(a), long_date(a.date)));
+        ui.horizontal(|ui| {
+            field(ui, "Llegada", &mut p.from, 80.0);
+            field(ui, "Salida", &mut p.to, 80.0);
+            field(ui, "Acompañante (si lo pide)", &mut p.companion, 260.0);
+        });
+        muted(ui, "No dice a qué ha venido. Una hora en blanco no se imprime.");
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            print = primary(ui, "🖨 Imprimir justificante").clicked();
+            close = ui.button("Volver a la cita").clicked();
+        });
+    });
+    if print {
+        match crate::screens::centros::proof_html(app, a, &p).and_then(|h| crate::screens::centros::open_html(ctx, &format!("justificante_{}.html", a.id), h)) {
+            Ok(_) => {
+                close = true;
+                app.notify("Justificante abierto para imprimir.");
+            }
+            Err(e) => app.warn(e),
+        }
+    }
+    app.agenda.proof = (!close).then_some(p);
+}
+
 pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dialog {
+    if let Some(p) = app.agenda.proof.take_if(|p| p.appt == d.a.id && !d.is_new) {
+        proof_dialog(app, ctx, &d.a, p);
+        return Dialog::Appointment(d);
+    }
     let mut open = true;
     let mut save = false;
     let mut delete = false;
@@ -809,198 +881,209 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
     let mut use_patient: Option<u32> = None;
     crate::theme::modal("appt_dialog").show(ctx, |ui| {
         ui.set_width(790.0);
+        let top = ui.cursor().top();
         title(ui, if d.is_new { "Nueva cita" } else { "Editar cita" }, &long_date(d.a.date));
-        // paciente
-        card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            section(ui, "Paciente");
-            match d.a.patient_id {
-                Some(pid) => {
-                    let p = app.db.patient(pid).cloned();
-                    ui.horizontal(|ui| {
-                        if let Some(p) = &p {
-                            ui.label(RichText::new(format!("{} · Nº {}", p.full_name(), p.history_no)).family(crate::theme::sb()));
-                            muted(ui, format!("📞 {} · {}", p.mobile, app.db.tariff_name(p.tariff_id)));
-                        }
-                        right_aligned(ui, |ui| {
-                            if ui.button("Cambiar").clicked() {
-                                d.a.patient_id = None;
+        // los datos se desplazan si no caben; los avisos y los botones, siempre a la vista
+        let (_, body) = modal_body(ui, "appt_body", top, |ui| {
+            // paciente
+            card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                section(ui, "Paciente");
+                match d.a.patient_id {
+                    Some(pid) => {
+                        let p = app.db.patient(pid).cloned();
+                        ui.horizontal(|ui| {
+                            if let Some(p) = &p {
+                                ui.label(RichText::new(format!("{} · Nº {}", p.full_name(), p.history_no)).family(crate::theme::sb()));
+                                muted(ui, format!("📞 {} · {}", p.mobile, app.db.tariff_name(p.tariff_id)));
                             }
-                            if ui.button("Abrir ficha").clicked() {
-                                to_patient = Some(pid);
-                            }
+                            right_aligned(ui, |ui| {
+                                if ui.button("Cambiar").clicked() {
+                                    d.a.patient_id = None;
+                                }
+                                if ui.button("Abrir ficha").clicked() {
+                                    to_patient = Some(pid);
+                                }
+                            });
                         });
-                    });
-                    if let Some(p) = &p {
-                        if !p.active {
-                            ui.label(RichText::new("⚠ Este paciente está de baja.").color(DANGER));
-                        }
-                        if !p.alerts.is_empty() || !p.allergies.is_empty() {
-                            ui.label(RichText::new(format!("⚠ {} {}", p.alerts, p.allergies)).color(DANGER));
-                        }
-                        if let Some(w) = app.db.pending_lab_for(pid) {
-                            ui.label(RichText::new(format!("⚠ Trabajo de laboratorio sin recibir: {} (previsto {})", w.description, fmt_date(w.due))).color(WARN));
-                        }
-                        let bal = app.db.patient_balance(pid);
-                        if bal > 0.005 {
-                            ui.label(RichText::new(format!("Tiene {} pendiente de cobro", money(bal))).color(WARN));
-                        }
-                    }
-                }
-                None => {
-                    ui.add_sized([400.0, 34.0], egui::TextEdit::singleline(&mut d.search).hint_text("Buscar paciente existente…"));
-                    if !d.search.trim().is_empty() {
-                        for pid in pacientes::search(&app.db, &d.search, 5) {
-                            let n = app.db.patient(pid).map(|p| format!("{} · Nº {} · {}", p.full_name(), p.history_no, p.mobile)).unwrap_or_default();
-                            if ui.selectable_label(false, n).clicked() {
-                                d.a.patient_id = Some(pid);
-                                d.a.first_visit = false;
-                                d.search.clear();
+                        if let Some(p) = &p {
+                            if !p.active {
+                                ui.label(RichText::new("⚠ Este paciente está de baja.").color(DANGER));
+                            }
+                            if !p.alerts.is_empty() || !p.allergies.is_empty() {
+                                ui.label(RichText::new(format!("⚠ {} {}", p.alerts, p.allergies)).color(DANGER));
+                            }
+                            if let Some(w) = app.db.pending_lab_for(pid) {
+                                ui.label(RichText::new(format!("⚠ Trabajo de laboratorio sin recibir: {} (previsto {})", w.description, fmt_date(w.due))).color(WARN));
+                            }
+                            if let Some(x) = app.db.absences(pid, app.today) {
+                                let ask = if d.is_new { ". Pídale que confirme la cita." } else { "." };
+                                ui.label(RichText::new(format!("⚠ {}{ask}", x.text())).color(WARN));
+                            }
+                            let bal = app.db.patient_balance(pid);
+                            if bal > 0.005 {
+                                ui.label(RichText::new(format!("Tiene {} pendiente de cobro", money(bal))).color(WARN));
                             }
                         }
                     }
-                    ui.horizontal(|ui| {
-                        field(ui, "…o paciente nuevo: nombre", &mut d.a.free_name, 240.0);
-                        field(ui, "Teléfono", &mut d.a.phone, 140.0);
-                    });
-                    if !d.a.free_name.is_empty() {
-                        d.a.first_visit = true;
-                    }
-                    // la cita ya guardada de alguien sin ficha (primera visita, pedida por internet…)
-                    if !d.is_new && !d.a.free_name.trim().is_empty() {
-                        match app.db.patient_with_phone(&d.a.phone) {
-                            Some(pid) => {
-                                let n = app.db.patient(pid).map(|p| format!("{} (Nº {})", p.full_name(), p.history_no)).unwrap_or_default();
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(RichText::new(format!("Ya hay una ficha con ese teléfono: {n}")).color(WARN));
-                                    if ui.button("Usar esta ficha").clicked() {
-                                        use_patient = Some(pid);
+                    None => {
+                        ui.add_sized([400.0, 34.0], egui::TextEdit::singleline(&mut d.search).hint_text("Buscar paciente existente…"));
+                        if !d.search.trim().is_empty() {
+                            for pid in pacientes::search(&app.db, &d.search, 5) {
+                                let n = app.db.patient(pid).map(|p| format!("{} · Nº {} · {}", p.full_name(), p.history_no, p.mobile)).unwrap_or_default();
+                                if ui.selectable_label(false, n).clicked() {
+                                    d.a.patient_id = Some(pid);
+                                    d.a.first_visit = false;
+                                    d.search.clear();
+                                }
+                            }
+                        }
+                        ui.horizontal(|ui| {
+                            field(ui, "…o paciente nuevo: nombre", &mut d.a.free_name, 240.0);
+                            field(ui, "Teléfono", &mut d.a.phone, 140.0);
+                        });
+                        if !d.a.free_name.is_empty() {
+                            d.a.first_visit = true;
+                        }
+                        // la cita ya guardada de alguien sin ficha (primera visita, pedida por internet…)
+                        if !d.is_new && !d.a.free_name.trim().is_empty() {
+                            match app.db.patient_with_phone(&d.a.phone) {
+                                Some(pid) => {
+                                    let n = app.db.patient(pid).map(|p| format!("{} (Nº {})", p.full_name(), p.history_no)).unwrap_or_default();
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(RichText::new(format!("Ya hay una ficha con ese teléfono: {n}")).color(WARN));
+                                        if ui.button("Usar esta ficha").clicked() {
+                                            use_patient = Some(pid);
+                                        }
+                                    });
+                                }
+                                None => {
+                                    if primary(ui, "＋ Dar de alta a este paciente").on_hover_text("Abre su ficha con los datos de la cita; al guardarla, sus citas quedan unidas a ella").clicked() {
+                                        make_patient = true;
                                     }
-                                });
-                            }
-                            None => {
-                                if primary(ui, "＋ Dar de alta a este paciente").on_hover_text("Abre su ficha con los datos de la cita; al guardarla, sus citas quedan unidas a ella").clicked() {
-                                    make_patient = true;
                                 }
                             }
                         }
                     }
                 }
-            }
-        });
-        ui.add_space(6.0);
-        card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Fecha").size(13.5).color(MUTED()));
-                    crate::screens::date_picker(ui, &format!("appt_date{}", d.a.id), &mut d.a.date);
-                });
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Hora").size(13.5).color(MUTED()));
-                    ui.horizontal(|ui| {
-                        let mut h = d.a.start.hour();
-                        let mut m = d.a.start.minute();
-                        ui.add(crate::theme::number(&mut h).range(7..=21).custom_formatter(|v, _| format!("{:02}", v as u32)));
-                        ui.label(":");
-                        ui.add(crate::theme::number(&mut m).range(0..=55).speed(0.3).custom_formatter(|v, _| format!("{:02}", v as u32)));
-                        let m = (m / 5) * 5;
-                        d.a.start = NaiveTime::from_hms_opt(h, m, 0).unwrap_or(d.a.start);
+            });
+            ui.add_space(6.0);
+            card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Fecha").size(13.5).color(MUTED()));
+                        crate::screens::date_picker(ui, &format!("appt_date{}", d.a.id), &mut d.a.date);
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Hora").size(13.5).color(MUTED()));
+                        ui.horizontal(|ui| {
+                            let mut h = d.a.start.hour();
+                            let mut m = d.a.start.minute();
+                            ui.add(crate::theme::number(&mut h).range(7..=21).custom_formatter(|v, _| format!("{:02}", v as u32)));
+                            ui.label(":");
+                            ui.add(crate::theme::number(&mut m).range(0..=55).speed(0.3).custom_formatter(|v, _| format!("{:02}", v as u32)));
+                            let m = (m / 5) * 5;
+                            d.a.start = NaiveTime::from_hms_opt(h, m, 0).unwrap_or(d.a.start);
+                        });
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Duración").size(13.5).color(MUTED()));
+                        ui.add(crate::theme::number(&mut d.a.minutes).range(5..=480).speed(5).suffix(" min"));
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Doctor").size(13.5).color(MUTED()));
+                        crate::theme::combo("dlg_doc").width(150.0).selected_text(app.db.doctor_alias(d.a.doctor_id)).show_ui(ui, |ui| {
+                            for c in app.db.collaborators.iter().filter(|c| c.active) {
+                                ui.selectable_value(&mut d.a.doctor_id, c.id, &c.alias);
+                            }
+                        });
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Gabinete").size(13.5).color(MUTED()));
+                        crate::theme::combo("dlg_box").width(140.0).selected_text(app.db.box_name(d.a.box_id)).show_ui(ui, |ui| {
+                            for b in app.db.boxes.iter().filter(|b| cid(b.center_id) == cid(app.db.config.current_center)) {
+                                ui.selectable_value(&mut d.a.box_id, b.id, &b.name);
+                            }
+                        });
                     });
                 });
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Duración").size(13.5).color(MUTED()));
-                    ui.add(crate::theme::number(&mut d.a.minutes).range(5..=480).speed(5).suffix(" min"));
-                });
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Doctor").size(13.5).color(MUTED()));
-                    crate::theme::combo("dlg_doc").width(150.0).selected_text(app.db.doctor_alias(d.a.doctor_id)).show_ui(ui, |ui| {
-                        for c in app.db.collaborators.iter().filter(|c| c.active) {
-                            ui.selectable_value(&mut d.a.doctor_id, c.id, &c.alias);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Tratamiento").size(13.5).color(MUTED()));
+                        let before = d.a.treatment_code.clone();
+                        let tariff = d.a.patient_id.and_then(|pid| app.db.patient(pid)).map(|p| p.tariff_id).unwrap_or(1);
+                        crate::screens::treatment_picker(ui, "dlg_tto", &app.db, tariff, &mut d.a.treatment_code, 260.0, |t| t.minutes > 0, |t| format!("{} ({} min)", t.description, t.minutes));
+                        if before != d.a.treatment_code
+                            && let Some(t) = app.db.treatment(&d.a.treatment_code)
+                        {
+                            d.a.minutes = t.minutes;
+                            d.a.reason = t.description.clone();
                         }
                     });
+                    field(ui, "Motivo", &mut d.a.reason, 300.0);
                 });
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Gabinete").size(13.5).color(MUTED()));
-                    crate::theme::combo("dlg_box").width(140.0).selected_text(app.db.box_name(d.a.box_id)).show_ui(ui, |ui| {
-                        for b in app.db.boxes.iter().filter(|b| cid(b.center_id) == cid(app.db.config.current_center)) {
-                            ui.selectable_value(&mut d.a.box_id, b.id, &b.name);
+                ui.label(RichText::new("Situación").size(13.5).color(MUTED()));
+                ui.horizontal_wrapped(|ui| {
+                    for st in ApptState::ALL {
+                        let sel = d.a.state == st;
+                        let c = rgb(st.color());
+                        let b = egui::Button::new(RichText::new(st.label()).font(crate::theme::mdf(13.5)).color(if sel { Color32::WHITE } else { mix(c, HEADING, 0.25) }))
+                            .fill(if sel { c } else { tint(c, 0.08) })
+                            .stroke(egui::Stroke::new(1.0, if sel { c } else { tint(c, 0.28) }))
+                            .corner_radius(CornerRadius::same(17))
+                            .min_size(egui::vec2(0.0, 32.0));
+                        if ui.add(b).clicked() {
+                            d.a.state = st;
                         }
-                    });
-                });
-            });
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Tratamiento").size(13.5).color(MUTED()));
-                    let before = d.a.treatment_code.clone();
-                    let tariff = d.a.patient_id.and_then(|pid| app.db.patient(pid)).map(|p| p.tariff_id).unwrap_or(1);
-                    crate::screens::treatment_picker(ui, "dlg_tto", &app.db, tariff, &mut d.a.treatment_code, 260.0, |t| t.minutes > 0, |t| format!("{} ({} min)", t.description, t.minutes));
-                    if before != d.a.treatment_code
-                        && let Some(t) = app.db.treatment(&d.a.treatment_code)
-                    {
-                        d.a.minutes = t.minutes;
-                        d.a.reason = t.description.clone();
                     }
                 });
-                field(ui, "Motivo", &mut d.a.reason, 300.0);
-            });
-            ui.label(RichText::new("Situación").size(13.5).color(MUTED()));
-            ui.horizontal_wrapped(|ui| {
-                for st in ApptState::ALL {
-                    let sel = d.a.state == st;
-                    let c = rgb(st.color());
-                    let b = egui::Button::new(RichText::new(st.label()).font(crate::theme::mdf(13.5)).color(if sel { Color32::WHITE } else { mix(c, HEADING, 0.25) }))
-                        .fill(if sel { c } else { tint(c, 0.08) })
-                        .stroke(egui::Stroke::new(1.0, if sel { c } else { tint(c, 0.28) }))
-                        .corner_radius(CornerRadius::same(17))
-                        .min_size(egui::vec2(0.0, 32.0));
-                    if ui.add(b).clicked() {
-                        d.a.state = st;
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut d.a.reminder_sent, "Recordatorio enviado");
-                ui.checkbox(&mut d.a.first_visit, "Primera visita");
-                if d.is_new && d.from_id.is_none() {
-                    ui.add_space(10.0);
-                    ui.label("Repetir");
-                    let names = ["No", "Cada semana", "Cada 2 semanas", "Cada mes"];
-                    crate::theme::combo("appt_rep").selected_text(names[d.repeat as usize % 4]).show_ui(ui, |ui| {
-                        for (i, n) in names.iter().enumerate() {
-                            ui.selectable_value(&mut d.repeat, i as u8, *n);
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut d.a.reminder_sent, "Recordatorio enviado");
+                    ui.checkbox(&mut d.a.first_visit, "Primera visita");
+                    if d.is_new && d.from_id.is_none() {
+                        ui.add_space(10.0);
+                        ui.label("Repetir");
+                        let names = ["No", "Cada semana", "Cada 2 semanas", "Cada mes"];
+                        crate::theme::combo("appt_rep").selected_text(names[d.repeat as usize % 4]).show_ui(ui, |ui| {
+                            for (i, n) in names.iter().enumerate() {
+                                ui.selectable_value(&mut d.repeat, i as u8, *n);
+                            }
+                        });
+                        if d.repeat > 0 {
+                            ui.add(crate::theme::number(&mut d.repeat_count).range(2..=52).suffix(" citas"));
                         }
-                    });
-                    if d.repeat > 0 {
-                        ui.add(crate::theme::number(&mut d.repeat_count).range(2..=52).suffix(" citas"));
                     }
+                    if let Some(t) = d.a.arrived_at {
+                        muted(ui, format!("Llegó {}", hm(t)));
+                    }
+                    if let Some(t) = d.a.seen_at {
+                        muted(ui, format!("· Pasó {}", hm(t)));
+                    }
+                    if let Some(t) = d.a.finished_at {
+                        muted(ui, format!("· Terminó {}", hm(t)));
+                    }
+                });
+                if !d.is_new
+                    && let Some(t) = crate::screens::whatsapp::appt_line(&app.db, d.a.id)
+                {
+                    ui.label(RichText::new(t).color(crate::screens::whatsapp::WA_GREEN));
                 }
-                if let Some(t) = d.a.arrived_at {
-                    muted(ui, format!("Llegó {}", hm(t)));
-                }
-                if let Some(t) = d.a.seen_at {
-                    muted(ui, format!("· Pasó {}", hm(t)));
-                }
-                if let Some(t) = d.a.finished_at {
-                    muted(ui, format!("· Terminó {}", hm(t)));
+                ui.label(RichText::new("Observaciones").size(13.5).color(MUTED()));
+                ui.add(egui::TextEdit::multiline(&mut d.a.notes).desired_rows(2).desired_width(f32::INFINITY));
+                // enlace personal de la cita (cita online activada)
+                if !d.is_new && app.db.booking.enabled && app.db.booking.links {
+                    ui.add_space(6.0);
+                    crate::screens::cita_online::appt_link_row(app, ui, d.a.id);
                 }
             });
-            if !d.is_new
-                && let Some(t) = crate::screens::whatsapp::appt_line(&app.db, d.a.id)
-            {
-                ui.label(RichText::new(t).color(crate::screens::whatsapp::WA_GREEN));
-            }
-            ui.label(RichText::new("Observaciones").size(13.5).color(MUTED()));
-            ui.add(egui::TextEdit::multiline(&mut d.a.notes).desired_rows(2).desired_width(f32::INFINITY));
-            // enlace personal de la cita (cita online activada)
-            if !d.is_new && app.db.booking.enabled && app.db.booking.links {
-                ui.add_space(6.0);
-                crate::screens::cita_online::appt_link_row(app, ui, d.a.id);
-            }
         });
         // avisos
         let end = d.a.end();
         if !d.a.state.is_cancelled() {
+            if let Some(o) = same_day(&app.db, &d) {
+                ui.label(RichText::new(format!("⚠ Ya tiene otra cita ese día, a las {} con {}.", hm(o.start), app.db.doctor_alias(o.doctor_id))).color(WARN));
+            }
             // festivo, la clínica no abre o el profesional no pasa consulta (dice cuál)
             if let Some(why) = app.db.schedule_problem(d.a.doctor_id, d.a.date, d.a.start, end) {
                 ui.label(RichText::new(format!("⚠ {why}")).color(WARN));
@@ -1029,6 +1112,11 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
                 if ui.add_enabled(!d.a.state.is_cancelled(), egui::Button::new("🖨 Tarjeta")).on_hover_text("Tarjeta con el día, la hora y el teléfono para dársela al paciente").clicked() {
                     print_card = true;
                 }
+                let came = crate::recepcion::attended(&d.a);
+                let proof = ui.add_enabled(came, egui::Button::new("🖨 Justificante")).on_hover_text("Justificante de asistencia con la hora de llegada y la de salida").on_disabled_hover_text("Marque antes que el paciente ha llegado");
+                if proof.clicked() {
+                    app.agenda.proof = Some(crate::recepcion::Proof::of(&d.a));
+                }
                 right_aligned(ui, |ui| {
                     if danger(ui, "Borrar cita").clicked() {
                         delete = true;
@@ -1042,6 +1130,7 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
                 muted(ui, format!("Reprogramación de la cita del {}", app.db.appointments.iter().find(|a| a.id == f).map(|a| format!("{} {}", fmt_date(a.date), hm(a.start))).unwrap_or_default()));
             }
         });
+        body.end(ui);
     });
     if print_card {
         // con lo que se ve en el cuadro, aunque no se haya guardado todavía
@@ -1142,6 +1231,12 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
     if open { Dialog::Appointment(d) } else { app.dialog_take_or_none() }
 }
 
+/// Otra cita en pie del mismo paciente ese día (no la que se está reprogramando).
+fn same_day<'a>(db: &'a Db, d: &ApptDraft) -> Option<&'a Appointment> {
+    let pid = d.a.patient_id?;
+    db.appointments.iter().filter(|a| a.patient_id == Some(pid) && a.date == d.a.date && a.id != d.a.id && Some(a.id) != d.from_id && !a.state.is_cancelled()).min_by_key(|a| a.start)
+}
+
 /// Tarjeta de la cita para el paciente (tamaño de tarjeta postal). No dice el
 /// motivo: la puede ver cualquiera.
 pub fn card_html(db: &Db, a: &Appointment) -> String {
@@ -1199,7 +1294,7 @@ fn blocks_dialog(app: &mut App, ctx: &egui::Context) {
             section(ui, "Bloqueos de agenda");
             let docs: Vec<(u32, String)> = app.db.collaborators.iter().filter(|c| c.active).map(|c| (c.id, c.alias.clone())).collect();
             let mut del = None;
-            egui::ScrollArea::vertical().id_salt("blk_list").max_height(220.0).show(ui, |ui| {
+            crate::theme::list_area(220.0).id_salt("blk_list").show(ui, |ui| {
                 for b in &app.db.blocks {
                     ui.horizontal(|ui| {
                         let when = b.date.map(fmt_date).unwrap_or_else(|| "Todos los días".into());
@@ -1278,7 +1373,7 @@ fn blocks_dialog(app: &mut App, ctx: &egui::Context) {
             let mut hdel = None;
             let mut hs: Vec<(usize, NaiveDate, String)> = app.db.holidays.iter().enumerate().map(|(i, h)| (i, h.date, h.name.clone())).collect();
             hs.sort_by_key(|h| h.1);
-            egui::ScrollArea::vertical().id_salt("hol_list").max_height(220.0).show(ui, |ui| {
+            crate::theme::list_area(220.0).id_salt("hol_list").show(ui, |ui| {
                 for (i, d, n) in &hs {
                     ui.horizontal(|ui| {
                         if crate::theme::small(ui, "🗑").on_hover_text("Quitar festivo").clicked() {

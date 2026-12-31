@@ -76,7 +76,7 @@ fn tariffs(app: &mut App, ui: &mut Ui) {
         cols.push(("", 40.0));
         let tbl = Table::new("tp", cols);
         tbl.header(ui);
-        egui::ScrollArea::vertical().id_salt("tps").max_height(380.0).show(ui, |ui| {
+        crate::theme::list_area(380.0).id_salt("tps").show(ui, |ui| {
             for tr in &base {
                 let specific = t.prices.iter().position(|p| p.code == tr.code);
                 ui.horizontal(|ui| {
@@ -145,7 +145,7 @@ fn treatments(app: &mut App, ui: &mut Ui) {
         let tbl = Table::new("tt", vec![("Código", 60.0), ("Descripción", 230.0), ("Grupo", 120.0), ("Precio", 90.0), ("Min.", 50.0)]);
         tbl.header(ui);
         let mut pick = None;
-        egui::ScrollArea::vertical().id_salt("tts").max_height(300.0).show(ui, |ui| {
+        crate::theme::list_area(300.0).id_salt("tts").show(ui, |ui| {
             for (i, t) in app.db.treatments.iter().filter(|t| q.is_empty() || fold(&t.description).contains(&q) || fold(&t.group).contains(&q) || fold(&t.code).contains(&q)).enumerate() {
                 let sel = app.lists.treat_sel.as_deref() == Some(t.code.as_str());
                 let group = match t.only_tariff {

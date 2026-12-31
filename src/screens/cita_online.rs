@@ -417,7 +417,7 @@ fn tunnel_card(app: &mut App, ui: &mut Ui) {
             }
             if !s.log.is_empty() {
                 egui::CollapsingHeader::new(RichText::new("Ver el registro de cloudflared").size(12.5)).id_salt("cf_log").show(ui, |ui| {
-                    egui::ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
+                    crate::theme::list_area(140.0).show(ui, |ui| {
                         for l in s.log.iter().rev().take(25) {
                             ui.label(RichText::new(l).size(11.0).monospace().color(MUTED()));
                         }

@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::model::*;
 use crate::theme::*;
+use chrono::Datelike;
 use egui::{Color32, Ui};
 
 pub fn centers_panel(app: &mut App, ui: &mut Ui) {
@@ -93,7 +94,7 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-const CSS: &str = "body{font-family:'Open Sans',Arial,sans-serif;max-width:820px;margin:36px auto;color:#1e293b}.head{display:flex;justify-content:space-between;border-bottom:3px solid #0e9688;padding-bottom:12px}.head b{font-size:20px}.muted{color:#64748b;font-size:13px}h1{font-size:22px;margin:22px 0 6px}table{width:100%;border-collapse:collapse;margin-top:14px}th{background:#eef3f8;color:#475569;font-size:12px;text-transform:uppercase;text-align:left;padding:8px}td{padding:8px;border-bottom:1px solid #e2e8f0;font-size:14px}td.n{text-align:right}tr.total td{font-weight:700;font-size:16px;border:none}.box{background:#f4f8fb;border-radius:8px;padding:12px;margin-top:16px;font-size:13px}.firma{margin-top:50px;display:flex;gap:80px}.firma div{border-top:1px solid #94a3b8;width:240px;padding-top:6px;font-size:12px;color:#64748b}@media print{body{margin:14mm}}";
+const CSS: &str = "body{font-family:'Open Sans',Arial,sans-serif;max-width:820px;margin:36px auto;color:#1e293b}.head{display:flex;justify-content:space-between;border-bottom:3px solid #0e9688;padding-bottom:12px}.head b{font-size:20px}.muted{color:#64748b;font-size:13px}h1{font-size:22px;margin:22px 0 6px}table{width:100%;border-collapse:collapse;margin-top:14px}th{background:#eef3f8;color:#475569;font-size:12px;text-transform:uppercase;text-align:left;padding:8px}td{padding:8px;border-bottom:1px solid #e2e8f0;font-size:14px}td.n,th.n{text-align:right}tr.total td{font-weight:700;font-size:16px;border:none}.box{background:#f4f8fb;border-radius:8px;padding:12px;margin-top:16px;font-size:13px}.firma{margin-top:50px;display:flex;gap:80px}.firma div{border-top:1px solid #94a3b8;width:240px;padding-top:6px;font-size:12px;color:#64748b}@media print{body{margin:14mm}}";
 
 pub fn open_html(ctx: &egui::Context, name: &str, html: String) -> Result<std::path::PathBuf, String> {
     let dir = crate::paths::documents().join(crate::brand::DIR).join("imprimir");
@@ -196,6 +197,69 @@ pub fn print_invoice(app: &App, ctx: &egui::Context, id: u32) -> Result<std::pat
         vf = crate::screens::verifactu::print_block(&app.db, &f),
     );
     open_html(ctx, &format!("factura_{}.html", f.code()), html)
+}
+
+/// Justificante de asistencia: quién, qué día y a qué horas. No dice a qué ha
+/// venido ni con quién ha estado: es para el trabajo o el colegio.
+pub fn proof_html(app: &App, a: &Appointment, p: &crate::recepcion::Proof) -> Result<String, String> {
+    if !crate::recepcion::attended(a) {
+        return Err("Marque antes que el paciente ha llegado.".into());
+    }
+    let hours = p.hours()?;
+    let pat = a.patient_id.and_then(|id| app.db.patient(id));
+    let who = pat.map(|p| p.full_name()).unwrap_or_else(|| a.free_name.trim().to_string());
+    let nif = pat.map(|p| p.nif.trim()).filter(|n| !n.is_empty()).map(|n| format!(", con NIF {},", esc(n))).unwrap_or_default();
+    let clinic = app.db.centers.iter().find(|x| x.id == cid(a.center_id)).filter(|_| app.db.multi_center()).map_or(app.db.config.name.clone(), |x| format!("{} · {}", app.db.config.name, x.name));
+    let with = p.companion.trim();
+    let with = if with.is_empty() { String::new() } else { format!("<p>Acompañante: <b>{}</b>.</p>", esc(with)) };
+    Ok(format!(
+        "<!doctype html><html lang='es'><head><meta charset='utf-8'><title>Justificante de asistencia</title><style>{CSS} p{{font-size:15px;line-height:1.6}}</style></head><body>{head}<h1>Justificante de asistencia</h1><p>{clinic} hace constar que <b>{who}</b>{nif} ha acudido a esta clínica el {day}{hours}.</p>{with}<p>Se entrega a petición de la persona interesada.</p><div class='muted'>Fecha: {today}</div><div class='firma'><div>Firma y sello de la clínica</div></div></body></html>",
+        head = header(app, a.center_id),
+        clinic = esc(&clinic),
+        who = esc(&who),
+        day = esc(&long_date(a.date)),
+        hours = if hours.is_empty() { String::new() } else { format!(", {hours}") },
+        today = fmt_date(app.today),
+    ))
+}
+
+/// Lo que ha pagado un paciente en un año (para la declaración de la renta, un
+/// seguro…), con sus facturas. No es una factura.
+pub fn year_html(app: &App, pid: u32, year: i32) -> Option<String> {
+    let p = app.db.patient(pid)?;
+    let pays = app.db.payments_in(pid, year);
+    if pays.is_empty() {
+        return None;
+    }
+    let (payer, nif) = if p.payer.is_empty() { (p.full_name(), p.nif.clone()) } else { (p.payer.name.trim().to_string(), p.payer.nif.trim().to_string()) };
+    let of = if p.payer.is_empty() { String::new() } else { format!("<br>Paciente: {}", esc(&p.full_name())) };
+    let mut by: std::collections::BTreeMap<&str, crate::cents::Cents> = Default::default();
+    let mut total = crate::cents::Cents::default();
+    let mut rows = String::new();
+    for x in &pays {
+        let c = crate::cents::Cents::from_eur(x.amount);
+        *by.entry(x.method.as_str()).or_default() += c;
+        total += c;
+        let concept = if x.amount < 0.0 { format!("Devolución. {}", x.concept) } else { x.concept.clone() };
+        rows.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class='n'>{}</td></tr>", fmt_date(x.date.date()), esc(&x.receipt_no), esc(&concept), esc(&x.method), esc(&c.to_string())));
+    }
+    let by: String = by.iter().filter(|_| by.len() > 1).map(|(m, c)| format!("<tr><td colspan='4' class='n'>Subtotal · {}</td><td class='n'>{}</td></tr>", esc(m), esc(&c.to_string()))).collect();
+    let mut inv: Vec<&Invoice> = app.db.invoices.iter().filter(|i| i.patient_id == pid && i.date.year() == year && !crate::verifactu::cancelled(&app.db, i.id)).collect();
+    inv.sort_by_key(|i| (i.date, i.id));
+    let inv = if inv.is_empty() {
+        String::new()
+    } else {
+        let r: String = inv.iter().map(|i| format!("<tr><td>{}</td><td>{}</td><td class='n'>{}</td></tr>", fmt_date(i.date), esc(&i.code()), esc(&money(i.total())))).collect();
+        format!("<h1>Facturas emitidas en {year}</h1><table><tr><th>Fecha</th><th>Número</th><th class='n'>Total</th></tr>{r}</table>")
+    };
+    Some(format!(
+        "<!doctype html><html lang='es'><head><meta charset='utf-8'><title>Pagos de {year}</title><style>{CSS}</style></head><body>{head}<h1>Pagos realizados en {year}</h1><div class='muted'>A fecha {today}</div><div class='box'><b>{payer}</b><br>NIF {nif}{of}</div><table><tr><th>Fecha</th><th>Recibo</th><th>Concepto</th><th>Forma de pago</th><th class='n'>Importe</th></tr>{rows}{by}<tr class='total'><td colspan='4' class='n'>TOTAL PAGADO</td><td class='n'>{total}</td></tr></table>{inv}<div class='box'><span class='muted'>Este documento resume los pagos; no sustituye a las facturas.</span></div><div class='firma'><div>Firma y sello de la clínica</div></div></body></html>",
+        head = header(app, app.db.config.current_center),
+        today = fmt_date(app.today),
+        payer = esc(&payer),
+        nif = esc(if nif.is_empty() { "—" } else { &nif }),
+        total = esc(&total.to_string()),
+    ))
 }
 
 /// Recibo imprimible de un cobro (o de una devolución). No es una factura.

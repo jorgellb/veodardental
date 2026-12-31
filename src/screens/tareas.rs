@@ -123,7 +123,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         let mut list: Vec<Task> = app.db.tasks.iter().filter(|t| (app.tasks.all_users || t.for_user(&me)) && (app.tasks.show_done || t.pending())).cloned().collect();
         list.sort_by_key(|t| (!t.pending(), t.due.unwrap_or(chrono::NaiveDate::MAX), t.id));
         let mut change = None;
-        egui::ScrollArea::vertical().id_salt("tasks_list").max_height(380.0).show(ui, |ui| {
+        crate::theme::list_area(380.0).id_salt("tasks_list").show(ui, |ui| {
             if list.is_empty() {
                 empty_state(ui, "No hay tareas pendientes.");
             }

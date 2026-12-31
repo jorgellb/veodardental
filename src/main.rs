@@ -76,6 +76,7 @@ mod portal;
 mod portal_paciente;
 #[cfg(test)]
 mod propiedades;
+mod recepcion;
 mod record;
 mod registro;
 mod rendimiento;

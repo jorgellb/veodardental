@@ -2619,3 +2619,31 @@ Tres avisos de la revisión automática sobre las correcciones de E-098. Los tre
 | `cargo test --workspace --all-targets --locked` | 0 | 769 pasan (767 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-100 Mejoras de recepción y ventanas que caben en la pantalla
+
+Nada de esto guarda datos nuevos: un puesto con la 0.2.2 sigue entendiendo los datos.
+
+- **Lo nuevo en recepción:**
+  - Justificante de asistencia con la hora de llegada y la de salida, sin el motivo (`ui_tests_mejoras::the_proof_of_attendance_says_the_hours_and_not_why`).
+  - «Falta para este día» en la agenda y en la hoja del día: laboratorio, firmas, cuestionarios y, solo con permiso de economía, lo que se debe (`recepcion::tests::what_is_missing_for_a_day`, `ui_tests_mejoras::what_is_missing_today_is_next_to_the_agenda`).
+  - Al dar cita, aviso de faltas en el último año y de otra cita el mismo día (`ui_tests_mejoras::who_misses_appointments_is_said_when_giving_another`, `ui_tests_mejoras::another_appointment_on_the_same_day_is_said`).
+  - Familia en el resumen de la ficha (`recepcion::tests::the_family_is_who_pays_who_is_paid_for_and_who_shares_a_phone`).
+  - Pagos del año para imprimir (`ui_tests_mejoras::the_payments_of_the_year_add_up`) y recordatorio de pago, que se escribe y no se envía solo (`ui_tests_mejoras::a_payment_reminder_is_written_but_not_sent`).
+- **Fallos de antes, encontrados al hacerlo y corregidos:**
+  - «Guardar paciente» quedaba fuera de la pantalla en la 0.2.2 publicada, medido sobre su código a 1366 × 768, 1440 × 900 y 1920 × 1080. En la 0.2.2 se sale del paso reduciendo con Ctrl y «−». Ahora las ventanas se desplazan, y en paciente, cita, presupuesto y factura los botones están siempre a la vista (`ui_tests_mejoras::every_window_can_be_finished_on_a_small_screen`).
+  - La ficha del paciente se montaba en pantallas estrechas (`ui_tests_mejoras::the_patient_form_fits_on_a_small_screen`).
+  - Las listas cercanas al borde de abajo se quedaban en una fila (`ui_tests_mejoras::the_lists_next_to_the_agenda_show_several_rows`).
+  - Un mensaje a varios pacientes podía llevar datos de salud y llegar a quien pidió limitar el uso de sus datos (`ui_tests_mejoras::nobody_who_limited_their_data_is_written_to`).
+  - El mensaje escrito para un paciente seguía escrito al pasar a otro (`ui_tests_mejoras::a_payment_reminder_is_written_but_not_sent`).
+- Seis de esas pruebas se pasaron también sin las correcciones, y fallaron las seis.
+- **Sin probar:** en Windows ni en macOS.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 787 pasan (785 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

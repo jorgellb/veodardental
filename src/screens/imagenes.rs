@@ -1073,7 +1073,7 @@ pub fn patient_tab(app: &mut App, ui: &mut Ui, pid: u32) {
                     empty_state(ui, "Sin imágenes. Capture con un equipo o importe ficheros.");
                 }
                 let ctx = ui.ctx().clone();
-                egui::ScrollArea::vertical().id_salt("gal").max_height(560.0).show(ui, |ui| {
+                crate::theme::list_area(560.0).id_salt("gal").show(ui, |ui| {
                     for img in &list {
                         let (img, here) = app.share.shown(app.db.in_network(), img);
                         let img = &img;
@@ -1381,7 +1381,7 @@ fn share_card(app: &mut App, ui: &mut Ui) {
             if !folders.is_empty() {
                 ui.collapsing(format!("Carpetas de las que se mandarán, si están en este ordenador ({})", folders.len() + 1), |ui| {
                     muted(ui, "La de las imágenes de los pacientes, y las siguientes. Si no reconoce alguna, no pulse el botón y mire qué imagen la usa.");
-                    egui::ScrollArea::vertical().id_salt("share_folders").max_height(140.0).show(ui, |ui| folders.iter().for_each(|f| muted(ui, f.as_str())));
+                    crate::theme::list_area(140.0).id_salt("share_folders").show(ui, |ui| folders.iter().for_each(|f| muted(ui, f.as_str())));
                 });
             }
         }

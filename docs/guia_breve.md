@@ -21,7 +21,10 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
   2. Paciente, profesional, gabinete, motivo y duración.
   3. «Guardar cita».
 
-  Para una serie (cada semana, cada mes), elija la repetición antes de guardar. En una cita ya guardada, «🖨 Tarjeta» imprime el día y la hora para dárselos al paciente.
+  Para una serie (cada semana, cada mes), elija la repetición antes de guardar. En una cita ya guardada, «🖨 Tarjeta» imprime el día y la hora para dárselos al paciente. Si el paciente ha faltado a otras citas en el último año o ya tiene otra ese mismo día, la cita lo dice.
+- **Preparar el día:** en la agenda, a la derecha, «Falta para este día» dice qué queda por tener listo: trabajos del laboratorio, documentos por firmar, cuestionarios caducados y lo que se debe. Vaya al día siguiente para dejarlo preparado. También sale en la hoja de «🖨 Imprimir día».
+- **Justificante de asistencia:** en la cita, «🖨 Justificante», cuando el paciente ya haya llegado. Lleva la hora de llegada y la de salida, que se pueden corregir, y no dice a qué ha venido.
+- **Familia:** en el «Resumen» de la ficha salen quienes comparten teléfono o titular de los pagos, con su próxima cita.
 - **Aceptaron y no tienen cita:** en «Presupuestos», «Aceptados sin cita» enseña a quién llamar, y desde ahí se le da la cita.
 - **Llegadas:** al llegar el paciente, márquelo en la cita y pasará a la «Sala de espera». Si Dirección lo activa en Configuración › «Cita online», el paciente puede avisar con su móvil leyendo el «Cartel de la llegada».
 - **Cobrar:**
@@ -29,7 +32,9 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
   2. Importe y forma de pago.
   3. «Registrar cobro».
 
-  El recibo sale con su número. Para imprimirlo, en la pestaña «Cuenta» de la ficha, pulse el cobro.
+  El recibo sale con su número. Para imprimirlo, en la pestaña «Cuenta» de la ficha, pulse el cobro. Allí mismo:
+  - «🖨 Pagos del año» resume lo pagado en un año, con sus facturas (para la renta o el seguro).
+  - «✉ Recordar el pago» deja escrito un mensaje con lo que debe. No se envía hasta que lo revise y pulse «Enviar».
 - **Cerrar la caja:** en «Caja», cuente el dinero, escríbalo y pulse «Cerrar caja con este arqueo». La diferencia sale en verde o en rojo; si no cuadra, el programa pregunta antes de cerrarla.
 - **Recordatorios y mensajes** («Comunicaciones»):
   - Los recordatorios se preparan solos el día laborable anterior a la cita.

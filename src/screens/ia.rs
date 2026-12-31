@@ -453,7 +453,7 @@ fn agent_editor(app: &mut App, ui: &mut Ui, ctx: &egui::Context, id: u32) {
                 let shown: Vec<&ia::ModelInfo> =
                     list.iter().filter(|m| f.is_empty() || fold(&m.id).contains(&f) || fold(&m.name).contains(&f)).filter(|m| !app.ia.only_free || m.free == Some(true)).filter(|m| app.ia.all_models || m.vision != Some(false)).collect();
                 muted(ui, format!("{} modelos", shown.len()));
-                egui::ScrollArea::vertical().id_salt(("ia_models", id)).max_height(220.0).show(ui, |ui| {
+                crate::theme::list_area(220.0).id_salt(("ia_models", id)).show(ui, |ui| {
                     for m in shown.iter().take(300) {
                         ui.horizontal(|ui| {
                             if ui.selectable_label(false, RichText::new(&m.id).font(mdf(13.0))).clicked() {

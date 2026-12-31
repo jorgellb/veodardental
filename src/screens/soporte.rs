@@ -32,7 +32,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
         let Some(report) = app.support.report.clone() else { return };
         ui.add_space(6.0);
         ui.label(RichText::new("Esto es todo lo que lleva:").color(MUTED()));
-        egui::ScrollArea::vertical().id_salt("soporte_prev").max_height(260.0).show(ui, |ui| {
+        crate::theme::list_area(260.0).id_salt("soporte_prev").show(ui, |ui| {
             let mut text = report.clone();
             ui.add(egui::TextEdit::multiline(&mut text).interactive(false).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
         });

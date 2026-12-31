@@ -58,7 +58,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 if list.is_empty() {
                     empty_state(ui, "No hay citas hoy");
                 }
-                egui::ScrollArea::vertical().id_salt("pizarra").max_height(520.0).show(ui, |ui| {
+                crate::theme::list_area(520.0).id_salt("pizarra").show(ui, |ui| {
                     for a in &list {
                         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
                         let p = ui.painter();

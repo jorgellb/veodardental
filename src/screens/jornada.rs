@@ -97,7 +97,7 @@ pub fn admin_panel(app: &mut App, ui: &mut Ui) {
         let u = app.jornada.user;
         let mut day = app.jornada.to;
         let mut shown = 0;
-        egui::ScrollArea::vertical().id_salt("jor_days").max_height(240.0).show(ui, |ui| {
+        crate::theme::list_area(240.0).id_salt("jor_days").show(ui, |ui| {
             while day >= app.jornada.from && shown < 62 {
                 let marks = effective(&app.db.punches, u, day);
                 if !marks.is_empty() {

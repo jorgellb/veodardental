@@ -5,7 +5,7 @@ use crate::app::{App, Dialog, PatTab};
 use crate::model::*;
 use crate::screens::{agenda, cobros, odontograma};
 use crate::theme::*;
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use egui::{Align2, Color32, CornerRadius, FontId, RichText, Sense, Ui, vec2};
 
 pub fn search(db: &Db, q: &str, limit: usize) -> Vec<u32> {
@@ -169,7 +169,7 @@ fn history_log(app: &App, ui: &mut Ui, pid: u32) {
         }
         Ok((list, integrity)) => {
             ui.label(RichText::new(integrity).color(if integrity.starts_with("Íntegro") { OK } else { DANGER }));
-            egui::ScrollArea::vertical().id_salt("accesos_hist").max_height(180.0).show(ui, |ui| {
+            crate::theme::list_area(180.0).id_salt("accesos_hist").show(ui, |ui| {
                 if list.is_empty() {
                     muted(ui, "Sin accesos apuntados.");
                 }
@@ -467,6 +467,9 @@ fn resumen(app: &mut App, ui: &mut Ui, pid: u32) {
             if future.is_empty() {
                 muted(ui, "Sin citas programadas.");
             }
+            if let Some(x) = app.db.absences(pid, app.today) {
+                ui.label(RichText::new(format!("⚠ {}.", x.text())).size(14.0).color(WARN));
+            }
             for a in future.iter().take(4) {
                 ui.horizontal(|ui| {
                     pill(ui, a.state.label(), rgb(a.state.color()));
@@ -490,6 +493,7 @@ fn resumen(app: &mut App, ui: &mut Ui, pid: u32) {
                     line(ui, format!("📞 {c}"));
                 }
             }
+            family_block(app, ui, pid);
         });
     });
     ui.add_space(10.0);
@@ -500,6 +504,32 @@ fn resumen(app: &mut App, ui: &mut Ui, pid: u32) {
         es.sort_by_key(|e| std::cmp::Reverse((e.date, e.id)));
         entries_table(app, ui, &es.into_iter().take(8).cloned().collect::<Vec<_>>(), false);
     });
+}
+
+/// Las otras fichas de la familia, con su próxima cita, para ir a ellas.
+fn family_block(app: &mut App, ui: &mut Ui, pid: u32) {
+    let db = &app.db;
+    let list = app.family.get(pid, |p| db.family(*p));
+    if list.is_empty() {
+        return;
+    }
+    let mut open = None;
+    ui.add_space(8.0);
+    section(ui, "Familia");
+    for (id, why) in list.iter() {
+        let Some(p) = app.db.patient(*id) else { continue };
+        let next = app.db.next_appt(*id, app.today).map(|a| format!("cita el {} a las {}", fmt_date(a.date), a.start.format("%H:%M"))).unwrap_or_else(|| "sin cita".into());
+        let years = p.age(app.today).map(|y| format!(" · {y} años")).unwrap_or_default();
+        ui.horizontal_wrapped(|ui| {
+            if ui.link(p.full_name()).on_hover_text("Abrir su ficha").clicked() {
+                open = Some(*id);
+            }
+            muted(ui, format!("{why}{years} · {next}"));
+        });
+    }
+    if let Some(id) = open {
+        app.open_patient(id, PatTab::Resumen);
+    }
 }
 
 fn entries_table(app: &mut App, ui: &mut Ui, es: &[MedEntry], actions: bool) {
@@ -760,15 +790,24 @@ fn filiacion(app: &mut App, ui: &mut Ui, pid: u32) {
 
 /// Nadie nace mañana: «40» en alguien nacido en 1940 no es 2040.
 fn born(d: NaiveDate) -> NaiveDate {
-    use chrono::Datelike;
     if d > crate::model::today() { d.with_year(d.year() - 100).unwrap_or(d) } else { d }
 }
 
+fn sex_radio(ui: &mut Ui, sex: &mut String) {
+    ui.horizontal(|ui| {
+        ui.radio_value(sex, "F".to_string(), "Mujer");
+        ui.radio_value(sex, "M".to_string(), "Hombre");
+    });
+}
+
 pub fn patient_form(ui: &mut Ui, p: &mut Patient, tariffs: &[(u32, String)], docs: &[(u32, String)]) {
-    ui.columns(2, |cols| {
+    // en una pantalla estrecha, una tarjeta debajo de la otra
+    let n = if ui.available_width() < 900.0 { 1 } else { 2 };
+    ui.columns(n, |cols| {
         card(&mut cols[0], |ui| {
             ui.set_width(ui.available_width());
             section(ui, "Datos personales");
+            let narrow = ui.available_width() < 500.0;
             ui.horizontal(|ui| {
                 field(ui, "Nombre", &mut p.first_name, 160.0);
                 field(ui, "Apellidos", &mut p.last_name, 220.0);
@@ -797,14 +836,19 @@ pub fn patient_form(ui: &mut Ui, p: &mut Patient, tariffs: &[(u32, String)], doc
                         }
                     }
                 });
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Sexo").size(13.5).color(MUTED()));
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut p.sex, "F".to_string(), "Mujer");
-                        ui.radio_value(&mut p.sex, "M".to_string(), "Hombre");
+                if !narrow {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Sexo").size(13.5).color(MUTED()));
+                        sex_radio(ui, &mut p.sex);
                     });
-                });
+                }
             });
+            if narrow {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Sexo").size(13.5).color(MUTED()));
+                    sex_radio(ui, &mut p.sex);
+                });
+            }
             if let Some(err) = nif_problem(&p.nif) {
                 ui.label(RichText::new(format!("⚠ {err}")).color(DANGER).size(13.5));
             }
@@ -821,7 +865,8 @@ pub fn patient_form(ui: &mut Ui, p: &mut Patient, tariffs: &[(u32, String)], doc
             ui.horizontal(|ui| {
                 field(ui, "Provincia", &mut p.province, 128.0);
                 field(ui, "Profesión", &mut p.profession, 144.0);
-                field(ui, "Procedencia", &mut p.referral, 128.0);
+                let w = ((ui.available_width() - 46.0) / 1.1).clamp(60.0, 128.0);
+                field(ui, "Procedencia", &mut p.referral, w);
                 ui.menu_button("▾", |ui| {
                     for r in crate::health::REFERRALS {
                         if ui.button(r).clicked() {
@@ -834,9 +879,10 @@ pub fn patient_form(ui: &mut Ui, p: &mut Patient, tariffs: &[(u32, String)], doc
                 .on_hover_text("Elegir procedencia");
             });
         });
-        card(&mut cols[1], |ui| {
+        card(&mut cols[n - 1], |ui| {
             ui.set_width(ui.available_width());
             section(ui, "Datos administrativos");
+            let narrow = ui.available_width() < 500.0;
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Tarifa / Mutua").size(13.5).color(MUTED()));
@@ -863,11 +909,16 @@ pub fn patient_form(ui: &mut Ui, p: &mut Patient, tariffs: &[(u32, String)], doc
                     ui.label(RichText::new("Descuento %").size(13.5).color(MUTED()));
                     ui.add(crate::theme::quantity(&mut p.discount_pct).range(0.0..=100.0).speed(0.5));
                 });
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Estado").size(13.5).color(MUTED()));
-                    ui.checkbox(&mut p.active, "Paciente activo");
-                });
+                if !narrow {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Estado").size(13.5).color(MUTED()));
+                        ui.checkbox(&mut p.active, "Paciente activo");
+                    });
+                }
             });
+            if narrow {
+                ui.checkbox(&mut p.active, "Paciente activo");
+            }
             ui.add_space(6.0);
             section(ui, "Domiciliación bancaria (SEPA)");
             ui.horizontal(|ui| {
@@ -896,7 +947,7 @@ pub fn patient_form(ui: &mut Ui, p: &mut Patient, tariffs: &[(u32, String)], doc
                 muted(ui, "Si paga otra persona (o es menor), las facturas van a su nombre. Vacío: a nombre del paciente.");
             }
             ui.horizontal(|ui| {
-                field(ui, "Nombre y apellidos", &mut p.payer.name, 210.0);
+                field(ui, "Nombre y apellidos", &mut p.payer.name, if narrow { 170.0 } else { 210.0 });
                 field(ui, "NIF", &mut p.payer.nif, 110.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Parentesco").size(13.5).color(MUTED()));
@@ -919,7 +970,7 @@ pub fn patient_form(ui: &mut Ui, p: &mut Patient, tariffs: &[(u32, String)], doc
             section(ui, "Protección de datos y comunicaciones");
             ui.checkbox(&mut p.accepts_gdpr, "Ha firmado el consentimiento de protección de datos");
             // otra finalidad: promociones (campañas), con la fecha en que lo dio
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let mut on = p.marketing.is_some();
                 if ui.checkbox(&mut on, "Acepta recibir promociones de la clínica (campañas)").changed() {
                     p.marketing = on.then(crate::model::today);
@@ -928,7 +979,7 @@ pub fn patient_form(ui: &mut Ui, p: &mut Patient, tariffs: &[(u32, String)], doc
                     ui.label(RichText::new(format!("desde el {}", d.format("%d/%m/%Y"))).size(12.5).color(MUTED()));
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut p.accepts_sms, "SMS");
                 ui.checkbox(&mut p.accepts_email, "Email");
                 ui.checkbox(&mut p.accepts_whatsapp, "WhatsApp");
@@ -968,9 +1019,10 @@ pub fn new_dialog(app: &mut App, ctx: &egui::Context, mut p: Box<Patient>) -> Di
     let mut open = true;
     let mut save = false;
     crate::theme::modal("new_patient").show(ctx, |ui| {
-        ui.set_width(1150.0);
+        ui.set_width((ctx.content_rect().width() - 84.0).min(1150.0));
+        let top = ui.cursor().top();
         title(ui, "Nuevo paciente", &format!("Se asignará el Nº de historial {}", p.history_no));
-        patient_form(ui, &mut p, &tariffs, &docs);
+        let (_, body) = modal_body(ui, "new_patient_body", top, |ui| patient_form(ui, &mut p, &tariffs, &docs));
         // posibles duplicados
         let dups: Vec<String> = if p.last_name.len() >= 3 || p.nif.len() >= 5 || p.mobile.len() >= 6 {
             app.db
@@ -998,6 +1050,7 @@ pub fn new_dialog(app: &mut App, ctx: &egui::Context, mut p: Box<Patient>) -> Di
                 muted(ui, "Nombre y apellidos son obligatorios.");
             }
         });
+        body.end(ui);
     });
     if save {
         let id = app.db.new_id();
@@ -1020,6 +1073,43 @@ pub fn new_dialog(app: &mut App, ctx: &egui::Context, mut p: Box<Patient>) -> Di
     }
     app.new_patient_for = None;
     app.dialog_take_or_none()
+}
+
+/// Deja escrito el recordatorio de pago en la pestaña Citas: se revisa y se
+/// envía a mano.
+fn remind_payment(app: &mut App, pid: u32) {
+    let Some((channel, _)) = app.db.channel_for(pid, true) else {
+        app.warn("No se le puede escribir: no acepta mensajes, no ha firmado la protección de datos o falta su móvil o su correo.");
+        return;
+    };
+    let Some(text) = app.db.debt_text(pid) else { return };
+    (app.comms.free_channel, app.comms.free_text) = (channel, text);
+    app.comms.show_free = true;
+    app.pat_tab = PatTab::Citas;
+    let plan = app.db.budgets.iter().any(|b| b.patient_id == pid && b.plan.is_some());
+    app.notify(if plan { "Mensaje escrito abajo, sin enviar. Este paciente paga a plazos: compruebe que el importe ya ha vencido." } else { "Mensaje escrito abajo, sin enviar: revíselo y pulse «Enviar»." });
+}
+
+/// «Pagos del año», con el año al lado.
+fn year_button(app: &mut App, ui: &mut Ui, pid: u32) {
+    let years = app.db.payment_years(pid);
+    let Some(last) = years.first().copied() else { return };
+    let key = egui::Id::unique(("pay_year", pid));
+    // en la primera mitad del año se pide el del año pasado, para la renta
+    let usual = if app.today.month() <= 6 && years.contains(&(app.today.year() - 1)) { app.today.year() - 1 } else { last };
+    let mut year = ui.data_mut(|d| d.get_temp::<i32>(key)).filter(|y| years.contains(y)).unwrap_or(usual);
+    if ui.button("🖨 Pagos del año").on_hover_text("Lo que ha pagado en ese año, con sus facturas: para la renta o el seguro").clicked() {
+        match crate::screens::centros::year_html(app, pid, year).ok_or_else(|| "No hay pagos ese año.".to_string()).and_then(|h| crate::screens::centros::open_html(ui.ctx(), &format!("pagos_{pid}_{year}.html"), h)) {
+            Ok(_) => app.notify(format!("Pagos de {year} abiertos para imprimir.")),
+            Err(e) => app.warn(e),
+        }
+    }
+    crate::theme::combo("pay_year").width(80.0).selected_text(year.to_string()).show_ui(ui, |ui| {
+        for y in &years {
+            ui.selectable_value(&mut year, *y, y.to_string());
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(key, year));
 }
 
 fn cuenta(app: &mut App, ui: &mut Ui, pid: u32) {
@@ -1059,6 +1149,10 @@ fn cuenta(app: &mut App, ui: &mut Ui, pid: u32) {
                 if app.can(crate::users::Perm::Caja) && app.db.patient_balance(pid) < -0.005 && ui.button("↩ Devolver dinero").on_hover_text("Devolver lo que el paciente tiene a favor").clicked() {
                     app.dialog = Dialog::Payment(cobros::PayDraft::refund(app, pid));
                 }
+                if app.db.patient_balance(pid) > 0.005 && ui.button("✉ Recordar el pago").on_hover_text("Prepara un mensaje con lo que debe, para revisarlo y enviarlo").clicked() {
+                    remind_payment(app, pid);
+                }
+                year_button(app, ui, pid);
             });
         });
         // Movimientos: cargos y abonos con saldo acumulado (y el cobro, para anularlo).

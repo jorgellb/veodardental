@@ -745,7 +745,7 @@ pub fn listin(app: &mut App, ui: &mut Ui) {
                     empty_state(ui, "Sin resultados.");
                 }
                 let mut act = None;
-                egui::ScrollArea::vertical().id_salt("dirl").max_height(520.0).show(ui, |ui| {
+                crate::theme::list_area(520.0).id_salt("dirl").show(ui, |ui| {
                     for (i, e) in list.iter().enumerate() {
                         let col = match e.kind {
                             "Paciente" => INFO,
@@ -951,20 +951,19 @@ pub fn consultas(app: &mut App, ui: &mut Ui) {
                 let mut n = 0;
                 let mut skipped = 0;
                 for id in &ids {
-                    let Some(p) = app.db.patient(*id).cloned() else { continue };
-                    if !p.accepts_gdpr || p.mobile.is_empty() || !(p.accepts_whatsapp || p.accepts_sms) {
+                    let Some((ch, to)) = app.db.channel_for(*id, false) else {
                         skipped += 1;
                         continue;
-                    }
-                    let ch = if p.accepts_whatsapp { crate::comms::Channel::WhatsApp } else { crate::comms::Channel::Sms };
+                    };
                     let mid = app.db.new_id();
-                    let text = app.db.fill(&app.tools.msg_text, *id, &[]);
+                    // sin los comodines con datos de salud
+                    let text = app.db.fill_message(&app.tools.msg_text, *id, &[]);
                     app.db.messages.push(crate::comms::Message {
                         id: mid,
                         patient_id: *id,
                         kind: crate::comms::MsgKind::Libre,
                         channel: ch,
-                        to: p.mobile.clone(),
+                        to,
                         subject: String::new(),
                         text,
                         created: now(),
@@ -983,13 +982,13 @@ pub fn consultas(app: &mut App, ui: &mut Ui) {
                     n += 1;
                 }
                 app.changed();
-                app.notify(format!("{n} mensajes preparados en Comunicaciones · {skipped} pacientes sin consentimiento o sin móvil"));
+                app.notify(format!("{n} mensajes preparados en Comunicaciones · {skipped} pacientes sin consentimiento, sin móvil o que no quieren mensajes"));
             }
         });
         let tbl = Table::new("qres", vec![("Nº", 70.0), ("Paciente", 230.0), ("Edad", 60.0), ("Móvil", 130.0), ("Población", 140.0), ("Tarifa", 170.0), ("Última visita", 110.0), ("Saldo", 100.0)]);
         tbl.header(ui);
         let mut open = None;
-        egui::ScrollArea::vertical().id_salt("qrl").max_height(420.0).show(ui, |ui| {
+        crate::theme::list_area(420.0).id_salt("qrl").show(ui, |ui| {
             for (i, id) in ids.iter().enumerate() {
                 let Some(p) = app.db.patient(*id) else { continue };
                 let bal = app.db.patient_balance(*id);

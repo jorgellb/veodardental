@@ -785,3 +785,313 @@ fn before_sharing_old_images_the_folders_are_shown() {
     let own = crate::model::images_dir().join("1001").display().to_string();
     assert!(h.query_by_label(&own).is_none(), "la suya no hace falta decirla");
 }
+
+// ───────────────────────── recepción: faltas, familia, justificante y pagos ─────────────────────────
+
+/// Una cita de hoy del paciente, ya guardada, con esas horas.
+fn visit(h: &mut Harness<'static, App>, pid: u32, state: crate::model::ApptState) -> crate::model::Appointment {
+    let a = h.state_mut();
+    let mut ap = a.db.appointments[0].clone();
+    (ap.id, ap.patient_id, ap.date, ap.state, ap.reason) = (a.db.new_id(), Some(pid), a.today, state, "Extracción secreta".into());
+    ap.center_id = a.db.config.current_center;
+    ap.arrived_at = chrono::NaiveTime::from_hms_opt(10, 5, 0);
+    ap.finished_at = chrono::NaiveTime::from_hms_opt(10, 50, 0);
+    a.db.appointments.push(ap.clone());
+    ap
+}
+
+fn edit(h: &mut Harness<'static, App>, a: crate::model::Appointment) {
+    h.state_mut().dialog = crate::app::Dialog::Appointment(crate::screens::agenda::ApptDraft { a, is_new: false, search: String::new(), repeat: 0, repeat_count: 4, from_id: None, wait_id: None });
+    steps(h, 3);
+}
+
+#[test]
+fn the_proof_of_attendance_says_the_hours_and_not_why() {
+    use crate::model::ApptState;
+    let mut h = laptop();
+    let waiting = visit(&mut h, 101, ApptState::Planificada);
+    edit(&mut h, waiting.clone());
+    h.get_by_label("🖨 Justificante").click();
+    steps(&mut h, 2);
+    assert!(h.state().agenda.proof.is_none(), "si no consta que ha venido, no hay justificante");
+    assert!(crate::screens::centros::proof_html(h.state(), &waiting, &crate::recepcion::Proof::of(&waiting)).is_err());
+    let came = visit(&mut h, 101, ApptState::Finalizada);
+    edit(&mut h, came.clone());
+    h.get_by_label("🖨 Justificante").click();
+    steps(&mut h, 3);
+    let mut p = h.state().agenda.proof.clone().unwrap();
+    assert_eq!((p.from.as_str(), p.to.as_str()), ("10:05", "10:50"));
+    p.companion = "<b>Marta</b>".into();
+    let html = crate::screens::centros::proof_html(h.state(), &came, &p).unwrap();
+    assert!(html.contains("de 10:05 a 10:50") && html.contains(&h.state().db.patient_name(101)), "{html}");
+    assert!(!html.contains("Extracción") && !html.contains("<b>Marta</b>") && html.contains("&lt;b&gt;Marta"), "{html}");
+    // con una hora imposible, avisa y no se cierra
+    assert!(h.get_by_label("🖨 Imprimir justificante").rect().bottom() <= 768.0);
+    h.state_mut().agenda.proof.as_mut().unwrap().to = "9:00".into();
+    steps(&mut h, 1);
+    h.get_by_label("🖨 Imprimir justificante").click();
+    steps(&mut h, 3);
+    assert!(h.state().toast.as_ref().is_some_and(|t| t.0.contains("posterior")) && h.state().agenda.proof.is_some());
+    // y al volver sigue la cita abierta
+    h.get_by_label("Volver a la cita").click();
+    steps(&mut h, 3);
+    assert!(h.state().agenda.proof.is_none());
+    assert!(h.get_by_label("🖨 Justificante").rect().bottom() <= 768.0, "se ve en un portátil");
+}
+
+#[test]
+fn who_misses_appointments_is_said_when_giving_another() {
+    let mut h = laptop();
+    let today = h.state().today;
+    h.state_mut().db.appointments.retain(|a| a.patient_id != Some(101));
+    let ap = visit(&mut h, 101, crate::model::ApptState::Planificada);
+    edit(&mut h, ap.clone());
+    assert!(h.query_by_label_contains("No acudió").is_none());
+    let old = visit(&mut h, 101, crate::model::ApptState::NoAcude);
+    h.state_mut().db.appointments.iter_mut().find(|a| a.id == old.id).unwrap().date = today - chrono::Duration::days(30);
+    steps(&mut h, 2);
+    assert!(h.query_by_label_contains("No acudió a su cita").is_some());
+}
+
+#[test]
+fn the_family_is_one_click_away() {
+    let mut h = laptop();
+    for p in h.state_mut().db.patients.iter_mut().filter(|p| [101, 102].contains(&p.id)) {
+        p.mobile = "611 222 333".into();
+    }
+    h.state_mut().open_patient(101, PatTab::Resumen);
+    steps(&mut h, 4);
+    let name = h.state().db.patient_name(102);
+    assert!(h.query_by_label_contains("mismo teléfono").is_some());
+    h.get_by_label(&name).click();
+    steps(&mut h, 3);
+    assert_eq!(h.state().patient, Some(102));
+}
+
+#[test]
+fn what_is_missing_today_is_next_to_the_agenda() {
+    let mut h = laptop();
+    let ap = visit(&mut h, 101, crate::model::ApptState::Planificada);
+    let a = h.state_mut();
+    a.db.appointments.retain(|x| x.id == ap.id);
+    a.db.patients.iter_mut().find(|p| p.id == 101).unwrap().accepts_gdpr = false;
+    (a.screen, a.agenda.date) = (Screen::Agenda, a.today);
+    steps(&mut h, 4);
+    assert!(h.query_by_label("Falta para este día (1)").is_some());
+    assert!(h.query_by_label_contains("firmar la protección de datos").is_some());
+    let a = h.state_mut();
+    let m = a.day_missing(a.today);
+    assert!(a.db.day_sheet_html(a.today, &m).contains("firmar la protección de datos"), "y en la hoja impresa");
+    // de un día pasado ya no hay nada que preparar
+    a.agenda.date = a.today - chrono::Duration::days(1);
+    steps(&mut h, 3);
+    assert!(h.query_by_label_contains("Falta para este día").is_none());
+}
+
+/// Deja a 101 debiendo dinero, con permiso para escribirle.
+fn owing(h: &mut Harness<'static, App>) -> String {
+    let a = h.state_mut();
+    a.db.payments.retain(|p| p.patient_id != 101);
+    a.db.entries.retain(|e| e.patient_id != 101);
+    let id = a.db.add_entry(101, "0802", vec![11], vec![], crate::model::TxState::Realizado, 2, a.today);
+    a.db.entries.iter_mut().find(|e| e.id == id).unwrap().price = 600.0;
+    let p = a.db.patients.iter_mut().find(|p| p.id == 101).unwrap();
+    (p.accepts_gdpr, p.accepts_whatsapp, p.restricted, p.blocked) = (true, true, None, None);
+    p.mobile = "611222333".into();
+    a.open_patient(101, PatTab::Cuenta);
+    let owed = crate::model::money(a.db.patient_balance(101));
+    steps(h, 4);
+    owed
+}
+
+#[test]
+fn a_payment_reminder_is_written_but_not_sent() {
+    let mut h = laptop();
+    let owed = owing(&mut h);
+    let before = h.state().db.messages.len();
+    h.get_by_label("✉ Recordar el pago").click();
+    steps(&mut h, 3);
+    let a = h.state();
+    assert!(a.pat_tab == PatTab::Citas && a.comms.free_text.contains(&owed), "{}", a.comms.free_text);
+    assert_eq!(a.db.messages.len(), before, "lo envía la persona, tras leerlo");
+    steps(&mut h, 3);
+    assert!(h.get_by_label("Enviar").rect().bottom() <= 740.0, "a la vista, sin buscarlo");
+    // al pasar a otro paciente no queda escrito: se lo mandaría a quien no es
+    h.state_mut().open_patient(102, PatTab::Citas);
+    steps(&mut h, 3);
+    assert!(h.state().comms.free_text.is_empty());
+}
+
+#[test]
+fn nobody_who_limited_their_data_is_written_to() {
+    let mut h = laptop();
+    owing(&mut h);
+    let a = h.state_mut();
+    let today = a.today;
+    a.db.patients.iter_mut().find(|p| p.id == 101).unwrap().restricted = Some(crate::rgpd::Mark { since: today.and_hms_opt(9, 0, 0).unwrap(), by: String::new(), reason: String::new() });
+    let before = a.db.messages.len();
+    h.get_by_label("✉ Recordar el pago").click();
+    steps(&mut h, 3);
+    assert!(h.state().comms.free_text.is_empty() && h.state().pat_tab == PatTab::Cuenta);
+    // tampoco a mano, ni en un mensaje para varios
+    h.state_mut().open_patient(101, PatTab::Citas);
+    steps(&mut h, 3);
+    h.state_mut().comms.free_text = "Hola".into();
+    h.get_by_label("Comunicaciones con el paciente").scroll_to_me();
+    steps(&mut h, 4);
+    h.get_by_label("Enviar").click();
+    steps(&mut h, 3);
+    assert_eq!(h.state().db.messages.len(), before);
+    let a = h.state_mut();
+    (a.screen, a.lists.report_tab) = (Screen::Informes, 6);
+    (a.tools.query_ids, a.tools.msg_text) = (Some(vec![101, 102]), "Hola [NOMBRE] [TRATAMIENTOS]".into());
+    let p = a.db.patients.iter_mut().find(|p| p.id == 102).unwrap();
+    (p.accepts_gdpr, p.accepts_whatsapp, p.mobile) = (true, true, "611222334".into());
+    steps(&mut h, 4);
+    h.get_by_label("Preparar mensajes (WhatsApp/SMS)").scroll_to_me();
+    steps(&mut h, 4);
+    h.get_by_label("Preparar mensajes (WhatsApp/SMS)").click();
+    steps(&mut h, 3);
+    let a = h.state();
+    let sent: Vec<_> = a.db.messages.iter().filter(|m| m.kind == crate::comms::MsgKind::Libre && [101, 102].contains(&m.patient_id)).map(|m| (m.patient_id, m.text.trim().to_string())).collect();
+    assert_eq!(sent, [(102, format!("Hola {}", a.db.patient(102).unwrap().first_name))], "sin los datos de salud");
+}
+
+#[test]
+fn the_payments_of_the_year_add_up() {
+    use chrono::Datelike;
+    let mut h = laptop();
+    owing(&mut h);
+    let a = h.state_mut();
+    assert!(crate::screens::centros::year_html(a, 101, a.today.year()).is_none(), "sin pagos no hay documento");
+    a.db.add_payment(101, 100.5, "Tarjeta", "Corona <b>11</b>");
+    a.db.add_payment(101, 50.0, "Efectivo", "");
+    let year = a.db.payment_years(101)[0];
+    let html = crate::screens::centros::year_html(a, 101, year).unwrap();
+    for s in ["150,50", "100,50", "Tarjeta", "Efectivo", "no sustituye a las facturas", "&lt;b&gt;11"] {
+        assert!(html.contains(s), "falta «{s}»: {html}");
+    }
+    steps(&mut h, 3);
+    assert!(h.query_by_label("🖨 Pagos del año").is_some());
+}
+
+/// Se llega a los botones de todas las ventanas en la más pequeña que admite el
+/// programa y en las pantallas corrientes. «Guardar paciente» quedaba fuera
+/// hasta en una de 1920 × 1080 (0.2.2).
+#[test]
+fn every_window_can_be_finished_on_a_small_screen() {
+    use crate::app::Dialog;
+    let open = |size: egui::Vec2, set: &dyn Fn(&mut App)| {
+        let mut h = laptop();
+        h.set_size(size);
+        set(h.state_mut());
+        steps(&mut h, 6);
+        h
+    };
+    type Case<'a> = (&'a str, &'a dyn Fn(&mut App));
+    let cases: [Case; 8] = [
+        ("Guardar cita", &|a| {
+            // con todos los avisos a la vez
+            let mut x = a.db.appointments.iter().find(|x| x.patient_id == Some(101)).unwrap().clone();
+            (a.db.booking.enabled, a.db.booking.links) = (true, true);
+            let mut other = x.clone();
+            other.id = a.db.new_id();
+            a.db.appointments.push(other);
+            for d in [10, 20] {
+                let mut y = x.clone();
+                (y.id, y.date, y.state) = (a.db.new_id(), a.today - chrono::Duration::days(d), crate::model::ApptState::NoAcude);
+                a.db.appointments.push(y);
+            }
+            let e = a.db.add_entry(101, "0802", vec![11], vec![], crate::model::TxState::Realizado, 2, a.today);
+            a.db.entries.iter_mut().find(|x| x.id == e).unwrap().price = 9000.0;
+            a.db.new_lab_work(101, Some(e), 3, 7);
+            x.state = crate::model::ApptState::Planificada;
+            a.dialog = Dialog::Appointment(crate::screens::agenda::ApptDraft { a: x, is_new: false, search: String::new(), repeat: 0, repeat_count: 4, from_id: None, wait_id: None });
+        }),
+        ("Cobrar", &|a| a.dialog = Dialog::Payment(crate::screens::cobros::PayDraft::new(a, 101))),
+        ("Guardar paciente", &|a| a.dialog = Dialog::NewPatient(Box::new(crate::screens::pacientes::blank_patient(&a.db, a.today)))),
+        ("🖨 Imprimir / PDF", &|a| a.dialog = Dialog::Budget(a.db.budgets.iter().max_by_key(|b| b.lines.len()).unwrap().id)),
+        ("🖨 Imprimir / PDF", &|a| a.dialog = Dialog::Invoice(a.db.invoices.iter().find(|i| i.rectifies.is_none()).unwrap().id)),
+        ("Cerrar", &|a| (a.screen, a.agenda.blocks_open) = (Screen::Agenda, true)),
+        ("＋ Añadir tarea", &|a| a.tasks.open = true),
+        ("Cerrar", &|a| crate::screens::papelera::open(a)),
+    ];
+    let mut bad = vec![];
+    for size in [crate::theme::MIN_WINDOW, egui::vec2(1366.0, 705.0), egui::vec2(1440.0, 900.0), egui::vec2(1920.0, 1017.0)] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        for (i, (label, set)) in cases.iter().enumerate() {
+            let mut h = open(size, set);
+            // en las largas, a la vista; en las demás, vale con desplazar
+            if ![0, 2, 3, 4].contains(&i) {
+                for n in h.query_all_by_label(label) {
+                    n.scroll_to_me();
+                }
+                steps(&mut h, 8);
+            }
+            if !h.query_all_by_label(label).any(|n| screen.contains_rect(n.rect())) {
+                bad.push(format!("{size:?} {i} «{label}»: {:?}", h.query_all_by_label(label).map(|n| n.rect()).collect::<Vec<_>>()));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "fuera de la pantalla: {bad:#?}");
+}
+
+#[test]
+fn another_appointment_on_the_same_day_is_said() {
+    let mut h = laptop();
+    h.state_mut().db.appointments.retain(|a| a.patient_id != Some(101));
+    let one = visit(&mut h, 101, crate::model::ApptState::Planificada);
+    edit(&mut h, one.clone());
+    assert!(h.query_by_label_contains("Ya tiene otra cita ese día").is_none());
+    let other = visit(&mut h, 101, crate::model::ApptState::Planificada);
+    steps(&mut h, 2);
+    assert!(h.query_by_label_contains("Ya tiene otra cita ese día").is_some());
+    h.state_mut().db.appointments.iter_mut().find(|a| a.id == other.id).unwrap().state = crate::model::ApptState::Anulada;
+    steps(&mut h, 2);
+    assert!(h.query_by_label_contains("Ya tiene otra cita ese día").is_none(), "la anulada no cuenta");
+}
+
+/// La ficha del paciente no se monta ni se sale en una pantalla estrecha.
+#[test]
+fn the_patient_form_fits_on_a_small_screen() {
+    for size in [crate::theme::MIN_WINDOW, egui::vec2(1280.0, 720.0), egui::vec2(1366.0, 768.0)] {
+        let mut h = laptop();
+        h.set_size(size);
+        h.state_mut().open_patient(101, PatTab::Filiacion);
+        steps(&mut h, 5);
+        let left = |s: &str| h.get_by_label(s).rect();
+        let (one, two) = (left("Datos personales"), left("Datos administrativos"));
+        let edge = if two.top() > one.bottom() { size.x } else { two.left() - 18.0 };
+        for s in ["Mujer", "Hombre", "▾"] {
+            assert!(left(s).right() <= edge, "{s} a {size:?}: {:?} se sale de {edge}", left(s));
+        }
+        for s in ["Paciente activo", "Firmado", "WhatsApp"] {
+            assert!(left(s).right() <= size.x - 18.0 && left(s).height() < 45.0, "{s} a {size:?}: {:?}", left(s));
+        }
+    }
+}
+
+/// Las listas de la agenda no se quedan en una fila en un portátil.
+#[test]
+fn the_lists_next_to_the_agenda_show_several_rows() {
+    let mut h = laptop();
+    h.set_size(egui::vec2(1366.0, 705.0));
+    let (rows, a) = (5, h.state_mut());
+    a.db.booking_requests.clear();
+    let first = a.db.appointments[0].clone();
+    a.db.appointments.clear();
+    for i in 0..rows {
+        let mut x = first.clone();
+        (x.id, x.patient_id, x.free_name, x.date, x.state) = (a.db.new_id(), None, format!("Persona {i}"), a.today, crate::model::ApptState::Planificada);
+        x.center_id = a.db.config.current_center;
+        a.db.appointments.push(x);
+    }
+    a.changed();
+    (a.screen, a.agenda.date, a.lists.scroll_to) = (Screen::Agenda, a.today, Some(400.0));
+    steps(&mut h, 6);
+    // «darle de alta la ficha», una por cita: la última queda dentro de su lista
+    let all: Vec<_> = h.query_all_by_label("darle de alta la ficha").map(|n| n.rect()).collect();
+    assert_eq!(all.len(), rows);
+    let next = h.get_by_label("Buscar hueco libre").rect().top();
+    assert!(all.last().unwrap().bottom() < next, "{all:?} · {next}");
+}

@@ -421,7 +421,7 @@ fn report(app: &mut App, ui: &mut Ui) {
     if !rep.duplicates.is_empty() {
         ui.add_space(6.0);
         ui.label(RichText::new(format!("Posibles duplicados ({}): decida cada uno y repita el simulacro", rep.duplicates.len())).family(sb()));
-        egui::ScrollArea::vertical().id_salt("mig_dups").max_height(220.0).show(ui, |ui| {
+        crate::theme::list_area(220.0).id_salt("mig_dups").show(ui, |ui| {
             for d in &rep.duplicates {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!("Fila {} · {} {} parece el nº {} ({})", d.row, d.key, d.name, d.history_no, d.why));
@@ -450,7 +450,7 @@ fn report(app: &mut App, ui: &mut Ui) {
     if !diff.is_empty() {
         ui.add_space(6.0);
         ui.label(RichText::new(format!("Pacientes que no cuadran ({})", diff.len())).family(sb()));
-        egui::ScrollArea::vertical().id_salt("mig_diff").max_height(200.0).show(ui, |ui| {
+        crate::theme::list_area(200.0).id_salt("mig_diff").show(ui, |ui| {
             for p in diff {
                 ui.label(format!("{} {}: {}", p.key, p.name, Report::differences(p)));
             }
@@ -470,7 +470,7 @@ fn report(app: &mut App, ui: &mut Ui) {
             }
         });
         let show = app.imp.mig.show;
-        egui::ScrollArea::vertical().id_salt("mig_probs").max_height(260.0).show(ui, |ui| {
+        crate::theme::list_area(260.0).id_salt("mig_probs").show(ui, |ui| {
             for p in rep.problems.iter().filter(|p| show.is_none_or(|k| k == p.kind)).take(2000) {
                 let row = if p.row == 0 { "toda la hoja".to_string() } else { format!("fila {}", p.row) };
                 let color = match p.kind {

@@ -199,6 +199,7 @@ pub fn invoice_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
     let mut goto = None;
     crate::theme::modal("inv_dlg").show(ctx, |ui| {
         ui.set_width(860.0);
+        let top = ui.cursor().top();
         ui.horizontal(|ui| {
             title(ui, &format!("{} {}", if f.rectifies.is_some() { "Factura rectificativa" } else { "Factura" }, f.code()), &format!("Fecha de expedición {} · emitida por {}", fmt_date(f.date), f.user));
             right_aligned(ui, |ui| {
@@ -207,82 +208,89 @@ pub fn invoice_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
                 }
             });
         });
-        ui.columns(2, |cols| {
-            card(&mut cols[0], |ui| {
-                ui.set_width(ui.available_width());
-                section(ui, "Emisor");
-                ui.label(&app.db.config.name);
-                muted(ui, format!("NIF {}", app.db.config.nif));
-                muted(ui, &app.db.config.address);
-            });
-            card(&mut cols[1], |ui| {
-                ui.set_width(ui.available_width());
-                section(ui, "Cliente");
-                ui.label(&f.client_name);
-                muted(ui, if f.client_nif.is_empty() { "Sin NIF (factura simplificada)".to_string() } else { format!("NIF {}", f.client_nif) });
-                muted(ui, &f.client_address);
-                if !f.patient_name.is_empty() {
-                    muted(ui, format!("Paciente: {}", f.patient_name));
-                }
-            });
-        });
-        ui.add_space(6.0);
-        card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let tbl = Table::new("invlines", vec![("Código", 64.0), ("Concepto", 300.0), ("Piezas", 90.0), ("Uds.", 50.0), ("Precio", 100.0), ("Dto.", 60.0), ("IVA", 60.0), ("Importe", 100.0)]);
-            tbl.header(ui);
-            for (i, l) in f.lines.iter().enumerate() {
-                let teeth: Vec<String> = l.teeth.iter().map(|t| t.to_string()).collect();
-                tbl.row(ui, i, false, &[cell(&l.code), cell(&l.description), cell(teeth.join("-")), cell(l.units.to_string()), cell(money(l.price)), cell(format!("{:.0}%", l.discount_pct)), cell(format!("{:.0}%", l.vat_pct)), cell(money(l.base()))]);
-            }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new(format!("Base imponible {}  ·  IVA {}", money(f.base()), money(f.vat()))).font(crate::theme::mdf(13.5)).color(MUTED()));
-                    ui.label(RichText::new(f.exemption_legend()).font(crate::theme::mdf(12.3)).color(SUBTLE()));
+        let (_, body) = modal_body(ui, "invoice_body", top, |ui| {
+            ui.columns(2, |cols| {
+                card(&mut cols[0], |ui| {
+                    ui.set_width(ui.available_width());
+                    section(ui, "Emisor");
+                    ui.label(&app.db.config.name);
+                    muted(ui, format!("NIF {}", app.db.config.nif));
+                    muted(ui, &app.db.config.address);
                 });
-                right_aligned(ui, |ui| {
-                    let c = if f.total() < 0.0 { DANGER } else { ACCENT_DARK };
-                    egui::Frame::new().fill(tint(c, 0.08)).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            // el diseño va de derecha a izquierda: primero el importe
-                            ui.label(RichText::new(money(f.total())).font(crate::theme::df(24.0)).color(c));
-                            ui.label(RichText::new("TOTAL").font(crate::theme::sbf(12.5)).color(mix(c, MUTED(), 0.4)));
+                card(&mut cols[1], |ui| {
+                    ui.set_width(ui.available_width());
+                    section(ui, "Cliente");
+                    ui.label(&f.client_name);
+                    muted(ui, if f.client_nif.is_empty() { "Sin NIF (factura simplificada)".to_string() } else { format!("NIF {}", f.client_nif) });
+                    muted(ui, &f.client_address);
+                    if !f.patient_name.is_empty() {
+                        muted(ui, format!("Paciente: {}", f.patient_name));
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let tbl = Table::new("invlines", vec![("Código", 64.0), ("Concepto", 300.0), ("Piezas", 90.0), ("Uds.", 50.0), ("Precio", 100.0), ("Dto.", 60.0), ("IVA", 60.0), ("Importe", 100.0)]);
+                tbl.header(ui);
+                for (i, l) in f.lines.iter().enumerate() {
+                    let teeth: Vec<String> = l.teeth.iter().map(|t| t.to_string()).collect();
+                    tbl.row(
+                        ui,
+                        i,
+                        false,
+                        &[cell(&l.code), cell(&l.description), cell(teeth.join("-")), cell(l.units.to_string()), cell(money(l.price)), cell(format!("{:.0}%", l.discount_pct)), cell(format!("{:.0}%", l.vat_pct)), cell(money(l.base()))],
+                    );
+                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(RichText::new(format!("Base imponible {}  ·  IVA {}", money(f.base()), money(f.vat()))).font(crate::theme::mdf(13.5)).color(MUTED()));
+                        ui.label(RichText::new(f.exemption_legend()).font(crate::theme::mdf(12.3)).color(SUBTLE()));
+                    });
+                    right_aligned(ui, |ui| {
+                        let c = if f.total() < 0.0 { DANGER } else { ACCENT_DARK };
+                        egui::Frame::new().fill(tint(c, 0.08)).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                // el diseño va de derecha a izquierda: primero el importe
+                                ui.label(RichText::new(money(f.total())).font(crate::theme::df(24.0)).color(c));
+                                ui.label(RichText::new("TOTAL").font(crate::theme::sbf(12.5)).color(mix(c, MUTED(), 0.4)));
+                            });
                         });
                     });
                 });
             });
+            if let Some(r) = f.rectifies {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("Rectifica a la factura {} · motivo: {}", app.db.invoice(r).map(|i| i.code()).unwrap_or_default(), f.reason)).color(WARN));
+                    if crate::theme::small(ui, "Ver original").clicked() {
+                        goto = Some(r);
+                    }
+                });
+            }
+            if let Some(r) = f.rectified_by {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("Anulada por la rectificativa {}", app.db.invoice(r).map(|i| i.code()).unwrap_or_default())).color(DANGER));
+                    if crate::theme::small(ui, "Ver rectificativa").clicked() {
+                        goto = Some(r);
+                    }
+                });
+            }
+            ui.add_space(6.0);
+            // QR, leyenda VERI*FACTU, huellas y estado del envío a la AEAT
+            crate::screens::verifactu::invoice_box(app, ui, &f);
+            ui.add_space(10.0);
+            if f.rectifies.is_none() && f.rectified_by.is_none() && !crate::verifactu::cancelled(&app.db, f.id) {
+                ui.horizontal(|ui| {
+                    ui.add_sized([340.0, 36.0], egui::TextEdit::singleline(&mut app.lists.rect_reason).hint_text("Motivo de la rectificación"));
+                    if danger(ui, "Emitir rectificativa").clicked() {
+                        rectify = true;
+                    }
+                });
+                ui.add_space(4.0);
+            }
         });
-        if let Some(r) = f.rectifies {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Rectifica a la factura {} · motivo: {}", app.db.invoice(r).map(|i| i.code()).unwrap_or_default(), f.reason)).color(WARN));
-                if crate::theme::small(ui, "Ver original").clicked() {
-                    goto = Some(r);
-                }
-            });
-        }
-        if let Some(r) = f.rectified_by {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Anulada por la rectificativa {}", app.db.invoice(r).map(|i| i.code()).unwrap_or_default())).color(DANGER));
-                if crate::theme::small(ui, "Ver rectificativa").clicked() {
-                    goto = Some(r);
-                }
-            });
-        }
-        ui.add_space(6.0);
-        // QR, leyenda VERI*FACTU, huellas y estado del envío a la AEAT
-        crate::screens::verifactu::invoice_box(app, ui, &f);
-        ui.add_space(10.0);
-        if f.rectifies.is_none() && f.rectified_by.is_none() && !crate::verifactu::cancelled(&app.db, f.id) {
-            ui.horizontal(|ui| {
-                ui.add_sized([340.0, 36.0], egui::TextEdit::singleline(&mut app.lists.rect_reason).hint_text("Motivo de la rectificación"));
-                if danger(ui, "Emitir rectificativa").clicked() {
-                    rectify = true;
-                }
-            });
-            ui.add_space(4.0);
-        }
         let (sep, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 9.0), egui::Sense::hover());
         ui.painter().hline(sep.x_range(), sep.center().y, egui::Stroke::new(1.0, HAIRLINE()));
         ui.horizontal(|ui| {
@@ -307,6 +315,7 @@ pub fn invoice_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
                 }
             });
         });
+        body.end(ui);
     });
     if rectify {
         let reason = app.lists.rect_reason.clone();

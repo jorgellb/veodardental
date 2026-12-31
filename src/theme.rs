@@ -480,15 +480,82 @@ pub fn combo(id: impl egui::AsIdSalt) -> egui::ComboBox<'static> {
 }
 
 /// Diálogo modal con márgenes amplios, esquinas redondeadas y sombra profunda.
-pub fn modal(id: &str) -> egui::Modal {
-    egui::Modal::new(egui::Id::unique(id))
-        .frame(Frame::new().fill(CARD).corner_radius(CornerRadius::same(20)).inner_margin(Margin::symmetric(30, 26)).stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(16, 44, 37, 18))).shadow(egui::Shadow {
-            offset: [0, 24],
-            blur: 64,
-            spread: 0,
-            color: Color32::from_rgba_unmultiplied(7, 21, 19, 62),
-        }))
-        .backdrop_color(Color32::from_rgba_unmultiplied(7, 21, 19, 112))
+pub fn modal(id: &str) -> Modal {
+    Modal(
+        egui::Modal::new(egui::Id::unique(id))
+            .frame(Frame::new().fill(CARD).corner_radius(CornerRadius::same(20)).inner_margin(Margin::symmetric(30, 26)).stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(16, 44, 37, 18))).shadow(egui::Shadow {
+                offset: [0, 24],
+                blur: 64,
+                spread: 0,
+                color: Color32::from_rgba_unmultiplied(7, 21, 19, 62),
+            }))
+            .backdrop_color(Color32::from_rgba_unmultiplied(7, 21, 19, 112)),
+    )
+}
+
+/// Una ventana encima de todo. La que no cabe en la pantalla se desplaza, para
+/// llegar siempre a sus botones.
+pub struct Modal(egui::Modal);
+
+impl Modal {
+    pub fn show<R>(self, ctx: &egui::Context, add: impl FnOnce(&mut Ui) -> R) -> egui::ModalResponse<R> {
+        self.0.show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("modal")
+                .max_height(modal_height(ctx))
+                // sin esto se queda con la altura del primer fotograma
+                .min_scrolled_height(modal_height(ctx))
+                .show(ui, |ui| {
+                    // que no se corten las sombras de las tarjetas
+                    ui.set_clip_rect(ui.clip_rect().expand2(vec2(28.0, 10.0)));
+                    add(ui)
+                })
+                .inner
+        })
+    }
+}
+
+/// Una lista de hasta `height` de alto dentro de una página o una ventana que ya
+/// se desplaza. Sin la altura mínima, la que cae cerca del borde de abajo se
+/// queda en una fila.
+pub fn list_area(height: f32) -> egui::ScrollArea {
+    egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height)
+}
+
+/// El cuerpo de una ventana larga: se desplaza si no cabe, y lo que va antes y
+/// después (el título, los avisos y los botones) queda siempre a la vista.
+/// `top`: dónde empieza la ventana. Al acabarla, [`Body::end`].
+pub fn modal_body<R>(ui: &mut Ui, id: &str, top: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, Body) {
+    let key = egui::Id::unique(("modal_body", id));
+    // lo que ocupa el resto, del fotograma anterior
+    let rest = ui.data(|m| m.get_temp::<f32>(key)).unwrap_or(130.0);
+    let room = (modal_height(ui.ctx()) - rest).max(160.0);
+    let out = egui::ScrollArea::vertical().id_salt(id).max_height(room).min_scrolled_height(room).show(ui, |ui| {
+        ui.set_clip_rect(ui.clip_rect().expand2(vec2(28.0, 6.0)));
+        add(ui)
+    });
+    (out.inner, Body { key, top, height: out.inner_rect.height() })
+}
+
+/// El cuerpo de una ventana, ya dibujado (ver [`modal_body`]).
+#[must_use]
+pub struct Body {
+    key: egui::Id,
+    top: f32,
+    height: f32,
+}
+
+impl Body {
+    /// Con la ventana entera dibujada: apunta lo que ocupa lo que no se desplaza.
+    pub fn end(self, ui: &mut Ui) {
+        let rest = ui.min_rect().bottom() - self.top - self.height;
+        ui.data_mut(|m| m.insert_temp(self.key, rest));
+    }
+}
+
+/// Lo más alto que puede ser el contenido de una ventana.
+pub fn modal_height(ctx: &egui::Context) -> f32 {
+    ctx.content_rect().height() - 2.0 * 26.0 - 2.0 * 12.0
 }
 
 /// Brillo radial suave: color en el centro que se desvanece hasta el borde,

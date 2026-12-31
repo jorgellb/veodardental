@@ -155,6 +155,9 @@ pub struct App {
     close_after_copy: bool,
     /// Aceptados sin cita, ya calculados (y cuándo).
     no_appt: Option<(std::time::Instant, std::rc::Rc<Vec<crate::sin_cita::NoAppt>>)>,
+    /// La familia del paciente abierto y lo que falta para un día, ya calculados.
+    pub family: crate::recepcion::Kept<u32, Vec<(u32, String)>>,
+    pub missing: crate::recepcion::Kept<(NaiveDate, u32, bool), crate::recepcion::Missing>,
     /// Cuándo se miró si faltaba la segunda copia.
     second: crate::tools::SecondCopy,
     /// Con datos de ejemplo a propósito (capturas y pruebas).
@@ -361,6 +364,8 @@ impl App {
             closing: false,
             close_after_copy: false,
             no_appt: None,
+            family: Default::default(),
+            missing: Default::default(),
             second: Default::default(),
             demo: !live,
             screen: start.unwrap_or(Screen::Inicio),
@@ -639,6 +644,8 @@ impl App {
     pub fn changed(&mut self) {
         self.dirty = true;
         self.no_appt = None;
+        self.family.forget();
+        self.missing.forget();
         // una cita movida o anulada se lleva su recordatorio sin enviar; si sigue
         // siendo para mañana, se prepara otro con la hora buena
         if self.db.drop_stale_reminders() > 0 {
@@ -676,6 +683,8 @@ impl App {
         }
         self.odg.doctor_for = None;
         self.docs.leave();
+        // lo escrito para uno no se le manda a otro
+        self.comms.free_text.clear();
         self.odg.bridge_start = None;
         self.odg.selected_tooth = None;
         self.odg.until = None;
@@ -854,6 +863,14 @@ impl App {
         let v = std::rc::Rc::new(self.db.accepted_without_appt(self.today));
         self.no_appt = Some((std::time::Instant::now(), v.clone()));
         v
+    }
+
+    /// Lo que falta para las citas de un día (ver `recepcion`). Lo que se debe,
+    /// solo a quien ve la economía.
+    pub fn day_missing(&mut self, day: NaiveDate) -> std::rc::Rc<crate::recepcion::Missing> {
+        let key = (day, self.db.config.current_center, self.can(crate::users::Perm::Economia));
+        let db = &self.db;
+        self.missing.get(key, |k| db.day_missing(k.0, k.2))
     }
 
     /// «No se han podido guardar los últimos cambios», al cerrar.

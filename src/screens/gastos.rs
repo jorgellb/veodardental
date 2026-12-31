@@ -102,7 +102,7 @@ pub fn screen(app: &mut App, ui: &mut Ui) {
                     empty_state(ui, "Sin gastos en el periodo.");
                 }
                 let mut pick = None;
-                egui::ScrollArea::vertical().id_salt("expl").max_height(330.0).show(ui, |ui| {
+                crate::theme::list_area(330.0).id_salt("expl").show(ui, |ui| {
                     for (i, e) in list.iter().enumerate() {
                         let late = !e.paid && e.due.map(|d| d < app.today).unwrap_or(false);
                         let cells = [

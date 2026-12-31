@@ -152,7 +152,7 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
         ui.add_space(14.0);
         ui.label(RichText::new(d.title.to_uppercase()).family(sb()).size(18.0));
         ui.add_space(10.0);
-        egui::ScrollArea::vertical().id_salt(("docbody", id)).max_height(330.0).show(ui, |ui| {
+        crate::theme::list_area(330.0).id_salt(("docbody", id)).show(ui, |ui| {
             ui.label(RichText::new(&d.body).size(15.0).color(Color32::from_rgb(40, 44, 52)));
         });
         ui.add_space(14.0);

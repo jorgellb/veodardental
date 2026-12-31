@@ -165,7 +165,7 @@ pub fn screen(app: &mut App, ui: &mut Ui) {
                     empty_state(ui, if app.bank.filter_pending { "Todo conciliado." } else { "Sin movimientos. Importe un extracto." });
                 }
                 let mut pick = None;
-                egui::ScrollArea::vertical().id_salt("bml").max_height(440.0).show(ui, |ui| {
+                crate::theme::list_area(440.0).id_salt("bml").show(ui, |ui| {
                     for (i, m) in list.iter().enumerate() {
                         let desc = match &m.matched {
                             Some(x) => app.db.describe_match(x),
