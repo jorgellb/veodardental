@@ -4581,3 +4581,36 @@ fn another_server_with_another_key_needs_the_old_one() {
     assert!(!may_trust("VIEJA", "NUEVA", "NUEVA"));
     assert!(!may_trust("", "NUEVA", ""), "sin clave guardada no hay con qué compararla");
 }
+
+/// «Guardar paciente» se ve y funciona en las pantallas corrientes. En la 0.2.2
+/// quedaba por debajo del borde hasta en una de 1920 × 1080, y no se podía dar
+/// de alta a nadie sin reducir la letra.
+#[test]
+fn a_new_patient_can_be_saved_on_any_screen() {
+    for (w, height) in [(1100.0, 680.0), (1280.0, 720.0), (1366.0, 705.0), (1366.0, 768.0), (1440.0, 900.0), (1536.0, 801.0), (1920.0, 1017.0), (1920.0, 1080.0)] {
+        let mut h = laptop();
+        h.set_size(egui::vec2(w, height));
+        let a = h.state_mut();
+        let mut p = crate::screens::pacientes::blank_patient(&a.db, a.today);
+        // con el aviso de posible duplicado, que ocupa una línea más
+        let known = a.db.patients[0].clone();
+        (p.first_name, p.last_name) = (known.first_name, known.last_name);
+        a.dialog = crate::app::Dialog::NewPatient(Box::new(p));
+        let before = a.db.patients.len();
+        steps(&mut h, 6);
+        assert!(h.query_by_label_contains("Posible duplicado").is_some());
+        for s in ["Guardar paciente", "Cancelar"] {
+            let r = h.get_by_label(s).rect();
+            // en la ventana mínima el formulario es algo más ancho que la pantalla:
+            // se admiten 4 píxeles por los lados
+            assert!(r.left() >= -4.0 && r.right() <= w && r.top() >= 0.0 && r.bottom() <= height, "«{s}» a {w} × {height}: {r:?}");
+        }
+        // y se llega al último dato del formulario
+        h.get_by_label("Avisos que quiere recibir").scroll_to_me();
+        steps(&mut h, 8);
+        assert!(h.get_by_label("Avisos que quiere recibir").rect().bottom() < h.get_by_label("Guardar paciente").rect().top(), "a {w} × {height}");
+        h.get_by_label("Guardar paciente").click();
+        steps(&mut h, 3);
+        assert_eq!(h.state().db.patients.len(), before + 1, "a {w} × {height}");
+    }
+}

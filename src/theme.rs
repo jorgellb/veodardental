@@ -445,6 +445,42 @@ pub fn modal(id: &str) -> egui::Modal {
         .backdrop_color(Color32::from_rgba_unmultiplied(7, 21, 19, 112))
 }
 
+/// El cuerpo de una ventana larga: se desplaza si no cabe, y lo que va antes y
+/// después (el título, los avisos y los botones) queda siempre a la vista.
+/// `top`: dónde empieza la ventana. Al acabarla, [`Body::end`].
+pub fn modal_body<R>(ui: &mut Ui, id: &str, top: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, Body) {
+    let key = egui::Id::unique(("modal_body", id));
+    // lo que ocupa el resto, del fotograma anterior
+    let rest = ui.data(|m| m.get_temp::<f32>(key)).unwrap_or(130.0);
+    let room = (modal_height(ui.ctx()) - rest).max(160.0);
+    let out = egui::ScrollArea::vertical().id_salt(id).max_height(room).min_scrolled_height(room).show(ui, |ui| {
+        ui.set_clip_rect(ui.clip_rect().expand2(vec2(28.0, 6.0)));
+        add(ui)
+    });
+    (out.inner, Body { key, top, height: out.inner_rect.height() })
+}
+
+/// El cuerpo de una ventana, ya dibujado (ver [`modal_body`]).
+#[must_use]
+pub struct Body {
+    key: egui::Id,
+    top: f32,
+    height: f32,
+}
+
+impl Body {
+    /// Con la ventana entera dibujada: apunta lo que ocupa lo que no se desplaza.
+    pub fn end(self, ui: &mut Ui) {
+        let rest = ui.min_rect().bottom() - self.top - self.height;
+        ui.data_mut(|m| m.insert_temp(self.key, rest));
+    }
+}
+
+/// Lo más alto que puede ser el contenido de una ventana.
+pub fn modal_height(ctx: &egui::Context) -> f32 {
+    ctx.content_rect().height() - 2.0 * 26.0 - 2.0 * 12.0
+}
+
 /// Brillo radial suave: color en el centro que se desvanece hasta el borde,
 /// en anillos concéntricos con caída suave (sin bandas visibles).
 pub fn radial_glow(p: &Painter, center: egui::Pos2, radius: f32, color: Color32, alpha: f32) {

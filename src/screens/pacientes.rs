@@ -968,9 +968,11 @@ pub fn new_dialog(app: &mut App, ctx: &egui::Context, mut p: Box<Patient>) -> Di
     let mut open = true;
     let mut save = false;
     crate::theme::modal("new_patient").show(ctx, |ui| {
-        ui.set_width(1150.0);
+        ui.set_width((ctx.content_rect().width() - 84.0).min(1150.0));
+        let top = ui.cursor().top();
         title(ui, "Nuevo paciente", &format!("Se asignará el Nº de historial {}", p.history_no));
-        patient_form(ui, &mut p, &tariffs, &docs);
+        // los datos se desplazan si no caben; el aviso y los botones, siempre a la vista
+        let (_, body) = modal_body(ui, "new_patient_body", top, |ui| patient_form(ui, &mut p, &tariffs, &docs));
         // posibles duplicados
         let dups: Vec<String> = if p.last_name.len() >= 3 || p.nif.len() >= 5 || p.mobile.len() >= 6 {
             app.db
@@ -998,6 +1000,7 @@ pub fn new_dialog(app: &mut App, ctx: &egui::Context, mut p: Box<Patient>) -> Di
                 muted(ui, "Nombre y apellidos son obligatorios.");
             }
         });
+        body.end(ui);
     });
     if save {
         let id = app.db.new_id();

@@ -1884,6 +1884,8 @@ pub fn sample_booking(db: &mut Db, today: NaiveDate) {
         }
     }
     let demo = [("Laura Fernández Ortiz", "616 214 122", "laura.fernandez@example.com", 1usize, 4u32, ""), ("Raúl Gómez Peña", "644 812 330", "raul.gomez@example.com", 0, 1, "Me sangran las encías al cepillarme.")];
+    // a final de año, las de enero caerían en Año Nuevo o en Reyes
+    db.complete_holidays(today);
     let mut from = today + Duration::days(1);
     for (k, (name, phone, mail, ri, doc, notes)) in demo.into_iter().enumerate() {
         let r = db.booking.reasons[ri].clone();
@@ -1923,6 +1925,21 @@ mod tests {
             x += Duration::days(1);
         }
         x
+    }
+
+    /// Las solicitudes de ejemplo se pueden confirmar se abra el programa el día
+    /// que se abra (el 31 de diciembre caían en Año Nuevo).
+    #[test]
+    fn the_sample_requests_can_be_confirmed_any_day() {
+        for (y, m, d) in [(2026, 12, 23), (2026, 12, 30), (2026, 12, 31), (2027, 1, 5), (2027, 3, 25), (2027, 4, 30)] {
+            let day = NaiveDate::from_ymd_opt(y, m, d).unwrap();
+            let mut db = Db::sample(day);
+            let ids: Vec<u32> = db.booking_requests.iter().filter(|r| r.state == ReqState::Pendiente).map(|r| r.id).collect();
+            assert_eq!(ids.len(), 2, "{day}");
+            for id in ids {
+                assert!(db.booking_confirm(id).is_ok(), "{day}: {:?}", db.booking_requests.iter().find(|r| r.id == id).map(|r| r.date));
+            }
+        }
     }
 
     #[test]
