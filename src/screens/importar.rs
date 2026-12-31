@@ -332,7 +332,8 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             }
         });
         ui.horizontal(|ui| {
-            ui.add_sized([ui.available_width() - 150.0, 34.0], egui::TextEdit::singleline(&mut app.imp.path).hint_text("Ruta del fichero, p. ej. C:\\Exportaciones\\pacientes.xlsx"));
+            ui.add_sized([ui.available_width() - 260.0, 34.0], egui::TextEdit::singleline(&mut app.imp.path).hint_text("Fichero de Excel, ODS o CSV, p. ej. C:\\Exportaciones\\pacientes.xlsx"));
+            crate::elegir::button(ui, "import_file", &mut app.imp.path, crate::elegir::What::File(crate::elegir::TABLES));
             if primary(ui, "Leer fichero").clicked() {
                 let p = app.imp.path.trim().trim_matches('"').to_string();
                 match read_table(&p) {

@@ -1,13 +1,13 @@
 # Restauración y vuelta atrás
 
-Qué hacer cuando hay que volver a una copia de los datos o a la versión anterior del programa. Entre «» va lo que se ve en pantalla; una prueba automática (`docs_tests`) comprueba que existe.
+Qué hacer cuando hay que volver a una copia de los datos o a la versión anterior del programa. Entre «» va lo que se ve en pantalla.
 
 ## Restaurar una copia de los datos
 1. En el servidor (o en el único ordenador): Configuración › «Copias de seguridad».
-2. Elija la copia en la lista («Restaurar…»). Para una copia guardada en otro sitio, como el USB, escriba su ruta y pulse «Restaurar esa copia».
+2. Elija la copia en la lista («Restaurar…»). Para una copia guardada en otro sitio, como el USB, búsquela con «📂 Elegir…» y pulse «Restaurar esa copia».
 3. Si va cifrada:
    - escriba la contraseña de las copias;
-   - o, sin ella, por ejemplo en otro ordenador, use la clave de recuperación: escriba dónde está el fichero y pulse «Abrir con la clave».
+   - o, sin ella, por ejemplo en otro ordenador, use la clave de recuperación: elija el fichero y pulse «Abrir con la clave».
 4. El programa enseña qué lleva la copia y qué hay ahora. Al pulsar «Restaurar» guarda antes una copia de los datos actuales, como «antes de restaurar».
 5. Vuelva a entrar con su usuario. En red, los puestos recogen los datos al volver a entrar.
 6. Queda apuntado en el «Registro de cambios» y en las «Medidas del piloto».
@@ -39,7 +39,7 @@ Las copias llevan todos los datos, pero no esos ficheros: están en la carpeta q
 ## Actualizar el programa y volver atrás
 **Orden: primero el servidor y después los puestos.** Un puesto con otra versión de los datos no escribe en el servidor: lo dice al conectar, y lo que tenga sin enviar queda en su bandeja hasta que se actualice.
 
-1. **Con el paquete firmado de la versión**, que exige la clave de firma de versiones (B-27):
+1. **Con el paquete firmado de la versión** (todavía no se publican así):
    - `veodardental --actualizar <carpeta del paquete>`;
    - comprueba la firma y cada fichero, hace la copia de los datos, cambia el programa y comprueba que la versión nueva abre los datos (`--comprobar`);
    - si no los abre, vuelve sola a la anterior.

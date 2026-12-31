@@ -3,6 +3,7 @@ pub mod alertas;
 pub mod almacen;
 pub mod autorizaciones;
 pub mod avisos;
+pub mod ayuda;
 pub mod bancos;
 pub mod caja;
 pub mod campanas;
@@ -68,6 +69,8 @@ pub struct ListsState {
     pub patient_only_debt: bool,
     pub budget_filter: Option<crate::model::BudgetState>,
     pub budget_text: String,
+    /// En Presupuestos, la lista de aceptados sin cita en vez del libro.
+    pub budget_no_appt: bool,
     pub recall_filter: Option<crate::model::RecallState>,
     pub recall_until_today: bool,
     pub report_from: NaiveDate,
@@ -128,6 +131,7 @@ impl Default for ListsState {
             patient_only_debt: false,
             budget_filter: None,
             budget_text: String::new(),
+            budget_no_appt: false,
             recall_filter: Some(crate::model::RecallState::Pendiente),
             recall_until_today: false,
             report_from: t - chrono::Duration::days(90),

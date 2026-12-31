@@ -41,6 +41,8 @@ pub enum Goto {
     Vaciar,
     /// Paso que la clínica marca a mano (su clave).
     Marcar(&'static str),
+    /// «Acerca de» de la ayuda, donde se activa el aviso de versión nueva.
+    Acerca,
     Nada,
 }
 
@@ -104,7 +106,15 @@ struct Demo {
     centers: Vec<(u32, String)>,
     boxes: Vec<(u32, String)>,
     banks: Vec<(u32, String)>,
+    /// Nombres de las citas sin ficha.
+    free_names: Vec<String>,
     config: ClinicConfig,
+    own: [usize; 5],
+}
+
+/// Cuántos gastos, fichajes, movimientos de banco, tareas y cobros con tarjeta hay.
+fn own_work(db: &Db) -> [usize; 5] {
+    [db.expenses.len(), db.punches.len(), db.bank_moves.len(), db.tasks.len(), db.card_txs.len()]
 }
 
 fn demo() -> &'static Demo {
@@ -121,7 +131,9 @@ fn demo() -> &'static Demo {
             centers: s.centers.iter().map(|c| (c.id, c.name.clone())).collect(),
             boxes: s.boxes.iter().map(|b| (b.id, b.name.clone())).collect(),
             banks: s.bank_accounts.iter().map(|b| (b.id, b.iban.clone())).collect(),
+            free_names: s.appointments.iter().filter(|a| a.patient_id.is_none()).map(|a| a.free_name.clone()).collect(),
             config: s.config.clone(),
+            own: own_work(&s),
         }
     })
 }
@@ -133,6 +145,21 @@ fn is_demo(list: &[(u32, String)], id: u32, name: &str) -> bool {
 /// ¿Es uno de los pacientes de ejemplo (sin cambiar)?
 pub fn is_demo_patient(p: &Patient) -> bool {
     demo().patients.get(&p.id).is_some_and(|(f, l, n)| *f == p.first_name && *l == p.last_name && *n == p.nif)
+}
+
+/// ¿No hay más pacientes ni citas que los de ejemplo? (Nadie ha empezado a
+/// trabajar con sus datos.)
+pub fn only_demo(db: &Db) -> bool {
+    !db.patients.is_empty() && db.patients.iter().all(is_demo_patient) && db.appointments.iter().all(|a| a.patient_id.is_some() || demo().free_names.contains(&a.free_name)) && sent_to_aeat(db) == 0
+}
+
+/// ¿Está todo como viene, sin nada de la clínica? Además de los pacientes, no se
+/// han puesto sus datos ni hay más gastos, fichajes… que los de ejemplo. Solo
+/// entonces se ofrece empezar de cero nada más entrar.
+pub fn untouched(db: &Db) -> bool {
+    let (c, d) = (&db.config, &demo().config);
+    let same = |c: &ClinicConfig| [c.name.clone(), c.nif.clone(), c.phone.clone(), c.address.clone(), c.email.clone()];
+    only_demo(db) && same(c) == same(d) && own_work(db).iter().zip(demo().own).all(|(n, d)| *n <= d)
 }
 
 pub fn demo_patients(db: &Db) -> usize {
@@ -649,6 +676,15 @@ pub fn checks(db: &Db, f: &Facts) -> Vec<Check> {
         Goto::Cfg(CfgTab::Red),
         if f.network { (Listo, "Este ordenador trabaja en red con los demás puestos de la clínica.".into()) } else { (Opcional, "Si la clínica usa el programa en más de un ordenador, conéctelos con el servidor de la clínica.".into()) },
     );
+
+    // versiones nuevas
+    add(
+        "versiones",
+        "Aviso de versión nueva",
+        false,
+        Goto::Acerca,
+        if db.config.update_notice { (Listo, "Activado: al publicarse una versión nueva saldrá en Inicio.".into()) } else { (Opcional, "Mira una vez al día si hay una versión nueva y lo dice en Inicio. No envía datos de la clínica.".into()) },
+    );
     v
 }
 
@@ -672,6 +708,23 @@ mod tests {
     fn ready_facts() -> Facts {
         let now = day().and_hms_opt(12, 0, 0).unwrap();
         Facts { now, last_backup: Some(now - Duration::hours(3)), extra_found: true, backup_key: true, cert: true, disk: crate::disco::Disk::Encrypted("BitLocker activado en C:".into()), ..Default::default() }
+    }
+
+    /// La bienvenida vacía la clínica: no puede salir si ya hay algo puesto.
+    #[test]
+    fn only_a_clinic_nobody_has_touched_is_untouched() {
+        for k in 0..14 {
+            let d = today() + chrono::Duration::days(k * 27);
+            assert!(untouched(&Db::sample(d)), "{d}");
+        }
+        let base = Db::sample(today());
+        let mut a = base.clone();
+        a.config.name = "Clínica Dental Prueba".into();
+        assert!(only_demo(&a) && !untouched(&a), "con sus datos puestos");
+        let mut b = base.clone();
+        let e = b.expenses[0].clone();
+        b.expenses.push(e);
+        assert!(only_demo(&b) && !untouched(&b), "con un gasto suyo");
     }
 
     #[test]
@@ -720,6 +773,7 @@ mod tests {
             assert!(!db.ia.enabled && db.ia.agents.iter().all(|a| a.api_key.is_empty()), "IA");
             assert!(!db.booking.enabled, "páginas públicas");
             assert!(!db.config.pay_online.enabled, "pago por internet");
+            assert!(!db.config.update_notice, "aviso de versión nueva");
             assert!(db.erx.url.is_empty() && db.erx.repo_addr.is_empty(), "receta electrónica");
             assert!(db.campaigns.iter().all(|c| c.state != crate::campanas::CampState::Programada), "campañas");
         }

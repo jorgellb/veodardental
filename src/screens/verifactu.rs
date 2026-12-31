@@ -63,6 +63,8 @@ pub struct VfUi {
     /// Factura con el formulario de anulación abierto, y el motivo.
     pub cancel: Option<u32>,
     pub cancel_reason: String,
+    /// Los que faltan por enviar y cuándo se contaron.
+    unsent: Option<(Instant, usize)>,
 }
 
 impl VfUi {
@@ -104,6 +106,29 @@ fn start_send(app: &mut App, ctx: &egui::Context) {
         ctx.request_repaint();
     });
     app.vf.job = Some(rx);
+}
+
+/// Registros que siguen sin enviar por un problema (se cuentan cada 5 segundos:
+/// lo pregunta la barra de abajo en cada fotograma).
+pub fn unsent(app: &mut App) -> usize {
+    if let Some((t, n)) = app.vf.unsent
+        && t.elapsed() < Duration::from_secs(5)
+    {
+        return n;
+    }
+    let n = verifactu::unsent(&app.db, crate::model::now());
+    app.vf.unsent = Some((Instant::now(), n));
+    n
+}
+
+pub fn unsent_text(n: usize) -> String {
+    if n == 1 { "VERI*FACTU: falta 1 registro por enviar a la AEAT".into() } else { format!("VERI*FACTU: faltan {n} registros por enviar a la AEAT") }
+}
+
+/// Abre Facturas › VERI*FACTU.
+pub fn open(app: &mut App) {
+    app.screen = crate::app::Screen::Facturas;
+    app.lists.fact_tab = 2;
 }
 
 fn pending_count(app: &App) -> usize {
@@ -507,14 +532,13 @@ fn settings_card(app: &mut App, ui: &mut Ui, ctx: &egui::Context) {
             }
         });
         ui.add_space(6.0);
-        ui.collapsing("Datos del programa (productor del sistema informático)", |ui| {
-            muted(ui, "Si se deja vacío, figura la propia clínica como productora del programa.");
-            ui.horizontal(|ui| {
-                field(ui, "Nombre o razón social", &mut cfg.producer_name, 280.0);
-                field(ui, "NIF", &mut cfg.producer_nif, 130.0);
-            });
-            muted(ui, format!("Programa: VeodarDental {} · instalación {}", env!("CARGO_PKG_VERSION"), if cfg.installation.is_empty() { "—" } else { &cfg.installation }));
-        });
+        {
+            use crate::declaracion as de;
+            muted(ui, format!("Programa: {} {} · instalación {} · productor: {} ({})", de::SYSTEM, de::VERSION, if cfg.installation.is_empty() { "—" } else { &cfg.installation }, de::PRODUCER, de::PRODUCER_NIF));
+            if ui.button("📜 Declaración responsable del programa").on_hover_text("La de su productor, según el Real Decreto 1007/2023").clicked() {
+                app.help.show(crate::screens::ayuda::Page::Declaracion);
+            }
+        }
     });
     ui.add_space(8.0);
     card(ui, |ui| {
@@ -524,7 +548,7 @@ fn settings_card(app: &mut App, ui: &mut Ui, ctx: &egui::Context) {
         let show = app.vf.show_password;
         let c = app.vf.cert();
         ui.horizontal_wrapped(|ui| {
-            field(ui, "Fichero del certificado (.p12 / .pfx)", &mut c.path, 340.0);
+            crate::elegir::field(ui, "aeat_cert", "Fichero del certificado (.p12 / .pfx)", &mut c.path, 340.0, crate::elegir::What::File(crate::elegir::CERTIFICATES));
             ui.vertical(|ui| {
                 ui.label(RichText::new("Contraseña").font(mdf(12.8)).color(MUTED()));
                 ui.add_sized([180.0, 36.0], egui::TextEdit::singleline(&mut c.password).password(!show));

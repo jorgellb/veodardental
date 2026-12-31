@@ -29,9 +29,9 @@ con fecha y versión, están en `docs/normativa.md`.
   - `verifactu::tests::a_lost_answer_is_resent_identically_and_reconciled_as_registered`;
   - `verifactu::tests::a_rejected_submission_stops_the_automatic_retries_but_a_server_fault_does_not`.
 - **Decide:**
-  - la fecha de obligación de la clínica (1/1/2027 si tributa por el
-    Impuesto sobre Sociedades, 1/7/2027 en otro caso, según el calendario
-    vigente consultado);
+  - la fecha de obligación de la clínica (según la AEAT, antes del 6 de
+    octubre de 2028 para todas; calendario del 25/11/2026, ver
+    `docs/normativa.md`);
   - si se opta por VERI*FACTU o por el registro sin envío;
   - quién hace la prueba con el certificado de la clínica en el entorno de
     pruebas de la AEAT.

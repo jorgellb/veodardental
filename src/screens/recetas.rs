@@ -464,7 +464,7 @@ fn direct_card(app: &mut App, ui: &mut Ui, id: u32) {
             app.rx.password.clear();
         }
         ui.horizontal_wrapped(|ui| {
-            field(ui, &format!("Certificado de firma de {} en este ordenador (.p12 / .pfx)", app.db.doctor_alias(r.doctor_id)), &mut app.rx.cert_path, 420.0);
+            crate::elegir::field(ui, "rx_cert", &format!("Certificado de firma de {} en este ordenador (.p12 / .pfx)", app.db.doctor_alias(r.doctor_id)), &mut app.rx.cert_path, 420.0, crate::elegir::What::File(crate::elegir::CERTIFICATES));
             ui.vertical(|ui| {
                 ui.label(RichText::new("Contraseña del certificado").size(13.5).color(MUTED()));
                 ui.add_sized([180.0, 32.0], egui::TextEdit::singleline(&mut app.rx.password).password(true));
@@ -1228,7 +1228,8 @@ fn export_html(app: &App, r: &Prescription) -> Result<std::path::PathBuf, String
         .map(|i| format!("<li><b>{}</b><br>{} {} durante {} días · {} envase(s){}</li>", esc(&i.drug), esc(&i.dose), esc(&i.frequency), i.days, i.units, if i.notes.is_empty() { String::new() } else { format!("<br><i>{}</i>", esc(&i.notes)) }))
         .collect();
     let html = format!(
-        "<!doctype html><html lang='es'><head><meta charset='utf-8'><title>Receta</title><style>body{{font-family:'Open Sans',Arial,sans-serif;max-width:700px;margin:40px auto;color:#222}}.head{{border-bottom:2px solid #0e9688;padding-bottom:8px;margin-bottom:20px}}li{{margin-bottom:14px}}.firma{{margin-top:60px;border-top:1px solid #999;width:260px;padding-top:6px;font-size:13px}}</style></head><body><div class='head'><b>{clinic}</b><br><small>{addr} · {phone}</small></div><h2>Receta médica</h2><p>Paciente: <b>{pname}</b> · NIF {nif} · Fecha {date}<br>Diagnóstico: {diag}</p><ol>{items}</ol><p>{notes}</p>{cve}<div class='firma'>{doc}<br>Nº colegiado {lic}</div></body></html>",
+        "<!doctype html><html lang='es'><head><meta charset='utf-8'><title>Receta</title><style>body{{font-family:'Open Sans',Arial,sans-serif;max-width:700px;margin:40px auto;color:#222}}.head{{border-bottom:2px solid #0e9688;padding-bottom:8px;margin-bottom:20px}}li{{margin-bottom:14px}}.firma{{margin-top:60px;border-top:1px solid #999;width:260px;padding-top:6px;font-size:13px}}</style></head><body><div class='head'>{logo}<b>{clinic}</b><br><small>{addr} · {phone}</small></div><h2>Receta médica</h2><p>Paciente: <b>{pname}</b> · NIF {nif} · Fecha {date}<br>Diagnóstico: {diag}</p><ol>{items}</ol><p>{notes}</p>{cve}<div class='firma'>{doc}<br>Nº colegiado {lic}</div></body></html>",
+        logo = crate::aspecto::logo_html(&app.db.config, "float:right"),
         clinic = esc(&app.db.config.name),
         addr = esc(&app.db.config.address),
         phone = esc(&app.db.config.phone),

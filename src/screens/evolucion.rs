@@ -178,7 +178,8 @@ fn editor(app: &mut App, ui: &mut Ui, id: u32) {
     ui.horizontal_wrapped(|ui| {
         if stt.enabled() {
             ui.label(RichText::new("Dictado").color(MUTED()));
-            ui.add(egui::TextEdit::singleline(&mut app.evo.audio_path).hint_text("Ruta de la grabación (wav, mp3, m4a…)").desired_width(320.0));
+            ui.add(egui::TextEdit::singleline(&mut app.evo.audio_path).hint_text("Grabación (wav, mp3, m4a…)").desired_width(320.0));
+            crate::elegir::button(ui, "evo_audio", &mut app.evo.audio_path, crate::elegir::What::File(crate::elegir::AUDIO));
             ui.checkbox(&mut app.evo.delete_audio, "Borrar la grabación al terminar");
             if app.evo.job.is_none() && ui.button("Transcribir").clicked() {
                 let path = std::path::PathBuf::from(app.evo.audio_path.trim());

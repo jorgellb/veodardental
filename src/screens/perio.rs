@@ -660,7 +660,8 @@ fn voice_card(app: &mut App, ui: &mut Ui, sel: u32) {
                 app.perio_parsed = Some(crate::perio_voz::parse(&app.perio_dictation));
             }
             if stt.enabled() {
-                ui.add(egui::TextEdit::singleline(&mut app.perio_audio).hint_text("Ruta de la grabación").desired_width(280.0));
+                ui.add(egui::TextEdit::singleline(&mut app.perio_audio).hint_text("Grabación").desired_width(280.0));
+                crate::elegir::button(ui, "perio_audio", &mut app.perio_audio, crate::elegir::What::File(crate::elegir::AUDIO));
                 if app.perio_voice.is_none() && ui.button("Transcribir grabación").clicked() {
                     let path = std::path::PathBuf::from(app.perio_audio.trim());
                     let (tx, rx) = std::sync::mpsc::channel();

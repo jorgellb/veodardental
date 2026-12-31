@@ -110,7 +110,8 @@ fn header(app: &App, center: u32) -> String {
         Some(x) => (format!("{} · {}", c.name, x.name), if x.address.is_empty() { c.address.clone() } else { x.address.clone() }, if x.phone.is_empty() { c.phone.clone() } else { x.phone.clone() }),
         None => (c.name.clone(), c.address.clone(), c.phone.clone()),
     };
-    format!("<div class='head'><div><b>{}</b><br><span class='muted'>{} · {} · NIF {}</span></div><div class='muted' style='text-align:right'>{}</div></div>", esc(&name), esc(&addr), esc(&phone), esc(&c.nif), esc(&c.email))
+    let logo = crate::aspecto::logo_html(c, "display:block;margin:0 0 6px auto");
+    format!("<div class='head'><div><b>{}</b><br><span class='muted'>{} · {} · NIF {}</span></div><div class='muted' style='text-align:right'>{logo}{}</div></div>", esc(&name), esc(&addr), esc(&phone), esc(&c.nif), esc(&c.email))
 }
 
 /// Presupuesto imprimible (se abre en el navegador para imprimir o guardar en PDF).

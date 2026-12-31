@@ -108,6 +108,10 @@ pub fn export_key(key: &BackupKey, dest: &std::path::Path, data_dirs: &[&std::pa
     if data_dirs.iter().filter(|d| !d.as_os_str().is_empty()).any(|d| here.starts_with(canon(d))) {
         return Err("No guarde la clave junto a las copias (ni en la carpeta de la segunda copia): quien tuviera las copias tendría también la clave. Elija otro disco o carpeta.".into());
     }
+    // la de antes de cambiar la contraseña sigue abriendo las copias de entonces
+    if read_key_file(dest).is_ok_and(|k| k != *key) {
+        return Err("Ese fichero guarda otra clave de recuperación, que puede hacer falta para las copias antiguas: no se ha tocado. Elija otro nombre.".into());
+    }
     let text = serde_json::to_string_pretty(&serde_json::json!({ "clave_de_recuperacion_de_las_copias": key })).map_err(|e| e.to_string())?;
     crate::paths::write_private(dest, text.as_bytes()).map_err(|e| e.to_string())
 }

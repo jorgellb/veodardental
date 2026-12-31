@@ -145,11 +145,12 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
         let mut dirty = false;
         ui.horizontal_wrapped(|ui| {
             dirty |= field(ui, "Programa anterior", &mut app.imp.mig.source, 220.0).changed();
-            dirty |= field(ui, "Carpeta de los documentos (si la ruta es relativa)", &mut app.imp.mig.doc_root, 340.0).changed();
+            dirty |= crate::elegir::field(ui, "mig_docs", "Carpeta de los documentos (si la ruta es relativa)", &mut app.imp.mig.doc_root, 340.0, crate::elegir::What::Folder);
         });
         ui.horizontal_wrapped(|ui| {
-            let w = (fit_width(ui) - 200.0).clamp(160.0, 520.0);
+            let w = (fit_width(ui) - 350.0).clamp(160.0, 520.0);
             ui.add_sized([w, 32.0], egui::TextEdit::singleline(&mut app.imp.mig.folder).hint_text("Carpeta con todas las hojas (pacientes, tratamientos, citas, cobros…)"));
+            crate::elegir::button(ui, "mig_folder", &mut app.imp.mig.folder, crate::elegir::What::Folder);
             if ui.button("📁 Leer la carpeta").clicked() {
                 let dir = app.imp.mig.folder.clone();
                 if let Err(e) = app.imp.mig.load_folder(&dir) {
@@ -162,8 +163,8 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
         let busy = app.imp.sql_busy.is_some();
         let sql = app.imp.sql_detected.is_some();
         // lo que dejan a la ruta las demás columnas (nombre, botones y estado)
-        let path_w = (fit_width(ui) - if sql { 520.0 } else { 430.0 }).clamp(150.0, 520.0);
-        egui::Grid::new("mig_sheets").num_columns(if sql { 7 } else { 6 }).spacing([8.0, 6.0]).show(ui, |ui| {
+        let path_w = (fit_width(ui) - if sql { 620.0 } else { 530.0 }).clamp(130.0, 520.0);
+        egui::Grid::new("mig_sheets").num_columns(if sql { 8 } else { 7 }).spacing([8.0, 6.0]).show(ui, |ui| {
             for (i, e) in Entity::ALL.into_iter().enumerate() {
                 sheet_row(app, ui, &ctx, (i, e, path_w), busy, sql, &mut dirty);
                 ui.end_row();
@@ -245,6 +246,7 @@ fn sheet_row(app: &mut App, ui: &mut Ui, ctx: &egui::Context, (i, e, w): (usize,
     {
         ui.label(RichText::new(e.short()).family(sb())).on_hover_text(e.label());
         ui.add_sized([w, 32.0], egui::TextEdit::singleline(&mut app.imp.mig.paths[i]).hint_text("Fichero xlsx, ods o csv"));
+        crate::elegir::button(ui, &format!("mig_sheet{i}"), &mut app.imp.mig.paths[i], crate::elegir::What::File(crate::elegir::TABLES));
         if ui.button("Leer").clicked() {
             let p = app.imp.mig.paths[i].trim().trim_matches('"').to_string();
             match crate::extra::read_table(&p) {

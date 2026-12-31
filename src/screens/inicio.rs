@@ -140,6 +140,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 let pend_b = app.db.budgets.iter().filter(|b| b.state == BudgetState::Pendiente).count();
                 let unconfirmed = app.db.appointments.iter().filter(|a| a.date == today + chrono::Duration::days(1) && cid(a.center_id) == center && a.state == ApptState::Planificada).count();
                 let mut any = false;
+                if app.can(crate::users::Perm::Configuracion)
+                    && let Some(v) = app.news.available().map(String::from)
+                {
+                    any = true;
+                    if aviso(ui, VIOLET, format!("Hay una versión nueva de VeodarDental: la {v}")) {
+                        app.help.show(crate::screens::ayuda::Page::Acerca);
+                    }
+                }
                 // lo que falta para trabajar con la clínica real (solo lo ve quien puede configurar)
                 if app.can(crate::users::Perm::Configuracion) {
                     let left = crate::screens::marcha::pending(app, ui.input(|i| i.time));
@@ -205,9 +213,27 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         app.screen = Screen::Laboratorio;
                     }
                 }
+                let unsent = if app.allowed(Screen::Facturas) { crate::screens::verifactu::unsent(app) } else { 0 };
+                if unsent > 0 {
+                    any = true;
+                    if aviso(ui, DANGER, crate::screens::verifactu::unsent_text(unsent)) {
+                        crate::screens::verifactu::open(app);
+                    }
+                }
+                // trabajo ya aceptado que se pierde si no se le llama
+                let no_appt = if app.allowed(Screen::Presupuestos) { app.no_appt().len() } else { 0 };
+                if no_appt > 0 {
+                    any = true;
+                    if aviso(ui, WARN, plural(no_appt, "paciente con tratamiento aceptado y sin cita", "pacientes con tratamiento aceptado y sin cita")) {
+                        app.lists.budget_no_appt = true;
+                        app.lists.budget_text.clear();
+                        app.screen = Screen::Presupuestos;
+                    }
+                }
                 if pend_b > 0 {
                     any = true;
                     if aviso(ui, INFO, format!("{}{}", plural(pend_b, "presupuesto pendiente de aceptar", "presupuestos pendientes de aceptar"), if exp > 0 { format!(" ({})", plural(exp, "caducado", "caducados")) } else { String::new() })) {
+                        app.lists.budget_no_appt = false;
                         app.screen = Screen::Presupuestos;
                     }
                 }

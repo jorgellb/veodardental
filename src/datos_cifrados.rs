@@ -265,14 +265,28 @@ pub fn export_keys(dest: &Path, data_dir: &Path) -> Result<(), String> {
     if canon(parent).starts_with(canon(data_dir)) {
         return Err("No guarde la clave junto a los datos: quien tuviera los datos tendría también la clave.".into());
     }
-    let text = serde_json::to_string_pretty(&serde_json::json!({ "claves_de_los_datos": keys() })).map_err(|e| e.to_string())?;
+    let mine = keys();
+    if mine.keys.is_empty() {
+        return Err("En este ordenador no hay ninguna clave de los datos que guardar.".into());
+    }
+    // la que hay en el fichero puede ser la única que abre otros datos
+    if let Ok(there) = read_keys(dest)
+        && there.keys.iter().any(|k| !mine.keys.contains(k))
+    {
+        return Err("Ese fichero guarda otra clave de recuperación, que este ordenador no tiene: no se ha tocado. Elija otro nombre.".into());
+    }
+    let text = serde_json::to_string_pretty(&serde_json::json!({ "claves_de_los_datos": mine })).map_err(|e| e.to_string())?;
     crate::paths::write_private(dest, text.as_bytes()).map_err(|e| e.to_string())
+}
+
+fn read_keys(path: &Path) -> Result<DataKeys, String> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?).map_err(|_| "No es una clave de recuperación de los datos.".to_string())?;
+    serde_json::from_value(v["claves_de_los_datos"].clone()).map_err(|_| "No es una clave de recuperación de los datos.".to_string())
 }
 
 /// Recupera las claves desde una clave de recuperación (se suman a las que haya).
 pub fn import_keys(path: &Path) -> Result<(), String> {
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?).map_err(|_| "No es una clave de recuperación de los datos.".to_string())?;
-    let k: DataKeys = serde_json::from_value(v["claves_de_los_datos"].clone()).map_err(|_| "No es una clave de recuperación de los datos.".to_string())?;
+    let k = read_keys(path)?;
     let mut mine = keys();
     for (id, key) in k.keys {
         if !mine.keys.iter().any(|(i, _)| *i == id) {
@@ -363,7 +377,15 @@ mod tests {
         // otro ordenador: sin claves no abre; con la de recuperación, sí
         set_keys(&DataKeys::default()).unwrap();
         assert!(Db::load_from(&data, false).1.unwrap().contains("clave de recuperación"));
+        // …y no se puede pisar por error la única clave: ni sin ninguna ni con otra
+        let saved = std::fs::read(&apart).unwrap();
+        assert!(export_keys(&apart, &d).unwrap_err().contains("no hay ninguna clave"));
+        set_keys(&DataKeys::default().with_new_key().unwrap()).unwrap();
+        assert!(export_keys(&apart, &d).unwrap_err().contains("Elija otro nombre"));
+        assert_eq!(std::fs::read(&apart).unwrap(), saved);
+        set_keys(&DataKeys::default()).unwrap();
         import_keys(&apart).unwrap();
+        export_keys(&apart, &d).unwrap();
         assert_eq!(Db::load_from(&data, false).0.patients.len(), db.patients.len());
         // y un corte a mitad de la conversión deja el fichero de antes, que se abre
         std::fs::write(data.with_extension("json.nuevo"), b"a medias").unwrap();

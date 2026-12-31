@@ -35,8 +35,11 @@ pub struct ImgState {
     pub compare: Option<u32>,
     /// Imágenes de los aparatos que esperan a que alguien diga de quién son.
     pub inbox: Vec<crate::entrada::Found>,
-    /// Las que se han descartado (hasta cerrar el programa).
+    /// Las que se han descartado (hasta cerrar el programa) y las que se quitaron
+    /// de una galería y siguen en la carpeta de un aparato (para siempre).
     pub dismissed: std::collections::HashSet<PathBuf>,
+    /// Ya se ha leído la lista de las que se quitaron.
+    removed_read: bool,
     /// La búsqueda en las carpetas de los aparatos, en otro hilo.
     scan: Option<std::sync::mpsc::Receiver<Vec<crate::entrada::Found>>>,
     last_scan: f64,
@@ -45,6 +48,8 @@ pub struct ImgState {
     /// Por qué no se ha podido poner en marcha.
     pub net_error: Option<String>,
     net_worklist_at: f64,
+    /// Imágenes que se están copiando a la carpeta de un paciente.
+    adding: Vec<Adding>,
     /// Pacientes para los que se acaba de abrir un aparato: su carpeta se
     /// vigila un rato y lo que deje el aparato entra solo en su ficha.
     pub watch: Vec<(u32, std::time::Instant)>,
@@ -67,11 +72,13 @@ impl Default for ImgState {
             compare: None,
             inbox: vec![],
             dismissed: Default::default(),
+            removed_read: false,
             scan: None,
             last_scan: f64::NEG_INFINITY,
             net: None,
             net_error: None,
             net_worklist_at: f64::NEG_INFINITY,
+            adding: vec![],
             watch: vec![],
         }
     }
@@ -536,9 +543,7 @@ fn sources(app: &App) -> Vec<crate::entrada::Source> {
         .filter(|c| c.enabled && !c.image_folder.trim().is_empty())
         .map(|c| crate::entrada::Source { name: c.name.clone(), kind: c.kind, base: PathBuf::from(c.image_folder.trim()), auto: c.auto_import, patient: None })
         .collect();
-    if let Some(base) = app.db.patient_image_dir(0).parent() {
-        v.push(crate::entrada::Source { name: "Carpeta del paciente".into(), kind: ImageKind::Periapical, base: base.to_path_buf(), auto: false, patient: None });
-    }
+    v.push(crate::entrada::Source { name: "Carpeta del paciente".into(), kind: ImageKind::Periapical, base: crate::model::images_dir(), auto: false, patient: None });
     // la carpeta de cada paciente para el que se acaba de abrir un aparato
     let now = std::time::Instant::now();
     for (pid, until) in &app.img.watch {
@@ -590,6 +595,38 @@ fn net_tick(app: &mut App, time: f64) {
     }
 }
 
+/// Las imágenes quitadas de una galería que siguen en la carpeta de un aparato, una
+/// por línea: sin apuntarlas volverían a entrar solas al abrir el programa.
+fn removed_list() -> PathBuf {
+    crate::model::images_dir().join(".quitadas.txt")
+}
+
+fn read_removed(app: &mut App) {
+    if app.persist && !std::mem::replace(&mut app.img.removed_read, true) {
+        app.img.dismissed.extend(removed_in(&removed_list()));
+    }
+}
+
+fn removed_in(list: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(list).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect()
+}
+
+fn remember_removed(app: &mut App, path: PathBuf) {
+    if app.persist {
+        // (si no se puede apuntar, vale hasta cerrar el programa)
+        let _ = add_removed(&removed_list(), &path);
+    }
+    app.img.dismissed.insert(path);
+}
+
+fn add_removed(list: &Path, path: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(d) = list.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    writeln!(std::fs::OpenOptions::new().create(true).append(true).open(list)?, "{}", path.display())
+}
+
 fn known_paths(app: &App) -> std::collections::HashSet<String> {
     app.db.images.iter().map(|i| i.path.clone()).filter(|p| !p.is_empty()).collect()
 }
@@ -606,20 +643,148 @@ pub fn assign(app: &mut App, f: &crate::entrada::Found, pid: u32) {
     app.changed();
 }
 
+/// Unas imágenes que se añaden a mano a la ficha de un paciente: se copian a su
+/// carpeta en otro hilo (un TAC puede ocupar cientos de megas).
+struct Adding {
+    patient: u32,
+    teeth: Vec<u8>,
+    rx: std::sync::mpsc::Receiver<Vec<Result<Copied, String>>>,
+    /// Lo copiado, cuando ha terminado.
+    done: Option<Vec<Result<Copied, String>>>,
+}
+
+struct Copied {
+    path: PathBuf,
+    kind: ImageKind,
+    /// Por qué podría ser de otra persona, si el fichero lo dice.
+    doubt: Option<String>,
+    /// Se queda en la carpeta de red donde estaba.
+    in_place: bool,
+}
+
+/// Añade ficheros a la ficha de un paciente. Se guardan en su carpeta, con las
+/// demás imágenes: si solo se apuntara dónde están, se perderían al sacar el USB
+/// o al vaciar Descargas. Con varios puestos, lo que ya está en una carpeta de red
+/// se queda en ella: la copia solo se vería en este ordenador. `kind`: el tipo
+/// elegido, o `None` para deducirlo.
+pub fn add_files(app: &mut App, ctx: &egui::Context, pid: u32, files: Vec<PathBuf>, kind: Option<ImageKind>, teeth: Vec<u8>) {
+    let dir = app.db.patient_image_dir(pid);
+    let (people, default) = (crate::entrada::people(&app.db), app.img.new_kind);
+    let stations = in_network(app);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let one = |f: &PathBuf| -> Result<Copied, String> {
+            let name = f.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            if f.exists() && !(crate::entrada::wanted(f) || f.is_dir() && crate::entrada::is_series(f)) {
+                return Err(format!("«{name}» no es una imagen que se pueda ver aquí (png, jpg, bmp, tif, dcm, stl, ply, obj o pdf)."));
+            }
+            let in_place = stations && f.exists() && crate::elegir::on_network(f);
+            let path = if in_place { f.clone() } else { crate::elegir::copy_into(f, &dir)? };
+            let tags = crate::entrada::tags_of(&path);
+            let doubt = match crate::entrada::judge_in_patient_folder(&people, pid, tags.as_ref()) {
+                crate::entrada::Verdict::Suggest(_, why) => Some(format!("«{name}»: {}", why.replace("Está en la carpeta de", "Se ha puesto en la ficha de"))),
+                _ => None,
+            };
+            Ok(Copied { kind: kind.unwrap_or_else(|| crate::entrada::kind_of(&path, tags.as_ref(), default)), path, doubt, in_place })
+        };
+        let _ = tx.send(files.iter().map(one).collect());
+        ctx.request_repaint();
+    });
+    app.img.adding.push(Adding { patient: pid, teeth, rx, done: None });
+}
+
+/// ¿Hay más ordenadores trabajando con estos datos?
+fn in_network(app: &App) -> bool {
+    app.remote.is_some() || crate::shared::shared()
+}
+
+/// ¿Queda algo por copiar o por poner en la galería? Con la pantalla bloqueada,
+/// solo por copiar: lo demás espera a que alguien entre.
+pub fn adding(app: &App) -> bool {
+    app.img.adding.iter().any(|a| a.done.is_none() || app.user_id.is_some())
+}
+
+/// Pone en la galería lo que ya se ha copiado. Con la pantalla bloqueada espera a
+/// que entre alguien: el aviso puede llevar el nombre de un paciente, y lo que se
+/// añade a una ficha se apunta a nombre de quien está.
+pub fn poll_adding(app: &mut App) {
+    for a in app.img.adding.iter_mut().filter(|a| a.done.is_none()) {
+        match a.rx.try_recv() {
+            Ok(v) => a.done = Some(v),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(_) => a.done = Some(vec![Err("No se han podido copiar las imágenes.".into())]),
+        }
+    }
+    if app.user_id.is_none() || !app.data_ready() || app.img.adding.iter().all(|a| a.done.is_none()) {
+        return;
+    }
+    let (done, waiting): (Vec<Adding>, Vec<Adding>) = std::mem::take(&mut app.img.adding).into_iter().partition(|a| a.done.is_some());
+    app.img.adding = waiting;
+    for Adding { patient: pid, teeth, done, .. } in done {
+        let (mut n, mut only_here, mut notes) = (0, 0, vec![]);
+        for r in done.unwrap_or_default() {
+            match r {
+                Ok(c) => {
+                    let path = c.path.display().to_string();
+                    app.img.dismissed.remove(&c.path);
+                    only_here += usize::from(!c.in_place);
+                    notes.extend(c.doubt);
+                    if app.db.images.iter().any(|i| i.path == path) {
+                        notes.push(format!("«{}» ya estaba en la galería.", c.path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()));
+                        continue;
+                    }
+                    let id = app.db.new_id();
+                    app.db.images.push(PatientImage { id, patient_id: pid, kind: c.kind, date: app.today, teeth: teeth.clone(), path, source: "Importada".into(), notes: String::new(), demo: false });
+                    if app.patient == Some(pid) {
+                        app.img.selected = Some(id);
+                    }
+                    n += 1;
+                }
+                Err(e) => notes.push(e),
+            }
+        }
+        if n > 0 {
+            app.changed();
+        }
+        let added = match (n, only_here) {
+            (0, _) => String::new(),
+            (1, 0) => "Imagen añadida a la galería del paciente. ".into(),
+            (n, 0) => format!("{n} imágenes añadidas a la galería del paciente. "),
+            (1, _) => "Imagen guardada en la carpeta del paciente y añadida a su galería. ".into(),
+            (n, _) => format!("{n} imágenes guardadas en la carpeta del paciente y añadidas a su galería. "),
+        };
+        if n > 0 && only_here > 0 && in_network(app) {
+            notes.push("Solo se verá en este ordenador: para verla en todos los puestos, póngala antes en una carpeta compartida y elíjala desde ahí.".into());
+        }
+        if !app.allowed(crate::app::Screen::Pacientes) {
+            continue;
+        }
+        if notes.is_empty() { app.notify(added.trim_end()) } else { app.warn(format!("{added}{}", notes.join(" "))) }
+    }
+}
+
 /// Importa a la galería del paciente lo suyo que hayan dejado los aparatos: en
 /// su carpeta y en las de los enlaces. Lo que podría ser suyo pero no es seguro
 /// queda en «Por asignar», en «Imágenes y enlaces».
 pub fn import_folder(app: &mut App, pid: u32) -> usize {
+    read_removed(app);
+    // (la suya, la primera: lo que haya en ella es suyo)
+    let mut src = vec![crate::entrada::Source { name: "Carpeta del paciente".into(), kind: ImageKind::Periapical, base: app.db.patient_image_dir(pid), auto: false, patient: Some(pid) }];
+    src.extend(sources(app));
     // al pulsar «Importar» no se espera a que los ficheros lleven un rato sin cambiar
-    let found = crate::entrada::scan(&sources(app), &crate::entrada::people(&app.db), &known_paths(app), std::time::SystemTime::now() + crate::entrada::SETTLE);
+    let found = crate::entrada::scan(&src, &crate::entrada::people(&app.db), &known_paths(app), std::time::SystemTime::now() + crate::entrada::SETTLE);
     let mut added = 0;
     for f in found {
+        if app.img.dismissed.contains(&f.path) {
+            continue;
+        }
         match f.verdict {
             crate::entrada::Verdict::Sure(p) if p == pid => {
                 assign(app, &f, pid);
                 added += 1;
             }
-            _ if !app.img.inbox.iter().any(|x| x.path == f.path) && !app.img.dismissed.contains(&f.path) => app.img.inbox.push(f),
+            _ if !app.img.inbox.iter().any(|x| x.path == f.path) => app.img.inbox.push(f),
             _ => {}
         }
     }
@@ -634,6 +799,7 @@ pub fn tick(app: &mut App, time: f64) {
         return;
     }
     net_tick(app, time);
+    read_removed(app);
     if let Some(rx) = &app.img.scan {
         let Ok(found) = rx.try_recv() else { return };
         app.img.scan = None;
@@ -702,7 +868,7 @@ fn net_card(app: &mut App, ui: &mut Ui) {
             s.ae_title = s.ae_title.to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(16).collect();
             ui.label(RichText::new("Aparatos admitidos: uno por línea, su nombre DICOM y su dirección IP (sin ninguno no se atiende a nadie)").size(13.5).color(MUTED()));
             ui.add_sized([330.0, 64.0], egui::TextEdit::multiline(&mut s.allowed).font(egui::TextStyle::Monospace).hint_text("CBCT1 192.168.1.50\nPANO 192.168.1.51"));
-            field(ui, "Carpeta de lo recibido (vacío: la de los datos de este ordenador; mejor una compartida)", &mut s.folder, 330.0);
+            crate::elegir::field(ui, "dicom_folder", "Carpeta de lo recibido (vacío: la de los datos de este ordenador; mejor una compartida)", &mut s.folder, 330.0, crate::elegir::What::Folder);
             ui.add_space(4.0);
             match (&app.img.net, &app.img.net_error) {
                 (Some(n), _) => {
@@ -820,7 +986,10 @@ pub fn patient_tab(app: &mut App, ui: &mut Ui, pid: u32) {
                 }
             }
             ui.separator();
-            ui.add_sized([280.0, 32.0], egui::TextEdit::singleline(&mut app.img.new_path).hint_text("Ruta de un fichero (png, jpg, bmp, dcm, stl)"));
+            ui.add_sized([230.0, 32.0], egui::TextEdit::singleline(&mut app.img.new_path).hint_text("Imagen, radiografía o modelo 3D"));
+            if crate::elegir::button(ui, "img_new", &mut app.img.new_path, crate::elegir::What::File(crate::elegir::IMAGES)) {
+                app.img.new_kind = crate::entrada::kind_of(Path::new(&app.img.new_path), None, app.img.new_kind);
+            }
             crate::theme::combo("img_kind").width(180.0).selected_text(app.img.new_kind.short()).show_ui(ui, |ui| {
                 for k in ImageKind::ALL {
                     ui.selectable_value(&mut app.img.new_kind, k, k.label());
@@ -833,18 +1002,30 @@ pub fn patient_tab(app: &mut App, ui: &mut Ui, pid: u32) {
                     app.warn("No se encuentra ese fichero.");
                 } else {
                     let teeth: Vec<u8> = app.img.new_teeth.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse().ok()).filter(|t| crate::screens::pacientes::valid_tooth(*t)).collect();
-                    let id = app.db.new_id();
-                    app.db.images.push(PatientImage { id, patient_id: pid, kind: app.img.new_kind, date: app.today, teeth, path, source: "Importada".into(), notes: String::new(), demo: false });
-                    app.img.selected = Some(id);
+                    add_files(app, ui.ctx(), pid, vec![PathBuf::from(path)], Some(app.img.new_kind), teeth);
                     app.img.new_path.clear();
                     app.img.new_teeth.clear();
-                    app.changed();
-                    app.notify("Imagen añadida a la galería.");
                 }
             }
         });
     });
-    ui.add_space(10.0);
+    // lo que se arrastra a la ficha entra en su galería
+    let files = crate::elegir::dropped(ui.ctx());
+    if !files.is_empty() {
+        add_files(app, ui.ctx(), pid, files, None, vec![]);
+    }
+    ui.add_space(4.0);
+    if !app.img.adding.is_empty() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new("Copiando las imágenes a la carpeta del paciente…").color(MUTED()));
+        });
+    } else if crate::elegir::dragging(ui.ctx()) {
+        ui.label(RichText::new(format!("Suelte las imágenes para añadirlas a la ficha de {}", app.db.patient_name(pid))).family(sb()).color(ACCENT_DARK));
+    } else {
+        muted(ui, "También puede arrastrar aquí las imágenes desde una carpeta: se guardan en la carpeta del paciente.");
+    }
+    ui.add_space(6.0);
     // lo que ha llegado de los aparatos y podría ser de este paciente
     inbox_card(app, ui, Some(pid));
     let mut list: Vec<PatientImage> = app.db.images.iter().filter(|i| i.patient_id == pid && app.img.filter.map(|f| i.kind == f).unwrap_or(true)).cloned().collect();
@@ -1082,10 +1263,17 @@ fn viewer(app: &mut App, ui: &mut Ui, id: u32) {
             app.changed();
         }
         if delete {
+            let (path, pid) = (PathBuf::from(&img.path), img.patient_id);
             app.db.images.retain(|i| i.id != id);
             app.img.selected = None;
             app.changed();
-            app.notify("Imagen quitada de la galería (el fichero original no se borra).");
+            // si la tiene también otra ficha, el fichero se queda donde está
+            let used = app.db.images.iter().any(|i| i.path == img.path);
+            let aside = if used || img.path.is_empty() { Ok(false) } else { crate::elegir::set_aside(&path, &app.db.patient_image_dir(pid)) };
+            if aside != Ok(true) && !used && !img.path.is_empty() {
+                remember_removed(app, path);
+            }
+            app.notify(if aside == Ok(true) { "Imagen quitada de la galería. El fichero no se borra: queda aparte en la carpeta del paciente, en «.quitadas»." } else { "Imagen quitada de la galería (el fichero original no se borra)." });
         }
         if let Some(k) = open_with {
             let cid = app.db.connectors.iter().find(|c| c.enabled && c.kind == k).or_else(|| app.db.connectors.iter().find(|c| c.kind == ImageKind::Tac)).map(|c| c.id);
@@ -1229,7 +1417,7 @@ pub fn screen(app: &mut App, ui: &mut Ui) {
                             ui.selectable_value(&mut c.kind, k, k.label());
                         }
                     });
-                    field(ui, "Programa (ruta del ejecutable)", &mut c.exe, 330.0);
+                    crate::elegir::field(ui, "con_exe", "Programa (ruta del ejecutable)", &mut c.exe, 330.0, crate::elegir::What::File(crate::elegir::ANY));
                     if !cfg!(windows) && c.exe.trim().to_lowercase().ends_with(".exe") {
                         muted(ui, "Es un programa de Windows: en este ordenador no se puede abrir. Lo que deje en una carpeta compartida sí se trae a la ficha.");
                     }
@@ -1248,7 +1436,7 @@ pub fn screen(app: &mut App, ui: &mut Ui) {
                         ui.label(RichText::new("Contenido del fichero puente (vacío = IMCONECT.ini)").size(13.5).color(MUTED()));
                         ui.add_sized([330.0, 70.0], egui::TextEdit::multiline(&mut c.bridge_template).font(egui::TextStyle::Monospace).hint_text("PN=[NUMPAC]\nLN=[APELPAC]…"));
                     }
-                    field(ui, "Carpeta de exportación de imágenes (para importar)", &mut c.image_folder, 330.0);
+                    crate::elegir::field(ui, "con_folder", "Carpeta de exportación de imágenes (para importar)", &mut c.image_folder, 330.0, crate::elegir::What::Folder);
                     if !c.image_folder.trim().is_empty() {
                         ui.checkbox(&mut c.auto_import, "Traer lo nuevo de esa carpeta sin pulsar «Importar»");
                     }

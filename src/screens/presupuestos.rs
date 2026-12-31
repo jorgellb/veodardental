@@ -3,6 +3,7 @@
 
 use crate::app::{App, ConfirmAction, Dialog, PatTab};
 use crate::model::*;
+use crate::screens::agenda::ApptDraft;
 use crate::theme::*;
 use egui::{Color32, RichText, Ui};
 
@@ -60,21 +61,118 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     });
     ui.add_space(10.0);
     card(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.add_sized([280.0, 34.0], egui::TextEdit::singleline(&mut app.lists.budget_text).hint_text("Buscar por paciente o título"));
+        ui.horizontal_wrapped(|ui| {
+            ui.add_sized([250.0, 34.0], egui::TextEdit::singleline(&mut app.lists.budget_text).hint_text("Buscar por paciente o título"));
             for (f, n) in [(None, "Todos"), (Some(BudgetState::Pendiente), "Pendientes"), (Some(BudgetState::Aceptado), "Aceptados"), (Some(BudgetState::Rechazado), "Rechazados"), (Some(BudgetState::Cerrado), "Cerrados")] {
-                if ui.selectable_label(app.lists.budget_filter == f, n).clicked() {
+                if ui.selectable_label(app.lists.budget_filter == f && !app.lists.budget_no_appt, n).clicked() {
                     app.lists.budget_filter = f;
+                    app.lists.budget_no_appt = false;
                 }
+            }
+            let n = app.no_appt().len();
+            if ui
+                .selectable_label(app.lists.budget_no_appt, if n == 0 { "Aceptados sin cita".to_string() } else { format!("Aceptados sin cita ({n})") })
+                .on_hover_text("Pacientes que aceptaron un presupuesto, les queda tratamiento por hacer y no tienen cita")
+                .clicked()
+            {
+                app.lists.budget_no_appt = true;
             }
         });
         ui.add_space(6.0);
+        if app.lists.budget_no_appt {
+            no_appt_list(app, ui);
+            return;
+        }
         let q = fold(&app.lists.budget_text);
         let mut list: Vec<Budget> =
             app.db.budgets.iter().filter(|b| app.lists.budget_filter.map(|f| b.state == f).unwrap_or(true)).filter(|b| q.is_empty() || fold(&app.db.patient_name(b.patient_id)).contains(&q) || fold(&b.title).contains(&q)).cloned().collect();
         list.sort_by_key(|b| std::cmp::Reverse((b.date, b.id)));
         table(app, ui, &list, true);
     });
+}
+
+/// Días que se miran para dar hueco a lo aceptado.
+const GAP_DAYS: u32 = 60;
+
+/// Cita para seguir con lo aceptado: con quien lo tiene previsto (si sigue en la
+/// clínica), con su duración y en su primer hueco desde mañana. Devuelve también
+/// si lo hay: sin hueco se propone mañana, y hay que decirlo.
+pub fn appointment_for(app: &App, x: &crate::sin_cita::NoAppt) -> (ApptDraft, bool) {
+    let active = |id: u32| app.db.collaborators.iter().any(|c| c.id == id && c.active);
+    let doctor = if active(x.doctor_id) { x.doctor_id } else { app.db.patient(x.patient_id).map_or(x.doctor_id, |p| p.doctor_id) };
+    let minutes = app.db.treatments.iter().find(|t| t.code == x.code).map(|t| t.minutes).filter(|m| *m > 0).unwrap_or(30);
+    let from = app.today + chrono::Duration::days(1);
+    let gap = app.db.find_gaps(doctor, from, minutes, app.db.config.open_time, app.db.config.close_time, GAP_DAYS).into_iter().next();
+    let mut d = ApptDraft::new_at(app, gap.map_or(from, |g| g.0), gap.map(|g| (g.1, doctor)), Some(x.patient_id));
+    d.a.doctor_id = doctor;
+    d.a.reason = x.what.first().cloned().unwrap_or_default();
+    d.a.treatment_code = x.code.clone();
+    d.a.minutes = minutes;
+    (d, gap.is_some())
+}
+
+/// Los que vienen de otro programa no dicen qué falta por hacer: no están en la lista.
+fn without_plan(app: &App, ui: &mut Ui) {
+    let n = app.db.accepted_without_plan();
+    if n > 0 {
+        muted(ui, format!("Aquí no salen {n} presupuestos aceptados sin tratamientos previstos en la ficha (los que vienen de otro programa). Mírelos en «Aceptados»."));
+    }
+}
+
+/// Aceptados sin cita: a quién llamar para seguir con lo que ya aceptó.
+fn no_appt_list(app: &mut App, ui: &mut Ui) {
+    let q = fold(&app.lists.budget_text);
+    let list: Vec<crate::sin_cita::NoAppt> = app.no_appt().iter().filter(|x| q.is_empty() || fold(&app.db.patient_name(x.patient_id)).contains(&q) || x.what.iter().any(|w| fold(w).contains(&q))).cloned().collect();
+    let total: f64 = list.iter().map(|x| x.amount).sum();
+    let tbl = Table::new("sin_cita", vec![("Paciente", 210.0), ("Móvil", 120.0), ("Le queda por hacer", 330.0), ("Doctor", 110.0), ("Aceptado el", 110.0), ("Lista de espera", 120.0), ("Importe", 110.0)]);
+    tbl.header(ui);
+    if list.is_empty() {
+        empty_state(ui, if q.is_empty() { "Ningún paciente con tratamiento aceptado está sin cita" } else { "No hay ninguno con esa búsqueda" });
+        without_plan(app, ui);
+        return;
+    }
+    let mut action: Option<(usize, u8)> = None;
+    for (i, x) in list.iter().enumerate() {
+        let p = app.db.patient(x.patient_id).cloned().unwrap_or_default();
+        let old = (app.today - x.accepted).num_days() > 30;
+        let cells = [
+            cell(p.full_name()),
+            cell(if p.mobile.is_empty() { &p.phone } else { &p.mobile }),
+            cell(x.what.join(", ")),
+            cell(app.db.doctor_alias(x.doctor_id)),
+            cellc(fmt_date(x.accepted), if old { DANGER } else { TEXT }),
+            cellc(if x.waiting { "Apuntado" } else { "" }, INFO),
+            cell(money(x.amount)),
+        ];
+        let r = tbl.row(ui, i, false, &cells);
+        r.context_menu(|ui| {
+            for (k, label) in [(0, "📅 Dar cita"), (1, "👤 Abrir ficha"), (2, "📋 Abrir presupuesto")] {
+                if ui.button(label).clicked() {
+                    action = Some((i, k));
+                    ui.close();
+                }
+            }
+        });
+        if r.clicked() {
+            action = Some((i, 0));
+        }
+    }
+    muted(ui, format!("{} por hacer en total. Clic para dar cita · clic derecho para abrir la ficha o el presupuesto.", money(total)));
+    without_plan(app, ui);
+    if let Some((i, k)) = action {
+        let x = &list[i];
+        match k {
+            0 => {
+                let (d, found) = appointment_for(app, x);
+                if !found {
+                    app.warn(format!("{} no tiene ningún hueco libre en los próximos {GAP_DAYS} días: elija usted el día y la hora.", app.db.doctor_alias(d.a.doctor_id)));
+                }
+                app.dialog = Dialog::Appointment(d);
+            }
+            1 => app.open_patient(x.patient_id, PatTab::Citas),
+            _ => app.dialog = Dialog::Budget(x.budget_id),
+        }
+    }
 }
 
 fn table(app: &mut App, ui: &mut Ui, list: &[Budget], with_patient: bool) {

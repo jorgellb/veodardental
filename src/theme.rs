@@ -882,6 +882,16 @@ pub fn cellc(s: impl Into<String>, c: Color32) -> (String, Color32) {
     (s.into(), c)
 }
 
+/// Botón con el texto a la izquierda, para listas y menús.
+pub fn left_button(ui: &mut Ui, size: egui::Vec2, text: impl Into<egui::RichText>, fill: Color32) -> egui::Response {
+    let text = text.into();
+    let label = text.text().to_string();
+    // el texto vacío de la derecha es lo que empuja el otro a la izquierda
+    let r = ui.add_sized(size, egui::Button::new(text).right_text("").fill(fill).stroke(egui::Stroke::NONE).truncate());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    r
+}
+
 pub fn right_aligned<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.with_layout(Layout::right_to_left(Align::Center), add).inner
 }

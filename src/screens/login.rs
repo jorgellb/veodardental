@@ -41,6 +41,27 @@ pub struct LoginState {
     /// una vez cada vez que se abre el programa.
     pub offer_recovery: bool,
     pub recovery_offered: bool,
+    /// Primera entrada de Dirección, con los datos de ejemplo: cómo empezar.
+    pub welcome: Option<Welcome>,
+}
+
+/// La clínica con la que se empieza, según se escribe.
+#[derive(Default)]
+pub struct Welcome {
+    /// Quién ha entrado: solo se le pregunta a esa persona.
+    who: Option<u32>,
+    pub name: String,
+    pub nif: String,
+    pub phone: String,
+    pub address: String,
+    /// Avisar de las versiones nuevas (hay que marcarlo).
+    pub notice: bool,
+}
+
+impl Welcome {
+    pub fn of(who: Option<u32>) -> Self {
+        Welcome { who, ..Default::default() }
+    }
 }
 
 impl LoginState {
@@ -264,6 +285,9 @@ pub fn login_screen(app: &mut App, ui: &mut Ui) {
                                 app.login.back_to_password();
                                 app.login.forgot = true;
                             }
+                            if ui.link("Ayuda").on_hover_text("Guías para entrar, instalar y recuperar copias (F1)").clicked() {
+                                app.help.show(crate::screens::ayuda::Page::Guia);
+                            }
                         }
                     });
                 },
@@ -440,7 +464,82 @@ pub fn recovery_dialogs(app: &mut App, ctx: &egui::Context) {
                 }
             });
         });
+    } else {
+        welcome_dialog(app, ctx);
     }
+}
+
+/// La primera vez que entra Dirección: conocer el programa con la clínica de
+/// ejemplo, o empezar ya con la suya.
+fn welcome_dialog(app: &mut App, ctx: &egui::Context) {
+    if app.login.welcome.as_ref().is_none_or(|w| w.who != app.user_id) {
+        return;
+    }
+    let Some(mut w) = app.login.welcome.take() else { return };
+    let (mut look, mut start, mut import) = (false, false, false);
+    crate::theme::modal("bienvenida").show(ctx, |ui| {
+        ui.set_width(560.0);
+        title(ui, "¿Cómo quiere empezar?", "El programa trae una clínica de ejemplo, con pacientes inventados, para que lo conozca sin miedo a estropear nada.");
+        ui.add_space(6.0);
+        if secondary(ui, "Conocer el programa con los datos de ejemplo").clicked() {
+            look = true;
+        }
+        muted(ui, "Cuando quiera trabajar de verdad: Configuración › Puesta en marcha.");
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(4.0);
+        section(ui, "O empezar ya con su clínica");
+        let row = |ui: &mut Ui, label: &str, v: &mut String, width: f32| {
+            ui.vertical(|ui| {
+                let l = ui.label(RichText::new(label).font(mdf(13.0)).color(MUTED()));
+                ui.add_sized([width, 34.0], egui::TextEdit::singleline(v)).labelled_by(l.id);
+            });
+        };
+        ui.horizontal(|ui| {
+            row(ui, "Nombre de la clínica", &mut w.name, 340.0);
+            row(ui, "NIF/CIF", &mut w.nif, 180.0);
+        });
+        ui.horizontal(|ui| {
+            row(ui, "Dirección postal", &mut w.address, 340.0);
+            row(ui, "Teléfono", &mut w.phone, 180.0);
+        });
+        let bad_nif = !w.nif.trim().is_empty() && !crate::golive::nif_ok(&w.nif);
+        if bad_nif {
+            ui.label(RichText::new("El NIF no es válido: revise la letra o el número final.").font(mdf(13.5)).color(WARN));
+        }
+        muted(ui, "Se quitan los pacientes, las citas, las facturas, los gastos y los demás movimientos de ejemplo. Se quedan los tratamientos, para que ponga sus precios. Lo que deje en blanco se puede poner después.");
+        ui.add_space(4.0);
+        ui.checkbox(&mut w.notice, "Avisarme cuando haya una versión nueva").on_hover_text("Una consulta al día a la página donde se publica el programa, sin datos de la clínica");
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let ok = !w.name.trim().is_empty() && !bad_nif;
+            if ui.add_enabled(ok, egui::Button::new(RichText::new("Empezar con mi clínica").color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                start = true;
+            }
+            if ui.add_enabled(ok, egui::Button::new("Empezar y traer mis datos de otro programa")).clicked() {
+                import = true;
+            }
+        });
+    });
+    if look {
+        // el aviso no depende de con qué datos se empiece
+        if w.notice {
+            app.db.config.update_notice = true;
+            app.changed();
+        }
+        return;
+    }
+    if (start || import) && crate::screens::marcha::start_empty(app) {
+        let c = &mut app.db.config;
+        // lo que no se ha puesto queda vacío: mejor que falte a que salga lo de ejemplo
+        (c.name, c.nif, c.phone, c.address) = (w.name.trim().into(), w.nif.trim().to_uppercase(), w.phone.trim().into(), w.address.trim().into());
+        c.email.clear();
+        c.update_notice = w.notice;
+        app.changed();
+        crate::screens::config::open(app, if import { crate::screens::config::CfgTab::Importar } else { crate::screens::config::CfgTab::Marcha });
+        return;
+    }
+    app.login.welcome = Some(w);
 }
 
 fn create_recovery_code(app: &mut App) {
@@ -537,6 +636,11 @@ pub fn change_pin_dialog(app: &mut App, ctx: &egui::Context) {
                             // el código anterior ya no vale: Dirección sale de aquí con otro
                             if app.db.user(uid).is_some_and(|u| u.profile == Profile::Direccion) {
                                 create_recovery_code(app);
+                                // la primera vez, si no hay más que lo de ejemplo y no es que
+                                // los datos de la clínica no se hayan podido abrir
+                                if must && app.remote.is_none() && !app.unopened() && crate::golive::untouched(&app.db) {
+                                    app.login.welcome = Some(Welcome::of(Some(uid)));
+                                }
                             }
                         }
                         Err(e) => app.login.error = e,

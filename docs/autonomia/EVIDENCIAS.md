@@ -2512,3 +2512,36 @@ Revisión de seguridad automática de lo subido con la primera etiqueta `v0.2.2`
 | `cargo fmt --all -- --check` | 0 | — |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
 | `cargo test --workspace --all-targets --locked` | 0 | 672 pasan (670 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas |
+
+## E-096 Mejoras de la 0.2.3
+
+Pedido: añadir más mejoras antes de publicar otra versión. **No está publicada:** falta el permiso expreso.
+
+- **Declaración responsable de VERI*FACTU** en la ayuda (D-35), sin suscribir. Veodar S.L. pasa a figurar como productor en los registros.
+- **Lo que falta por enviar a la AEAT** se ve en todas las pantallas, con cuántos registros son, y el envío que los lleva lo indica («Incidencia»), según la Orden HAC/1177/2024, art. 16.4. Un lote con ese campo se valida con el esquema oficial (`SuministroLR.xsd`, descargado el 31/12/2026) con `xmllint`.
+- **Calendario de VERI*FACTU** corregido en `docs/normativa.md` con la redacción publicada el 25/11/2026.
+- **Ayuda dentro del programa** (F1), atajos de teclado y buscador que encuentra también pantallas y ajustes, según los permisos de cada uno.
+- **Aviso de versión nueva**, apagado de serie. No envía datos de la clínica.
+- **Primera entrada guiada**, menú que se puede acortar y logo de la clínica en lo que se imprime.
+- **Aceptados sin cita:** a quién llamar, y su primer hueco libre en 60 días. **Tarjeta de cita** para imprimir, sin el motivo.
+- **«Elegir…»** en los campos de ruta y arrastrar imágenes a la ficha. Las imágenes se copian a la carpeta del paciente (D-34).
+- **Fallo corregido en los datos de ejemplo:** a fin de año ponían solicitudes de cita en festivo.
+- **Dos revisiones independientes** del código cambiado, una de datos, red y dinero y otra de pantallas y permisos. Cada hallazgo se comprobó en el código antes de corregirlo:
+  - una imagen quitada volvía a entrar sola, y las de un paciente de ejemplo podían entrar en la ficha de uno real (`ui_tests_mejoras::a_removed_image_does_not_come_back`, `ui_tests_mejoras::a_number_with_images_is_not_given_again`);
+  - «Dar cita» solo miraba el día siguiente (`ui_tests_mejoras::the_gap_for_an_accepted_treatment_is_never_on_a_closed_day`);
+  - la única clave de recuperación se podía sobrescribir por error (`datos_cifrados::tests::tampering_is_detected_and_the_recovery_key_opens_the_data`);
+  - la bienvenida, que vacía la clínica, podía salir con sus datos ya puestos (`golive::tests::only_a_clinic_nobody_has_touched_is_untouched`);
+  - con la pantalla bloqueada podía salir un aviso con el nombre de un paciente (`ui_tests_mejoras::what_was_being_copied_waits_for_someone_to_come_in`);
+  - cerrar el programa a media copia dejaba la imagen fuera de la ficha (`ui_tests_mejoras::closing_waits_for_the_images`);
+  - la lista de aceptados sin cita era lenta en una clínica grande (`sin_cita::tests::a_big_clinic_does_not_slow_it_down`).
+- **Sin probar:** nada de esto en Windows ni en macOS, ni las ventanas de elegir fichero del sistema; el envío, solo contra una AEAT simulada (B-06).
+- **Queda así:** un puesto con la 0.2.3 y un servidor con la 0.2.2 no guardan el logo, el menú ni el aviso de versión. Se actualiza antes el servidor.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 729 pasan (727 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

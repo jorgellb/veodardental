@@ -1,12 +1,12 @@
 # Lista de instalación
 
-Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los demás son puestos. Entre «» va lo que se ve en pantalla. Una prueba automática (`docs_tests`) comprueba que cada botón y cada opción que se cita aquí existe en el programa.
+Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los demás son puestos. Entre «» va lo que se ve en pantalla.
 
 ## Antes de empezar
 - [ ] **Sistema:** Windows 10 u 11, macOS 11 o posterior, o Linux: `.deb` (Debian, Ubuntu, Mint), `.rpm` (Fedora, Red Hat, Rocky, Alma, openSUSE), `.pkg.tar.zst` (Arch, Manjaro), AppImage o el `.tar.gz` portable (cualquier distribución; `./instalar.sh`). Desde Red Hat 8, Debian 10 o Ubuntu 20.04.
 - [ ] **Disco cifrado en todos los ordenadores:** BitLocker, FileVault o LUKS. Los datos de salud están en el disco, y el programa lo comprueba en «Puesta en marcha».
 - [ ] **Red local:** el servidor tiene una dirección fija o un nombre que los puestos encuentran.
-- [ ] **Instaladores sin firmar.** Los instaladores todavía no van firmados (B-25): Windows y macOS avisarán al abrirlos.
+- [ ] **Instaladores sin firmar.** Los instaladores todavía no van firmados: Windows y macOS avisarán al abrirlos.
   - Compruebe que vienen de la versión publicada del repositorio y que su `FIRMA-<sistema>.txt` dice lo que esperaba.
   - No desactive las protecciones del sistema para quitar el aviso.
 
@@ -15,8 +15,12 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 - [ ] Abra el programa y entre con el usuario de Dirección. La contraseña inicial de todos los usuarios es 0000.
 - [ ] Elija la contraseña de Dirección y pulse «Guardar». Con «Ahora no» sigue siendo 0000.
 - [ ] Apunte en papel el «Código de recuperación» que aparece y guárdelo fuera del ordenador. Es la forma de volver a entrar si se olvida la contraseña de Dirección. Cada vez que se cambie esa contraseña, el programa da otro código y el anterior deja de valer.
+- [ ] La primera vez el programa pregunta «¿Cómo quiere empezar?»:
+  - «Conocer el programa con los datos de ejemplo», para probarlo. Después se empieza de verdad desde «Puesta en marcha».
+  - «Empezar con mi clínica»: quita los datos de ejemplo y pone los suyos.
+  - «Empezar y traer mis datos de otro programa»: lo mismo, y abre la importación.
 - [ ] Configuración › «Trabajo en red» › «Hacer de este ordenador el servidor».
-  - También se puede arrancar solo el servidor: `veodardental --servidor`. En un servidor Linux propio o alquilado (en la nube), ver `despliegue_nube.md`.
+  - También se puede arrancar solo el servidor: `veodardental --servidor`. En un servidor Linux propio o alquilado (en la nube), consulte antes a soporte.
   - El programa pide cerrarlo y volver a abrirlo. Al volver a entrar, en el mismo sitio están la dirección, la **clave de la clínica** y la **huella**: apúntelas (la huella la verán los puestos).
   - Si el sistema pregunta si deja que VeodarDental use la red, acepte. Si no preguntó y los puestos no conectan, permita el puerto 8899 en el cortafuegos del servidor.
 - [ ] Compruebe que abre los datos: `veodardental --comprobar` debe decir la versión, la versión de los datos y cuántos pacientes hay, y terminar con código 0.
@@ -32,7 +36,7 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 
 ## 3. Copias de seguridad (en el servidor)
 - [ ] «Copias de seguridad»:
-  - [ ] Escriba la carpeta de la segunda copia (disco USB o carpeta en la nube).
+  - [ ] Elija la carpeta de la segunda copia (disco USB o carpeta en la nube).
   - [ ] «Cifrar la segunda copia», con una contraseña que se apunta y se guarda fuera del ordenador.
   - [ ] «Guardar la clave de recuperación» en otro sitio, nunca junto a las copias (el programa no lo deja).
   - [ ] «Hacer copia ahora».
@@ -42,7 +46,9 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 ## 4. Datos de la clínica
 - [ ] **Antes de meter nada suyo**, en «Puesta en marcha», «Empezar con la clínica vacía…» quita los pacientes y los datos de ejemplo. Quita **todos** los pacientes: no lo pulse después de importar o de empezar a trabajar.
 - [ ] Siga la lista de «Puesta en marcha»: datos de la clínica, profesionales, gabinetes, tarifas, facturación y comunicaciones.
-- [ ] Si viene de otro programa, siga `docs/migracion.md`:
+- [ ] En «Datos de la clínica», ponga el logo (sale en lo que se imprime) y quite del menú lo que no se use.
+- [ ] Si quiere saber cuándo hay otra versión, marque «Avisar cuando haya una versión nueva» en la ayuda, en «Acerca de». Pregunta una vez al día a la página donde se publica el programa, sin enviar datos de la clínica, y no instala nada solo.
+- [ ] Si viene de otro programa, en Configuración › «Importar datos»:
   1. «Migración completa desde otro programa».
   2. «Simulacro (no cambia nada)» y revisión del informe.
   3. «Importar lo del simulacro».
@@ -51,6 +57,7 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 - [ ] El certificado de la clínica, en la configuración de VERI*FACTU.
 - [ ] Un solo ordenador envía a la AEAT; el primero que envía queda elegido.
 - [ ] Emita una factura de prueba y pulse «Enviar ahora». Si la AEAT rechaza el envío entero, el envío automático se para y el panel dice por qué.
+- [ ] Mientras quede algo sin enviar por un problema, abajo se ve cuántos registros faltan. Los puestos que no envían también lo ven.
 
 ## 6. Comprobación final
 - [ ] Desde un puesto: «Nueva cita», «Guardar cita», «Registrar cobro» y «Cerrar caja con este arqueo». Lo que tardan queda en las «Medidas del piloto».

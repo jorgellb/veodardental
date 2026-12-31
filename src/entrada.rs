@@ -226,13 +226,19 @@ fn is_dicom(path: &Path) -> bool {
     ext == "dcm" || ext == "dicom" || (ext.is_empty() && looks_dicom(path))
 }
 
+/// Lo que dice de sí mismo un fichero (o el primer corte de una serie): `None` si no es DICOM.
+pub fn tags_of(path: &Path) -> Option<Tags> {
+    let first = if path.is_dir() { std::fs::read_dir(path).ok().and_then(|rd| rd.flatten().map(|e| e.path()).filter(|p| is_dicom(p)).min()) } else { Some(path.to_path_buf()) };
+    first.filter(|f| is_dicom(f)).and_then(|f| crate::dicom::read_header(&f).ok()).map(|h| Tags::of(&h))
+}
+
 /// ¿Cambió hace poco (el aparato puede estar escribiéndolo todavía)?
 fn fresh(path: &Path, now: SystemTime) -> bool {
     std::fs::metadata(path).and_then(|m| m.modified()).map(|t| now.duration_since(t).unwrap_or_default() < SETTLE).unwrap_or(true)
 }
 
 /// Una carpeta que es una serie de un TAC: varios DICOM y nada más que lo parezca imagen.
-fn is_series(dir: &Path) -> bool {
+pub fn is_series(dir: &Path) -> bool {
     let Ok(rd) = std::fs::read_dir(dir) else { return false };
     let mut dicoms = 0;
     for e in rd.flatten().take(MAX_ENTRIES) {
@@ -284,8 +290,7 @@ pub fn scan(sources: &[Source], people: &[Who], known: &HashSet<String>, now: Sy
                     continue;
                 }
                 // en una serie, la cabecera del primer corte
-                let first = if item.is_dir() { std::fs::read_dir(&item).ok().and_then(|rd| rd.flatten().map(|e| e.path()).filter(|p| is_dicom(p)).min()) } else { Some(item.clone()) };
-                let tags = first.filter(|f| is_dicom(f)).and_then(|f| crate::dicom::read_header(&f).ok()).map(|h| Tags::of(&h));
+                let tags = tags_of(&item);
                 let verdict = match src.patient {
                     Some(pid) => judge_in_patient_folder(people, pid, tags.as_ref()),
                     None => judge(people, &src.base, &item, tags.as_ref()),

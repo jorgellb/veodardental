@@ -712,6 +712,12 @@ mod tests {
         }
         let keyfile = apart.join("clave_copias.json");
         crate::cifrado::export_key(&k, &keyfile, &[&local, &usb]).unwrap();
+        // la misma se puede volver a guardar; otra no la pisa
+        crate::cifrado::export_key(&k, &keyfile, &[&local, &usb]).unwrap();
+        let other = key("Otra-2027");
+        let before = std::fs::read(&keyfile).unwrap();
+        assert!(crate::cifrado::export_key(&other, &keyfile, &[&local, &usb]).unwrap_err().contains("Elija otro nombre"));
+        assert_eq!(std::fs::read(&keyfile).unwrap(), before);
         // otro ordenador (sin la clave de este): con la clave de recuperación o con la contraseña
         let copy = list_backups(&usb)[0].path.clone();
         assert_eq!(read_backup_with(&copy, None, None).unwrap_err(), NEEDS_PASSWORD);

@@ -102,7 +102,8 @@ pub fn screen(app: &mut App, ui: &mut Ui) {
             });
         }
         ui.horizontal(|ui| {
-            ui.add_sized([ui.available_width() - 420.0, 34.0], egui::TextEdit::singleline(&mut app.bank.path).hint_text("Extracto del banco: fichero Norma 43 (.n43/.txt) o Excel/CSV"));
+            ui.add_sized([(ui.available_width() - 530.0).max(160.0), 34.0], egui::TextEdit::singleline(&mut app.bank.path).hint_text("Extracto del banco: fichero Norma 43 (.n43/.txt) o Excel/CSV"));
+            crate::elegir::button(ui, "bank_statement", &mut app.bank.path, crate::elegir::What::File(crate::elegir::STATEMENTS));
             if primary(ui, "Importar extracto").clicked() {
                 let p = app.bank.path.trim().trim_matches('"').to_string();
                 let iban = app.db.bank_accounts.iter().find(|a| a.id == acc).map(|a| a.iban.clone()).unwrap_or_default();

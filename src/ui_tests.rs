@@ -135,7 +135,7 @@ fn after_login_app_is_usable() {
     h.step();
 }
 
-fn steps(h: &mut Harness<'static, App>, n: usize) {
+pub fn steps(h: &mut Harness<'static, App>, n: usize) {
     for _ in 0..n {
         h.step();
     }
@@ -3250,7 +3250,7 @@ fn offscreen(h: &Harness<'static, App>, width: f32) -> Vec<(String, f32)> {
 }
 
 /// Ventana de un portátil corriente (1366 × 768) con Dirección dentro.
-fn laptop() -> Harness<'static, App> {
+pub fn laptop() -> Harness<'static, App> {
     let mut h = Harness::builder().with_size(egui::vec2(1366.0, 768.0)).with_accessibility_check(false).allow_missing_glyphs().build_eframe(|cc| {
         let mut a = App::new(cc, Some(std::env::temp_dir().join("veodardental_test.png")), None, None, None);
         a.screenshot = None;

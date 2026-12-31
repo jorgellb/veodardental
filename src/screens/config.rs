@@ -67,7 +67,7 @@ impl CfgTab {
 
     pub fn desc(self) -> &'static str {
         match self {
-            CfgTab::Clinica => "Nombre, NIF, dirección y contacto de la clínica, y el horario de la agenda.",
+            CfgTab::Clinica => "Nombre, NIF, dirección y contacto de la clínica, el horario, el logo y lo que sale en el menú.",
             CfgTab::Marcha => "Lo que falta para trabajar con la clínica real, comprobado con la configuración del programa.",
             CfgTab::Gabinetes => "Gabinetes o boxes de cada centro, que aparecen como columnas en la agenda.",
             CfgTab::Centros => "Varios centros con su agenda, gabinetes y caja; pacientes, historial y facturas compartidos.",
@@ -342,8 +342,79 @@ fn clinic_tab(app: &mut App, ui: &mut Ui) {
             c.hours = Some(week);
         }
     });
+    ui.add_space(8.0);
+    ui.columns(2, |cols| {
+        card(&mut cols[0], |ui| logo_card(app, ui));
+        card(&mut cols[1], |ui| menu_card(app, ui));
+    });
     if serde_json::to_string(&app.db.config).unwrap_or_default() != before {
         app.changed();
+    }
+}
+
+/// El logo que sale en facturas, presupuestos, recibos, documentos y recetas.
+fn logo_card(app: &mut App, ui: &mut Ui) {
+    ui.set_width(ui.available_width());
+    section(ui, "Logo de la clínica");
+    muted(ui, "Sale en las facturas, presupuestos, recibos, documentos, recetas y tarjetas de cita.");
+    ui.add_space(4.0);
+    // la textura se guarda con el logo del que salió: al cambiarlo, se rehace
+    let key = egui::Id::unique("logo_clinica");
+    let kept: Option<(String, Option<egui::TextureHandle>)> = ui.data(|d| d.get_temp(key));
+    let tex = match kept {
+        Some((l, t)) if l == app.db.config.logo => t,
+        _ => {
+            let t = crate::aspecto::logo_image(&app.db.config).map(|i| ui.ctx().load_texture("logo_clinica", i, egui::TextureOptions::LINEAR));
+            ui.data_mut(|d| d.insert_temp(key, (app.db.config.logo.clone(), t.clone())));
+            t
+        }
+    };
+    match tex {
+        Some(t) => {
+            ui.add(egui::Image::new(&t).max_size(egui::vec2(240.0, 90.0)));
+        }
+        None => muted(ui, "Sin logo."),
+    }
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let mut path = String::new();
+        if crate::elegir::button(ui, "logo", &mut path, crate::elegir::What::File(crate::elegir::LOGO)) {
+            match crate::aspecto::read_logo(std::path::Path::new(&path)) {
+                Ok(l) => {
+                    app.db.config.logo = l;
+                    app.notify("Logo guardado.");
+                }
+                Err(e) => app.warn(e),
+            }
+        }
+        if !app.db.config.logo.is_empty() && ui.button("Quitar logo").clicked() {
+            app.db.config.logo.clear();
+        }
+    });
+}
+
+/// Las pantallas del menú lateral que usa esta clínica.
+fn menu_card(app: &mut App, ui: &mut Ui) {
+    use crate::app::Screen;
+    ui.set_width(ui.available_width());
+    section(ui, "Menú");
+    muted(ui, "Quite del menú lo que no use: vale para todos los puestos. No se borra nada y se sigue encontrando en el buscador de arriba.");
+    ui.add_space(4.0);
+    let lang = app.db.config.ui_lang;
+    for (group, screens) in Screen::GROUPS {
+        let list: Vec<Screen> = screens.iter().copied().filter(|s| crate::aspecto::can_hide(*s)).collect();
+        if list.is_empty() {
+            continue;
+        }
+        ui.label(RichText::new(crate::i18n::t(lang, group)).font(sbf(12.5)).color(MUTED()));
+        ui.horizontal_wrapped(|ui| {
+            for s in list {
+                let mut on = !crate::aspecto::hidden(&app.db.config, s);
+                if ui.checkbox(&mut on, crate::i18n::t(lang, s.label())).changed() {
+                    crate::aspecto::set_hidden(&mut app.db.config, s, !on);
+                }
+            }
+        });
     }
 }
 
@@ -659,6 +730,9 @@ pub fn modules(app: &mut App, ui: &mut Ui) {
             "Copias de seguridad",
             "Copia automática diaria (se guarda un año, escalonada: diarias, semanales y mensuales), aviso si falla, copia manual, segunda copia en un disco USB o en la nube cifrada con la contraseña de las copias (AES-256; sin ella no se puede leer ni modificar) y restauración comprobada, también de copias cifradas en otro ordenador",
         ),
+        ("Ayuda y buscador", "Guías dentro del programa (F1), atajos de teclado y un buscador que encuentra pacientes, pantallas y ajustes"),
+        ("Aceptados sin cita", "Pacientes con un presupuesto aceptado y sin cita, para llamarlos y dársela"),
+        ("Tarjeta de cita y logo", "Tarjeta impresa con el día y la hora, y el logo de la clínica en facturas, presupuestos, recibos y documentos"),
         ("Pizarra de sala de espera", "Pantalla para la televisión: paciente llamado a consulta con su gabinete y lista de espera, con opción de mostrar solo iniciales"),
         ("Listín telefónico", "Contactos de la clínica, colaboradores, proveedores, mutuas y pacientes en una sola búsqueda"),
         ("Telefonía", "Al sonar el teléfono aparece quién llama con su próxima cita, avisos y saldo; registro de llamadas"),

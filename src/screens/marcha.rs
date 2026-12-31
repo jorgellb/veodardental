@@ -124,6 +124,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     match go {
         Some(Goto::Cfg(t)) => crate::screens::config::open(app, t),
         Some(Goto::Colaboradores) => app.screen = Screen::Colaboradores,
+        Some(Goto::Acerca) => app.help.show(crate::screens::ayuda::Page::Acerca),
         Some(Goto::Vaciar) => app.dialog = Dialog::Confirm { text: confirm_text(app), action: ConfirmAction::StartEmpty },
         Some(Goto::Marcar(key)) => {
             if let Some(i) = app.db.golive.iter().position(|t| t.key == key) {

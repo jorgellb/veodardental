@@ -795,6 +795,7 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
     let mut save = false;
     let mut delete = false;
     let mut resched = false;
+    let mut print_card = false;
     let mut to_patient = None;
     // primera visita: dar de alta su ficha, o usar la que ya hay con su teléfono
     let mut make_patient = false;
@@ -1018,6 +1019,9 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
                 if ui.button("↷ Reprogramar").on_hover_text("Pasa la cita a otro día: esta queda como «Reprogramada»").clicked() {
                     resched = true;
                 }
+                if ui.add_enabled(!d.a.state.is_cancelled(), egui::Button::new("🖨 Tarjeta")).on_hover_text("Tarjeta con el día, la hora y el teléfono para dársela al paciente").clicked() {
+                    print_card = true;
+                }
                 right_aligned(ui, |ui| {
                     if danger(ui, "Borrar cita").clicked() {
                         delete = true;
@@ -1032,6 +1036,13 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
             }
         });
     });
+    if print_card {
+        // con lo que se ve en el cuadro, aunque no se haya guardado todavía
+        match crate::screens::centros::open_html(ctx, &format!("cita_{}.html", d.a.id), card_html(&app.db, &d.a)) {
+            Ok(_) => app.notify("Tarjeta abierta para imprimir."),
+            Err(e) => app.warn(format!("No se pudo crear la tarjeta: {e}")),
+        }
+    }
     if let Some(pid) = to_patient {
         app.open_patient(pid, PatTab::Resumen);
         return Dialog::None;
@@ -1122,6 +1133,34 @@ pub fn appt_dialog(app: &mut App, ctx: &egui::Context, mut d: ApptDraft) -> Dial
         return app.dialog_take_or_none();
     }
     if open { Dialog::Appointment(d) } else { app.dialog_take_or_none() }
+}
+
+/// Tarjeta de la cita para el paciente (tamaño de tarjeta postal). No dice el
+/// motivo: la puede ver cualquiera.
+pub fn card_html(db: &Db, a: &Appointment) -> String {
+    let esc = crate::booking::esc_html;
+    let c = &db.config;
+    let center = db.centers.iter().find(|x| x.id == cid(a.center_id)).filter(|_| db.multi_center());
+    let or = |x: Option<&String>, y: &String| x.filter(|s| !s.trim().is_empty()).unwrap_or(y).clone();
+    let (addr, phone) = (or(center.map(|x| &x.address), &c.address), or(center.map(|x| &x.phone), &c.phone));
+    let clinic = center.map_or(c.name.clone(), |x| format!("{} · {}", c.name, x.name));
+    let who = a.patient_id.map(|p| db.patient_name(p)).unwrap_or_else(|| a.free_name.clone());
+    let doctor = db.doctor(a.doctor_id).map(|d| d.alias.clone()).unwrap_or_default();
+    // con mayúscula inicial: «Lunes 4 de enero de 2027»
+    let day = long_date(a.date);
+    let day = day.chars().next().map(|f| f.to_uppercase().chain(day.chars().skip(1)).collect::<String>()).unwrap_or_default();
+    let line = |t: &str| if t.trim().is_empty() { String::new() } else { format!("<div>{}</div>", esc(t)) };
+    format!(
+        "<!doctype html><html lang='es'><head><meta charset='utf-8'><title>Cita</title><style>@page{{size:A6 landscape;margin:8mm}}body{{font-family:'Open Sans',Arial,sans-serif;color:#1e293b;margin:0}}.t{{width:128mm;box-sizing:border-box;margin:10mm auto;border:1.5px solid #0e9688;border-radius:5mm;padding:7mm}}.h{{border-bottom:1px solid #cbd5e1;padding-bottom:3mm;margin-bottom:4mm;overflow:hidden}}.h b{{font-size:15pt}}.d{{font-size:16pt;font-weight:700;margin:2mm 0 0}}.o{{font-size:26pt;font-weight:700;color:#0e7c72}}.m{{font-size:10pt;color:#475569}}@media print{{.t{{margin:0;width:auto}}}}</style></head><body><div class='t'><div class='h'>{logo}<b>{clinic}</b></div><div class='m'>Cita de {who}</div><div class='d'>{day}</div><div class='o'>{time}</div><div class='m'>{doctor}{addr}{phone}<div style='margin-top:3mm'>Si no puede venir, avísenos cuanto antes, por favor.</div></div></div></body></html>",
+        logo = crate::aspecto::logo_html(c, "float:right"),
+        clinic = esc(&clinic),
+        who = esc(&who),
+        day = esc(&day),
+        time = hm(a.start),
+        doctor = line(&if doctor.is_empty() { doctor } else { format!("Con {doctor}") }),
+        addr = line(&addr),
+        phone = line(&if phone.is_empty() { phone } else { format!("Teléfono {phone}") }),
+    )
 }
 
 /// «El gabinete Gabinete 1 lo ocupa la Dra. Ruiz de 10:00 a 11:00 (Ana García).»

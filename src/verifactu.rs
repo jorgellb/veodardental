@@ -50,11 +50,6 @@ pub struct VfConfig {
     /// Envío automático en segundo plano.
     #[serde(default)]
     pub auto_send: bool,
-    /// Productor del programa (si se deja vacío, la propia clínica).
-    #[serde(default)]
-    pub producer_name: String,
-    #[serde(default)]
-    pub producer_nif: String,
     /// Identificador de esta instalación (se genera al activar).
     #[serde(default)]
     pub installation: String,
@@ -125,6 +120,10 @@ pub struct AeatStatus {
 }
 
 impl AeatStatus {
+    /// Se intentó enviar y no llegó a registrarse.
+    fn failed(&self) -> bool {
+        matches!(self.state.as_str(), "ErrorConexion" | "EnvioRechazado")
+    }
     pub fn label(&self) -> &'static str {
         match self.state.as_str() {
             "Correcto" => "Registrada en la AEAT",
@@ -241,6 +240,11 @@ impl<'a> Item<'a> {
             Item::Inv(i) => i.created,
             Item::Rec(r) => r.created,
         }
+    }
+    /// Hecho hace más de lo que tarda en enviarse solo: algo lo ha impedido (sin
+    /// certificado, el ordenador que envía apagado…).
+    fn is_late(&self, now: NaiveDateTime) -> bool {
+        now - self.created() > chrono::Duration::minutes(10)
     }
     fn order(&self) -> (NaiveDateTime, u32) {
         match self {
@@ -570,14 +574,13 @@ fn chaining(db: &Db, prev: Option<Item>) -> String {
     }
 }
 
-fn system(db: &Db, cfg: &VfConfig) -> String {
-    let c = &db.config;
-    let (pname, pnif) = if cfg.producer_nif.trim().is_empty() { (c.name.clone(), c.nif.clone()) } else { (cfg.producer_name.clone(), cfg.producer_nif.clone()) };
+/// El programa y quien lo produce, igual que en su declaración responsable.
+fn system(cfg: &VfConfig) -> String {
+    use crate::declaracion::{CODE, PRODUCER, PRODUCER_NIF, SYSTEM, VERSION};
     format!(
-        "<sum1:SistemaInformatico><sum1:NombreRazon>{}</sum1:NombreRazon><sum1:NIF>{}</sum1:NIF><sum1:NombreSistemaInformatico>VeodarDental</sum1:NombreSistemaInformatico><sum1:IdSistemaInformatico>VD</sum1:IdSistemaInformatico><sum1:Version>{}</sum1:Version><sum1:NumeroInstalacion>{}</sum1:NumeroInstalacion><sum1:TipoUsoPosibleSoloVerifactu>S</sum1:TipoUsoPosibleSoloVerifactu><sum1:TipoUsoPosibleMultiOT>N</sum1:TipoUsoPosibleMultiOT><sum1:IndicadorMultiplesOT>N</sum1:IndicadorMultiplesOT></sum1:SistemaInformatico>",
-        esc(&cut(&pname, 120)),
-        nif_norm(&pnif),
-        env!("CARGO_PKG_VERSION"),
+        "<sum1:SistemaInformatico><sum1:NombreRazon>{}</sum1:NombreRazon><sum1:NIF>{}</sum1:NIF><sum1:NombreSistemaInformatico>{SYSTEM}</sum1:NombreSistemaInformatico><sum1:IdSistemaInformatico>{CODE}</sum1:IdSistemaInformatico><sum1:Version>{VERSION}</sum1:Version><sum1:NumeroInstalacion>{}</sum1:NumeroInstalacion><sum1:TipoUsoPosibleSoloVerifactu>S</sum1:TipoUsoPosibleSoloVerifactu><sum1:TipoUsoPosibleMultiOT>N</sum1:TipoUsoPosibleMultiOT><sum1:IndicadorMultiplesOT>N</sum1:IndicadorMultiplesOT></sum1:SistemaInformatico>",
+        esc(PRODUCER),
+        PRODUCER_NIF,
         esc(&cut(if cfg.installation.is_empty() { "1" } else { &cfg.installation }, 100))
     )
 }
@@ -617,7 +620,7 @@ pub fn alta_xml(db: &Db, cfg: &VfConfig, inv: &Invoice, prev: Option<Item>, rec:
     x += &format!("<sum1:Desglose>{}</sum1:Desglose>", breakdown(inv));
     x += &format!("<sum1:CuotaTotal>{}</sum1:CuotaTotal><sum1:ImporteTotal>{}</sum1:ImporteTotal>", amount(inv.vat()), amount(inv.total()));
     x += &chaining(db, prev);
-    x += &system(db, cfg);
+    x += &system(cfg);
     let (ts, hash) = match rec {
         Some(r) => (r.gen_ts.clone(), r.hash.clone()),
         None => (gen_ts(inv), inv.hash.clone()),
@@ -642,7 +645,7 @@ pub fn anulacion_xml(db: &Db, cfg: &VfConfig, r: &VfRecord, prev: Option<Item>) 
         x += "<sum1:RechazoPrevio>S</sum1:RechazoPrevio>";
     }
     x += &chaining(db, prev);
-    x += &system(db, cfg);
+    x += &system(cfg);
     x += &format!("<sum1:FechaHoraHusoGenRegistro>{}</sum1:FechaHoraHusoGenRegistro><sum1:TipoHuella>01</sum1:TipoHuella><sum1:Huella>{}</sum1:Huella></sum1:RegistroAnulacion>", r.gen_ts, r.hash);
     x
 }
@@ -681,6 +684,18 @@ pub fn pending(db: &Db, cfg: &VfConfig) -> Vec<(Key, Option<Key>)> {
     out
 }
 
+/// Registros que siguen sin enviar por algún problema, para el aviso que tiene
+/// que verse mientras quede alguno (Orden HAC/1177/2024, art. 16.4). Los recién
+/// hechos, que se están enviando, no cuentan hasta pasados unos minutos.
+pub fn unsent(db: &Db, now: NaiveDateTime) -> usize {
+    if !db.verifactu.active() {
+        return 0;
+    }
+    let list = pending(db, &db.verifactu);
+    let stuck = list.iter().filter_map(|(k, _)| find(db, *k)).any(|i| i.aeat().failed() || i.is_late(now));
+    if stuck { list.len() } else { 0 }
+}
+
 pub fn find(db: &Db, k: Key) -> Option<Item<'_>> {
     match k {
         Key::Inv(id) => db.invoice(id).map(Item::Inv),
@@ -693,7 +708,12 @@ pub fn envelope(db: &Db, cfg: &VfConfig, batch: &[(Key, Option<Key>)]) -> String
     let c = &db.config;
     let mut x =
         format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\" xmlns:sum=\"{NS_LR}\" xmlns:sum1=\"{NS_SF}\"><soapenv:Header/><soapenv:Body><sum:RegFactuSistemaFacturacion>");
-    x += &format!("<sum:Cabecera><sum1:ObligadoEmision><sum1:NombreRazon>{}</sum1:NombreRazon><sum1:NIF>{}</sum1:NIF></sum1:ObligadoEmision></sum:Cabecera>", esc(&cut(&c.name, 120)), nif_norm(&c.nif));
+    // registros que un problema técnico dejó sin enviar: se dice en el envío que
+    // los lleva (Orden HAC/1177/2024, art. 16.4)
+    let now = crate::model::now();
+    let late = batch.iter().take(1000).any(|(k, _)| find(db, *k).is_some_and(|i| i.aeat().failed() || cfg.auto_send && i.is_late(now)));
+    let incident = if late { "<sum1:RemisionVoluntaria><sum1:Incidencia>S</sum1:Incidencia></sum1:RemisionVoluntaria>" } else { "" };
+    x += &format!("<sum:Cabecera><sum1:ObligadoEmision><sum1:NombreRazon>{}</sum1:NombreRazon><sum1:NIF>{}</sum1:NIF></sum1:ObligadoEmision>{incident}</sum:Cabecera>", esc(&cut(&c.name, 120)), nif_norm(&c.nif));
     for (k, prev) in batch.iter().take(1000) {
         if let Some(it) = find(db, *k) {
             let p = prev.and_then(|p| find(db, p));
@@ -1115,7 +1135,10 @@ mod tests {
             let list = chain(&db);
             list.iter().enumerate().map(|(k, it)| (it.key(), if k > 0 { Some(list[k - 1].key()) } else { None })).collect()
         };
+        // con la incidencia en la cabecera, para validarla también
+        db.invoices.iter_mut().find(|i| i.id == ids[0]).unwrap().aeat.state = "ErrorConexion".into();
         let env = envelope(&db, &db.verifactu, &all);
+        assert!(env.contains("<sum1:Incidencia>S</sum1:Incidencia>"));
         let start = env.find("<sum:RegFactuSistemaFacturacion>").unwrap();
         let end = env.find("</soapenv:Body>").unwrap();
         let inner = env[start..end].replacen("<sum:RegFactuSistemaFacturacion>", &format!("<sum:RegFactuSistemaFacturacion xmlns:sum=\"{NS_LR}\" xmlns:sum1=\"{NS_SF}\">"), 1);
@@ -1269,10 +1292,54 @@ mod tests {
         let second = send_pending(&mut db, None);
         let bodies = h.join().unwrap();
         assert_eq!(bodies.len(), 2);
-        assert_eq!(bodies[0], bodies[1], "el reintento es idéntico: mismas huellas y fechas");
+        let records = |b: &str| b[b.find("<sum:RegistroFactura>").unwrap()..].to_string();
+        assert_eq!(records(&bodies[0]), records(&bodies[1]), "el reintento es idéntico: mismas huellas y fechas");
+        // lo que cambia es la cabecera: dice que hubo una incidencia
+        let incident = "</sum1:ObligadoEmision><sum1:RemisionVoluntaria><sum1:Incidencia>S</sum1:Incidencia></sum1:RemisionVoluntaria></sum:Cabecera>";
+        assert!(!bodies[0].contains("Incidencia") && bodies[1].contains(incident));
         assert_eq!((second.sent, second.ok, second.bad, second.wait_secs), (codes.len(), codes.len(), 0, 180), "y la espera que pide la AEAT");
         assert!(chain(&db).iter().all(|i| i.aeat().state == "Correcto" && i.aeat().tries == 2));
         assert!(pending(&db, &db.verifactu).is_empty(), "conciliado: nada que reenviar");
+    }
+
+    /// Mientras quede algo sin enviar por un problema, se sabe cuántos son.
+    #[test]
+    fn what_is_left_to_send_is_counted_until_it_is_sent() {
+        let mut db = db_with_invoices();
+        let n = pending(&db, &db.verifactu).len();
+        let last = db.invoices.iter().map(|i| i.created).max().unwrap();
+        for i in db.invoices.iter_mut() {
+            i.created = last;
+        }
+        assert_eq!(unsent(&db, last + chrono::Duration::minutes(1)), 0, "se acaban de hacer: se están enviando");
+        assert_eq!(unsent(&db, last + chrono::Duration::minutes(11)), n);
+        // un envío que falla se avisa en el momento
+        db.invoices[0].aeat.state = "ErrorConexion".into();
+        assert_eq!(unsent(&db, last), n);
+        for i in db.invoices.iter_mut() {
+            i.aeat.state = "Correcto".into();
+        }
+        assert_eq!(unsent(&db, last + chrono::Duration::days(1)), 0);
+        db.invoices[0].aeat.state = "ErrorConexion".into();
+        db.verifactu.enabled = false;
+        assert_eq!(unsent(&db, last), 0, "sin VERI*FACTU no hay nada que enviar");
+    }
+
+    /// Lo que no salió a su hora lo dice, aunque no se llegara a intentar.
+    #[test]
+    fn what_could_not_be_sent_on_time_says_so() {
+        let mut db = db_with_invoices();
+        let now = crate::model::now();
+        for i in db.invoices.iter_mut() {
+            i.created = now;
+        }
+        db.verifactu.auto_send = true;
+        let says = |db: &Db| envelope(db, &db.verifactu, &pending(db, &db.verifactu)).contains("<sum1:Incidencia>S</sum1:Incidencia>");
+        assert!(!says(&db), "recién hechas");
+        db.invoices[0].created = now - chrono::Duration::hours(3);
+        assert!(says(&db), "el ordenador que envía estaba apagado");
+        db.verifactu.auto_send = false;
+        assert!(!says(&db), "se envía a mano cuando se quiere: no ha fallado nada");
     }
 
     /// T-F3-06. Rechazo del envío entero: un error SOAP del cliente (esquema,

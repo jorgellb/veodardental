@@ -611,6 +611,11 @@ impl Appointment {
     pub fn end(&self) -> NaiveTime {
         self.start + Duration::minutes(self.minutes as i64)
     }
+
+    /// ¿Está por venir (desde `from`, ese día incluido) y sigue en pie?
+    pub fn is_ahead(&self, from: NaiveDate) -> bool {
+        self.date >= from && !self.state.is_cancelled() && self.state != ApptState::Finalizada
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -743,6 +748,15 @@ pub struct ClinicConfig {
     /// Perfiles de columnas de la migración (ver `migracion::Profile`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mig_profiles: Vec<crate::migracion::Profile>,
+    /// Logo de la clínica para lo que se imprime: PNG en base64 (ver `aspecto`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub logo: String,
+    /// Pantallas que la clínica ha quitado del menú (ver `aspecto`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_screens: Vec<String>,
+    /// Avisar cuando se publique una versión nueva (ver `novedades`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_notice: bool,
 }
 
 // Listas que empiezan con contenido (para los datos guardados por versiones que no las tenían).
@@ -1202,11 +1216,20 @@ pub fn ini_safe(s: &str) -> String {
     s.split(char::is_control).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// La carpeta de las imágenes de todos los pacientes.
+pub fn images_dir() -> PathBuf {
+    crate::paths::data().join(crate::brand::DIR).join("imagenes")
+}
+
 impl Db {
-    /// Carpeta de imágenes del paciente (como IMG/PACIENTES del original).
+    /// Carpeta de imágenes del paciente (como IMG/PACIENTES del original). La de
+    /// un paciente de ejemplo se llama de otra forma: la clínica real empieza por
+    /// los mismos números, y lo que se probó con él entraría en la ficha de otro.
     pub fn patient_image_dir(&self, pid: u32) -> PathBuf {
-        let n = self.patient(pid).map(|p| p.history_no).unwrap_or(pid);
-        crate::paths::data().join(crate::brand::DIR).join("imagenes").join(n.to_string())
+        let p = self.patient(pid);
+        let n = p.map(|p| p.history_no).unwrap_or(pid);
+        let demo = p.is_some_and(crate::golive::is_demo_patient);
+        images_dir().join(if demo { format!("ejemplo-{n}") } else { n.to_string() })
     }
 
     /// Sustituye los comodines del enlace por los datos del paciente. Los
@@ -1815,8 +1838,15 @@ impl Db {
         }
     }
 
+    /// El siguiente número de historia. Se salta los que ya tienen imágenes en su
+    /// carpeta (de un paciente borrado, o de antes de vaciar la clínica): serían
+    /// las de otra persona.
     pub fn next_history_no(&self) -> u32 {
-        self.patients.iter().map(|p| p.history_no).max().unwrap_or(1000) + 1
+        let mut n = self.patients.iter().map(|p| p.history_no).max().unwrap_or(1000) + 1;
+        while std::fs::read_dir(images_dir().join(n.to_string())).is_ok_and(|mut d| d.next().is_some()) {
+            n += 1;
+        }
+        n
     }
 
     /// Números de historia repetidos (dos puestos dieron de alta pacientes a
@@ -1861,7 +1891,7 @@ impl Db {
         self.appointments.iter().filter(|a| a.patient_id == Some(pid) && a.state == ApptState::Finalizada).map(|a| a.date).max()
     }
     pub fn next_appt(&self, pid: u32, from: NaiveDate) -> Option<&Appointment> {
-        self.appointments.iter().filter(|a| a.patient_id == Some(pid) && a.date >= from && !a.state.is_cancelled() && a.state != ApptState::Finalizada).min_by_key(|a| (a.date, a.start))
+        self.appointments.iter().filter(|a| a.patient_id == Some(pid) && a.is_ahead(from)).min_by_key(|a| (a.date, a.start))
     }
 
     /// Caja abierta del centro activo.

@@ -35,13 +35,16 @@ queda marcado como pendiente.
 - **Pendiente:** revisión profesional de las reglas (B-16).
 
 ## VERI*FACTU: calendario vigente
-- **Fuente:** Real Decreto-ley 15/2025, de 2 de diciembre, que modifica el Real Decreto 1007/2023 (BOE-A-2025-24446, https://www.boe.es/buscar/doc.php?id=BOE-A-2025-24446). También la nota de la AEAT «Ampliación del plazo de adaptación de los sistemas informáticos de facturación» y sus preguntas frecuentes (sede.agenciatributaria.gob.es).
-- **Consultado:** 13/11/2026. No se han encontrado cambios posteriores en las fuentes consultadas.
+- **Fuente:** Real Decreto 1007/2023, disposición final cuarta, texto consolidado (https://www.boe.es/buscar/act.php?id=BOE-A-2023-24840), en la redacción publicada el 25/11/2026 (BOE-A-2026-24701). Sustituye a la del Real Decreto-ley 15/2025, que daba el 1 de enero y el 1 de julio de 2027.
+- **Consultado:** 31/12/2026.
 - **Contenido:**
-  - plazos: 1 de enero de 2027 para quien tributa por el Impuesto sobre Sociedades, y 1 de julio de 2027 para los demás (una clínica de un profesional autónomo);
+  - **clínicas:** el mismo plazo para todas, cuando transcurra el de la letra b) del apartado 1 de la disposición final cuarta del Real Decreto 238/2026 (factura electrónica). La AEAT lo sitúa antes del 6 de octubre de 2028;
+  - **quien produce o comercializa el programa:** tenía que ofrecerlo plenamente adaptado en nueve meses desde la entrada en vigor de la Orden HAC/1177/2024. Ese plazo **ya ha pasado** y la nueva redacción no lo amplía;
+  - declaración responsable del productor (Reglamento, art. 13; Orden HAC/1177/2024, art. 15): visible en el programa y en cada versión. Está en la ayuda, sin suscribir hasta que lo haga Veodar S.L. (`src/declaracion.rs`);
+  - remisión (Orden HAC/1177/2024, art. 16.4): tras un problema técnico se reintenta al menos cada hora, el envío lo indica («Incidencia») y el programa avisa de cuántos registros faltan mientras quede alguno;
   - según las preguntas frecuentes de la AEAT, después de esas fechas tener un sistema de facturación no adaptado ya es sancionable;
   - quien opte por VERI*FACTU tras la obligatoriedad lo mantiene al menos hasta el final del año natural del primer envío.
-- **Efecto en el código:** ninguno nuevo. El envío VERI*FACTU ya está hecho y probado contra una AEAT simulada (E-027). La fecha desde la que se envía es configurable (`VfConfig::since`). La prueba con la AEAT real sigue en B-06.
+- **Efecto en el código:** declaración responsable, campo «Incidencia» y aviso permanente de lo que falta por enviar (0.2.3). El envío VERI*FACTU está probado contra una AEAT simulada (E-027). La fecha desde la que se envía es configurable (`VfConfig::since`). La prueba con la AEAT real sigue en B-06.
 
 ## Historia clínica: acceso y conservación (Ley 41/2002)
 - **Fuente:** Ley 41/2002, de 14 de noviembre, básica reguladora de la autonomía del paciente (BOE-A-2002-22188, https://www.boe.es/buscar/act.php?id=BOE-A-2002-22188), artículos 16 y 17.

@@ -37,6 +37,14 @@ pub enum Screen {
 }
 
 impl Screen {
+    /// Los apartados del menú lateral.
+    pub const GROUPS: [(&'static str, &'static [Screen]); 5] = [
+        ("", &[Screen::Inicio, Screen::Agenda, Screen::Pacientes]),
+        ("Clínica", &[Screen::Imagenes, Screen::Ortodoncia, Screen::Laboratorio, Screen::Recalls, Screen::Comunicaciones, Screen::Listin]),
+        ("Economía", &[Screen::Presupuestos, Screen::Cobros, Screen::Facturas, Screen::Caja, Screen::Gastos, Screen::Bancos]),
+        ("Gestión", &[Screen::Almacen, Screen::Tarifas, Screen::Colaboradores, Screen::Informes]),
+        ("Sistema", &[Screen::Config, Screen::Modulos]),
+    ];
     pub const NAV: [(Screen, &'static str, &'static str); 21] = [
         (Screen::Inicio, "🏠", "Inicio"),
         (Screen::Agenda, "📅", "Agenda"),
@@ -60,6 +68,11 @@ impl Screen {
         (Screen::Config, "⚙", "Configuración"),
         (Screen::Modulos, "➕", "Más módulos"),
     ];
+    /// El rótulo del menú.
+    pub fn label(self) -> &'static str {
+        Screen::NAV.iter().find(|n| n.0 == self).map_or("", |n| n.2)
+    }
+
     pub fn from_name(s: &str) -> Option<Screen> {
         let f = fold(s);
         if f.starts_with("pizarra") {
@@ -138,6 +151,10 @@ pub struct App {
     /// No se pudo guardar al cerrar (el error), y ya se puede cerrar.
     pub unsaved: Option<String>,
     closing: bool,
+    /// Se ha pedido cerrar mientras se copiaban imágenes: se cierra al acabar.
+    close_after_copy: bool,
+    /// Aceptados sin cita, ya calculados (y cuándo).
+    no_appt: Option<(std::time::Instant, std::rc::Rc<Vec<crate::sin_cita::NoAppt>>)>,
     /// Cuándo se miró si faltaba la segunda copia.
     second: crate::tools::SecondCopy,
     /// Con datos de ejemplo a propósito (capturas y pruebas).
@@ -148,6 +165,8 @@ pub struct App {
     pub search: String,
     pub dialog: Dialog,
     pub toast: Option<(String, f64, Color32)>,
+    /// Ctrl+F: el cursor, al buscador de arriba.
+    pub focus_search: bool,
     pub dirty: bool,
     pub persist: bool,
     pub last_save: f64,
@@ -186,6 +205,8 @@ pub struct App {
     pub odg: screens::odontograma::OdgState,
     pub lists: screens::ListsState,
     pub img: screens::imagenes::ImgState,
+    pub help: screens::ayuda::Help,
+    pub news: crate::novedades::News,
     pub comms: screens::comunicaciones::CommsState,
     pub docs: screens::documentos::DocsState,
     pub stock: screens::almacen::StockState,
@@ -333,6 +354,8 @@ impl App {
             restart: None,
             unsaved: None,
             closing: false,
+            close_after_copy: false,
+            no_appt: None,
             second: Default::default(),
             demo: !live,
             screen: start.unwrap_or(Screen::Inicio),
@@ -341,6 +364,7 @@ impl App {
             search: String::new(),
             dialog: Dialog::None,
             toast: None,
+            focus_search: false,
             dirty: false,
             persist,
             last_save: 0.0,
@@ -362,6 +386,8 @@ impl App {
             odg: screens::odontograma::OdgState::default(),
             lists: screens::ListsState::default(),
             img: screens::imagenes::ImgState::default(),
+            help: Default::default(),
+            news: Default::default(),
             comms: screens::comunicaciones::CommsState::default(),
             docs: screens::documentos::DocsState::default(),
             stock: screens::almacen::StockState::default(),
@@ -588,6 +614,7 @@ impl App {
     }
     pub fn changed(&mut self) {
         self.dirty = true;
+        self.no_appt = None;
         // una cita movida o anulada se lleva su recordatorio sin enviar; si sigue
         // siendo para mañana, se prepara otro con la hora buena
         if self.db.drop_stale_reminders() > 0 {
@@ -761,9 +788,28 @@ impl App {
     /// Si se pide cerrar la ventana: se guarda, y si no se puede (disco lleno),
     /// no se cierra sin decirlo.
     fn check_close(&mut self, ctx: &egui::Context) {
-        if self.closing || !ctx.input(|i| i.viewport().close_requested()) {
+        let asked = ctx.input(|i| i.viewport().close_requested());
+        if self.closing || !asked && !self.close_after_copy {
             return;
         }
+        if screens::imagenes::adding(self) {
+            // a medias, la imagen no llegaría a la ficha (la segunda vez que se
+            // pide, se cierra: la carpeta puede haber dejado de contestar)
+            if !asked {
+                return;
+            }
+            if !self.close_after_copy {
+                self.close_after_copy = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.notify("Se están copiando imágenes: el programa se cerrará solo al terminar. Si lo cierra otra vez, no se espera.");
+                return;
+            }
+        } else if !asked {
+            self.close_after_copy = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        self.close_after_copy = false;
         match self.on_close() {
             Ok(()) => self.closing = true,
             Err(e) => {
@@ -771,6 +817,19 @@ impl App {
                 self.unsaved = Some(e);
             }
         }
+    }
+
+    /// Los pacientes con tratamiento aceptado y sin cita. Recorre todas las citas:
+    /// se guarda unos segundos, o hasta el siguiente cambio.
+    pub fn no_appt(&mut self) -> std::rc::Rc<Vec<crate::sin_cita::NoAppt>> {
+        if let Some((t, v)) = &self.no_appt
+            && t.elapsed() < std::time::Duration::from_secs(3)
+        {
+            return v.clone();
+        }
+        let v = std::rc::Rc::new(self.db.accepted_without_appt(self.today));
+        self.no_appt = Some((std::time::Instant::now(), v.clone()));
+        v
     }
 
     /// «No se han podido guardar los últimos cambios», al cerrar.
@@ -1970,20 +2029,14 @@ impl App {
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
-        // grupos del menú (las pantallas sin permiso no se muestran)
-        const GROUPS: [(&str, &[Screen]); 5] = [
-            ("", &[Screen::Inicio, Screen::Agenda, Screen::Pacientes]),
-            ("Clínica", &[Screen::Imagenes, Screen::Ortodoncia, Screen::Laboratorio, Screen::Recalls, Screen::Comunicaciones, Screen::Listin]),
-            ("Economía", &[Screen::Presupuestos, Screen::Cobros, Screen::Facturas, Screen::Caja, Screen::Gastos, Screen::Bancos]),
-            ("Gestión", &[Screen::Almacen, Screen::Tarifas, Screen::Colaboradores, Screen::Informes]),
-            ("Sistema", &[Screen::Config, Screen::Modulos]),
-        ];
+        // grupos del menú (las pantallas sin permiso, o quitadas, no se muestran)
+        const GROUPS: [(&str, &[Screen]); 5] = Screen::GROUPS;
         let soft = Color32::from_rgb(70, 86, 81);
         // en una ventana baja, cada entrada un poco más junta para que el menú se
         // vea entero (con sitio, 38 px; sin él, hasta 25)
         let low = theme::compact();
         let (entries, titles) = GROUPS.iter().fold((0, 0), |(e, t), (g, s)| {
-            let n = s.iter().filter(|s| self.allowed(**s)).count();
+            let n = s.iter().filter(|s| self.in_menu(**s)).count();
             (e + n, t + (n > 0 && !g.is_empty()) as usize)
         });
         let entry_h = if low { ((ui.clip_rect().height() - 80.0 - 23.0 * titles as f32) / entries.max(1) as f32 - 1.0).floor().clamp(25.0, 38.0) } else { 38.0 };
@@ -2003,7 +2056,7 @@ impl App {
         });
         ui.add_space(theme::dense(16.0, 6.0));
         for (group, screens) in GROUPS {
-            let visible: Vec<Screen> = screens.iter().copied().filter(|s| self.allowed(*s)).collect();
+            let visible: Vec<Screen> = screens.iter().copied().filter(|s| self.in_menu(*s)).collect();
             if visible.is_empty() {
                 continue;
             }
@@ -2019,7 +2072,7 @@ impl App {
                 ui.add_space(theme::dense(2.0, 1.0));
             }
             for scr in visible {
-                let name = crate::i18n::t(self.db.config.ui_lang, Screen::NAV.iter().find(|n| n.0 == scr).map(|n| n.2).unwrap_or(""));
+                let name = crate::i18n::t(self.db.config.ui_lang, scr.label());
                 let sel = self.screen == scr;
                 let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), entry_h), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
@@ -2134,32 +2187,34 @@ impl App {
                 .inner_margin(Margin { left: 36, right: 12, top: 0, bottom: 0 })
                 .show(ui, |ui| {
                     let sw = [230.0, 170.0, 96.0][tier];
-                    let r = ui.add_sized([sw, 38.0], egui::TextEdit::singleline(&mut self.search).frame(Frame::NONE).align(egui::Align2::LEFT_CENTER).hint_text("Buscar paciente, Nº historial, NIF o teléfono"));
+                    let r = ui.add_sized([sw, 38.0], egui::TextEdit::singleline(&mut self.search).frame(Frame::NONE).align(egui::Align2::LEFT_CENTER).hint_text("Paciente, NIF, móvil o pantalla…"));
                     let c = r.rect.left_center() - vec2(20.0, 0.0);
                     ui.painter().circle_stroke(c - vec2(1.5, 1.5), 5.5, Stroke::new(1.8, SUBTLE()));
                     ui.painter().line_segment([c + vec2(2.6, 2.6), c + vec2(6.5, 6.5)], Stroke::new(2.0, SUBTLE()));
                     r
                 })
                 .inner;
-            if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
+            if std::mem::take(&mut self.focus_search) {
                 resp.request_focus();
             }
             if !self.search.trim().is_empty() {
-                let results = screens::pacientes::search(&self.db, &self.search, 8);
+                let results = crate::buscador::find(self, &self.search);
                 let pos = resp.rect.left_bottom() + vec2(0.0, 4.0);
                 let mut chosen = None;
                 egui::Area::new(egui::Id::unique("search_results")).fixed_pos(pos).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
                     Frame::popup(ui.style()).inner_margin(Margin::same(6)).show(ui, |ui| {
-                        ui.set_width(380.0);
+                        ui.set_width(400.0);
                         if results.is_empty() {
                             muted(ui, "Sin resultados");
                         }
-                        for pid in results {
-                            if let Some(p) = self.db.patient(pid) {
-                                let txt = format!("{}  ·  Nº {}  ·  {}", p.full_name(), p.history_no, p.mobile);
-                                if ui.add_sized([370.0, 34.0], egui::Button::new(txt).frame(false)).clicked() {
-                                    chosen = Some(pid);
-                                }
+                        for (i, h) in results.iter().enumerate() {
+                            // lo que no es un paciente, detrás de una raya y con qué es
+                            if !h.kind.is_empty() && i > 0 && results[i - 1].kind.is_empty() {
+                                ui.separator();
+                            }
+                            let txt = if h.kind.is_empty() { h.text.clone() } else { format!("{}  ·  {}", h.text, h.kind) };
+                            if theme::left_button(ui, vec2(390.0, 32.0), txt, Color32::TRANSPARENT).clicked() {
+                                chosen = Some(h.target);
                             }
                         }
                     });
@@ -2167,11 +2222,11 @@ impl App {
                 // con el teclado: Enter abre el primero
                 let enter = (resp.has_focus() || resp.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if enter && chosen.is_none() {
-                    chosen = screens::pacientes::search(&self.db, &self.search, 1).first().copied();
+                    chosen = results.first().map(|h| h.target);
                 }
-                if let Some(pid) = chosen {
+                if let Some(t) = chosen {
                     self.search.clear();
-                    self.open_patient(pid, PatTab::Resumen);
+                    crate::buscador::open(self, t);
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     self.search.clear();
@@ -2182,8 +2237,17 @@ impl App {
                 && let Some(p) = self.db.patient(pid).cloned()
             {
                 let alert = !p.alerts.is_empty() || !p.allergies.is_empty();
-                let short: String = format!("{} {}", p.first_name, p.last_name.split_whitespace().next().unwrap_or("")).chars().take([20, 12, 0][tier]).collect();
-                let txt = if tier == 2 { format!("      {}", if alert { "⚠" } else { "" }) } else { format!("        {}{}", short.trim(), if alert { "  ⚠" } else { "" }) };
+                let name = format!("{} {}", p.first_name, p.last_name.split_whitespace().next().unwrap_or(""));
+                let label = |n: usize| {
+                    let short: String = name.chars().take(n).collect();
+                    if n == 0 { format!("      {}", if alert { "⚠" } else { "" }) } else { format!("        {}{}", short.trim(), if alert { "  ⚠" } else { "" }) }
+                };
+                // el nombre, tan largo como quepa sin tocar los botones de la derecha
+                // (lo que ocupan se sabe del dibujo anterior)
+                let right: f32 = ui.data(|d| d.get_temp(egui::Id::unique("topbar_right"))).unwrap_or(0.0);
+                let room = ui.max_rect().right() - right - ui.cursor().left() - 2.0 * ui.spacing().button_padding.x - 10.0;
+                let fits = |n: usize| ui.painter().layout_no_wrap(label(n), theme::mdf(14.0), HEADING).size().x <= room;
+                let txt = label([20, 12, 8, 0].into_iter().skip(tier).filter(|n| tier < 2 || *n == 0).find(|n| fits(*n)).unwrap_or(0));
                 let col = if alert { DANGER } else { ACCENT };
                 let b = egui::Button::new(RichText::new(txt).font(theme::mdf(14.0)).color(if alert { DANGER } else { HEADING }))
                     .fill(tint(col, 0.09))
@@ -2200,13 +2264,15 @@ impl App {
             theme::right_aligned(ui, |ui| {
                 ui.add_space(8.0);
                 if theme::primary(ui, "＋ Nueva cita").clicked() {
-                    let d = screens::agenda::ApptDraft::new_at(self, self.today, None, None);
-                    self.dialog = Dialog::Appointment(d);
+                    self.new_appointment();
                 }
                 if theme::secondary(ui, if tier == 2 { "＋" } else { "＋ Paciente" }).on_hover_text("Nuevo paciente").clicked() {
-                    self.dialog = Dialog::NewPatient(Box::new(screens::pacientes::blank_patient(&self.db, self.today)));
+                    self.new_patient();
                 }
                 ui.add_space(4.0);
+                if theme::secondary(ui, "?").on_hover_text("Ayuda (F1)").clicked() {
+                    self.help.show(screens::ayuda::Page::Guia);
+                }
                 screens::tareas::bell(self, ui);
                 screens::avisos::button(self, ui);
                 let uname = self.user_id.and_then(|u| self.db.user(u)).map(|u| u.name.clone()).unwrap_or_default();
@@ -2231,8 +2297,34 @@ impl App {
                         self.set_display(ui.ctx(), d);
                     }
                 });
+                let used = ui.max_rect().right() - ui.min_rect().left();
+                ui.data_mut(|d| d.insert_temp(egui::Id::unique("topbar_right"), used));
             });
         });
+    }
+
+    /// Los atajos de teclado (los que enseña la ayuda). Con un cuadro abierto solo
+    /// vale el de la ayuda: una cita a medias no se pierde por pulsar Ctrl+N.
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use screens::ayuda::Act;
+        let busy = !ctx.memory(|m| m.allows_interaction(egui::LayerId::background()));
+        match screens::ayuda::pressed(ctx) {
+            Some(Act::Ayuda) if !self.help.open => self.help.show(Default::default()),
+            _ if busy => {}
+            Some(Act::Buscar) => self.focus_search = true,
+            Some(Act::NuevaCita) => self.new_appointment(),
+            Some(Act::NuevoPaciente) => self.new_patient(),
+            Some(Act::Bloquear) => self.lock("Pantalla bloqueada"),
+            _ => {}
+        }
+    }
+
+    pub fn new_appointment(&mut self) {
+        self.dialog = Dialog::Appointment(screens::agenda::ApptDraft::new_at(self, self.today, None, None));
+    }
+
+    pub fn new_patient(&mut self) {
+        self.dialog = Dialog::NewPatient(Box::new(screens::pacientes::blank_patient(&self.db, self.today)));
     }
 
     /// Cambia el ajuste de pantalla de este puesto y lo guarda en este ordenador.
@@ -2250,6 +2342,12 @@ impl App {
 
     pub fn can(&self, p: crate::users::Perm) -> bool {
         self.profile().can(p)
+    }
+
+    /// ¿Sale en el menú? Lo que la clínica ha quitado sigue en el buscador, y se
+    /// ve mientras está abierto para saber dónde se está.
+    fn in_menu(&self, s: Screen) -> bool {
+        self.allowed(s) && (self.screen == s || !crate::aspecto::hidden(&self.db.config, s))
     }
 
     /// Pantallas permitidas según el perfil del usuario.
@@ -2305,24 +2403,6 @@ impl App {
 
     fn statusbar(&mut self, ui: &mut Ui) {
         ui.horizontal_centered(|ui| {
-            ui.add_space(6.0);
-            ui.label(RichText::new(format!("Usuario: {}", self.db.config.current_user)).size(12.5).color(MUTED()));
-            ui.separator();
-            let cname = if self.db.multi_center() { self.db.center_name(self.db.config.current_center) } else { self.db.config.name.clone() };
-            ui.label(RichText::new(format!("Centro: {cname}")).size(12.5).color(MUTED()));
-            ui.separator();
-            match self.db.open_cash() {
-                Some(c) => {
-                    let exp = self.db.cash_expected(c);
-                    ui.label(RichText::new(format!("● Caja abierta · efectivo esperado {}", money(exp))).size(12.5).color(OK));
-                }
-                None => {
-                    ui.label(RichText::new("● Caja cerrada").size(12.5).color(DANGER));
-                }
-            }
-            ui.separator();
-            let waiting = self.db.appointments.iter().filter(|a| a.date == self.today && crate::model::cid(a.center_id) == crate::model::cid(self.db.config.current_center) && a.state == ApptState::SalaEspera).count();
-            ui.label(RichText::new(format!("Sala de espera: {waiting}")).size(12.5).color(if waiting > 0 { WARN } else { MUTED() }));
             theme::right_aligned(ui, |ui| {
                 ui.add_space(6.0);
                 if let Some(e) = &self.save_error {
@@ -2341,8 +2421,57 @@ impl App {
                     ui.separator();
                     ui.label(RichText::new(format!("🖧 En red · {}", crate::shared::station_label())).size(12.5).color(INFO));
                 }
+                // lo de la izquierda ocupa lo que deja libre lo de la derecha
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.status_left(ui));
             });
         });
+    }
+
+    /// Usuario, centro, caja y sala de espera. Si no cabe todo se quita lo menos
+    /// necesario, nunca lo que falta por enviar a la AEAT: tiene que verse en
+    /// todas las pantallas mientras quede algo (Orden HAC/1177/2024, art. 16.4).
+    fn status_left(&mut self, ui: &mut Ui) {
+        const GAP: f32 = 24.0;
+        let db = &self.db;
+        let here = crate::model::cid(db.config.current_center);
+        let cname = if db.multi_center() { db.center_name(db.config.current_center) } else { db.config.name.clone() };
+        let waiting = db.appointments.iter().filter(|a| a.date == self.today && crate::model::cid(a.center_id) == here && a.state == ApptState::SalaEspera).count();
+        let cash = match db.open_cash() {
+            Some(c) => (format!("● Caja abierta · efectivo esperado {}", money(db.cash_expected(c))), OK),
+            None => ("● Caja cerrada".to_string(), DANGER),
+        };
+        // el número es el orden en que se quitan
+        let mut parts = vec![(3, format!("Usuario: {}", db.config.current_user), MUTED()), (0, format!("Centro: {cname}"), MUTED()), (2, cash.0, cash.1), (1, format!("Sala de espera: {waiting}"), if waiting > 0 { WARN } else { MUTED() })];
+        let unsent = screens::verifactu::unsent(self);
+        let notice = format!("⚠ {}", screens::verifactu::unsent_text(unsent));
+        let width = |ui: &Ui, s: &str| ui.painter().layout_no_wrap(s.to_string(), egui::FontId::proportional(12.5), MUTED()).size().x + GAP;
+        let mut free = ui.available_width() - 6.0;
+        if unsent > 0 {
+            free -= width(ui, &notice);
+        }
+        for drop in 0..4 {
+            if parts.iter().map(|p| width(ui, &p.1)).sum::<f32>() <= free {
+                break;
+            }
+            parts.retain(|p| p.0 != drop);
+        }
+        ui.add_space(6.0);
+        for (k, (_, text, color)) in parts.iter().enumerate() {
+            if k > 0 {
+                ui.separator();
+            }
+            ui.label(RichText::new(text).size(12.5).color(*color));
+        }
+        if unsent > 0 {
+            if !parts.is_empty() {
+                ui.separator();
+            }
+            // como texto: un botón es más alto que la barra
+            let r = ui.add(egui::Label::new(RichText::new(notice).size(12.5).color(DANGER)).selectable(false).sense(Sense::click()));
+            if self.allowed(Screen::Facturas) && r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Ver qué ha pasado").clicked() {
+                screens::verifactu::open(self);
+            }
+        }
     }
 
     fn toast(&mut self, ctx: &egui::Context) {
@@ -2408,6 +2537,10 @@ impl eframe::App for App {
         self.check_day();
         self.check_patient();
         self.second_copy();
+        screens::imagenes::poll_adding(self);
+        // ni en pruebas ni en capturas se consulta nada
+        let news = self.persist && self.user_id.is_some() && self.db.config.update_notice && self.can(crate::users::Perm::Configuracion);
+        self.news.poll(&ctx, time, news);
         // en red, los servicios del arranque esperan a que lleguen los datos
         if self.pending_start && self.data_ready() {
             self.pending_start = false;
@@ -2442,6 +2575,10 @@ impl eframe::App for App {
                 screens::comunicaciones::outbox_tick(self, &ctx);
                 screens::campanas::tick(self);
             }
+            if screens::ayuda::pressed(&ctx) == Some(screens::ayuda::Act::Ayuda) && !self.help.open {
+                self.help.show(screens::ayuda::Page::Guia);
+            }
+            screens::ayuda::window(self, &ctx);
             self.toast(&ctx);
             self.autosave(time);
             self.check_close(&ctx);
@@ -2510,6 +2647,7 @@ impl eframe::App for App {
             Screen::Pizarra => screens::herramientas::pizarra(self, ui),
             Screen::Informes => screens::informes::show(self, ui),
         });
+        self.shortcuts(&ctx);
         screens::dialogs(self, &ctx);
         screens::avisos::window(self, &ctx);
         screens::avisos::popups(self, &ctx);
@@ -2533,6 +2671,7 @@ impl eframe::App for App {
         screens::campanas::tick(self);
         screens::login::change_pin_dialog(self, &ctx);
         screens::login::recovery_dialogs(self, &ctx);
+        screens::ayuda::window(self, &ctx);
         self.toast(&ctx);
         self.poll_shared(time);
         self.autosave(time);

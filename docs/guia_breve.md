@@ -5,8 +5,13 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
 ## Entrar
 - Elija su usuario y escriba su contraseña. Si lo tiene activado, escriba también el código del móvil.
 - La primera vez la contraseña es 0000 y el programa le pide otra: escríbala dos veces y pulse «Guardar».
-- **Si la olvida:** pídale otra a Dirección. Si es Dirección quien la ha olvidado, «¿Ha olvidado la contraseña?» en la entrada, con su «Código de recuperación». Sin el código, vea el final de `docs/instalacion.md`.
+- **Si la olvida:** pídale otra a Dirección. Si es Dirección quien la ha olvidado, «¿Ha olvidado la contraseña?» en la entrada, con su «Código de recuperación». Sin el código, vea «Instalación y red» en la ayuda, al final.
 - El programa se bloquea solo tras 15 minutos sin usarlo.
+
+## Encontrar las cosas
+- **Buscador de arriba:** escriba el nombre, el NIF o el móvil de un paciente. También encuentra pantallas, ajustes y temas de la ayuda: escriba, por ejemplo, «Copias de seguridad».
+- **Ayuda:** el botón «?» de arriba o la tecla F1. Dentro están estas guías y los atajos de teclado.
+- **Menú más corto:** Dirección puede quitar lo que la clínica no use en Configuración › «Datos de la clínica», en «Menú». No se borra nada y el buscador lo sigue encontrando.
 
 ## Recepción
 - **Dar cita:**
@@ -14,7 +19,8 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
   2. Paciente, profesional, gabinete, motivo y duración.
   3. «Guardar cita».
 
-  Para una serie (cada semana, cada mes), elija la repetición antes de guardar.
+  Para una serie (cada semana, cada mes), elija la repetición antes de guardar. En una cita ya guardada, «🖨 Tarjeta» imprime el día y la hora para dárselos al paciente.
+- **Aceptaron y no tienen cita:** en «Presupuestos», «Aceptados sin cita» enseña a quién llamar, y desde ahí se le da la cita.
 - **Llegadas:** al llegar el paciente, márquelo en la cita y pasará a la «Sala de espera».
 - **Cobrar:**
   1. Con la caja abierta («Abrir caja»), desde la ficha o desde «Cobros».
@@ -35,9 +41,11 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
 ## Profesionales
 - **Ficha del paciente:** alertas y alergias arriba; historia, odontograma, periodontograma, presupuestos, recetas, imágenes y documentos en sus pestañas.
 - **Lo hecho y lo pendiente:** se marca en el odontograma o en la historia. Lo que viene de otro programa (migración) se ve como historia: ni se factura ni se liquida otra vez.
+- **Imágenes:** en la pestaña «Imágenes» de la ficha, arrástrelas desde una carpeta o búsquelas con «📂 Elegir…». Se copian a la carpeta del paciente, así que después puede retirar el USB. Con varios ordenadores, póngalas antes en una carpeta compartida y elíjalas desde ahí: lo que se copia a un ordenador solo se ve en él.
 - **Consentimientos y cuestionarios:** se firman en el puesto o por enlace, y lo firmado no se puede cambiar.
 
 ## Si algo va mal
 - **Un aviso en rojo:** léalo, porque suele decir qué hacer.
+- **Abajo, en rojo, «registros por enviar a la AEAT»:** si está marcado el envío automático, los fallos de conexión se reintentan solos. Si no desaparece en un rato, púlselo para ver el motivo.
 - **Para soporte:** Configuración › «Registro de cambios» › «Preparar informe para soporte». Revíselo entero: no lleva datos de pacientes. Después cópielo o envíelo.
 - **Incidencias del piloto:** Configuración › «Registro de cambios» › «Medidas del piloto», «Apuntar incidencia», sin nombres de pacientes.

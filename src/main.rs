@@ -5,11 +5,13 @@ mod actualizar;
 mod agenda_extra;
 mod alertas;
 mod app;
+mod aspecto;
 mod autorizaciones;
 mod bank;
 mod booking;
 mod brand;
 mod budget_link;
+mod buscador;
 mod campanas;
 mod captura;
 mod cents;
@@ -21,11 +23,13 @@ mod compras;
 mod cuadro;
 mod datafono;
 mod datos_cifrados;
+mod declaracion;
 mod dicom;
 mod dicom_red;
 mod disco;
 mod doc_link;
 mod docs_tests;
+mod elegir;
 mod encuestas;
 mod enlaces;
 mod entrada;
@@ -58,6 +62,7 @@ mod migracion;
 mod model;
 mod mssql;
 mod nomenclator;
+mod novedades;
 mod pago;
 mod paths;
 mod perio_voz;
@@ -76,6 +81,7 @@ mod sample;
 mod screens;
 mod server;
 mod shared;
+mod sin_cita;
 mod slot_offer;
 mod sms;
 mod srep;
@@ -93,6 +99,8 @@ mod totp;
 mod tunnel;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(test)]
+mod ui_tests_mejoras;
 mod users;
 mod verifactu;
 mod vista;
@@ -514,6 +522,32 @@ fn main() -> eframe::Result<()> {
             }
             if recetas_flag {
                 a.docs_mode = 1;
+            }
+            // pantallas de la 0.2.3: ayuda, buscador, aceptados sin cita y primera entrada
+            if let Some(n) = arg("--ayuda").and_then(|s| s.parse::<usize>().ok()) {
+                a.help.show(screens::ayuda::Page::ALL[n.min(6)]);
+            }
+            if let Some(q) = arg("--buscar") {
+                a.search = q;
+            }
+            if shot_mode && std::env::args().any(|x| x == "--sin-cita") {
+                // en los datos de ejemplo todos tienen cita
+                let today = a.today;
+                a.db.appointments.retain(|x| x.date <= today);
+                for b in a.db.budgets.iter().filter(|b| b.state == model::BudgetState::Pendiente).map(|b| b.id).collect::<Vec<_>>() {
+                    a.db.accept_budget(b, today - chrono::Duration::days(12));
+                }
+                buscador::open(&mut a, buscador::Target::Do(buscador::Cmd::SinCita));
+            }
+            // aviso de lo que falta por enviar a la AEAT
+            if shot_mode && std::env::args().any(|x| x == "--sin-enviar") {
+                a.db.verifactu.enabled = true;
+                for i in a.db.invoices.iter_mut().rev().take(3) {
+                    i.aeat.state = "ErrorConexion".into();
+                }
+            }
+            if shot_mode && std::env::args().any(|x| x == "--bienvenida") {
+                a.login.welcome = Some(screens::login::Welcome::of(a.user_id));
             }
             if let Some(r) = arg("--report").and_then(|s| s.parse::<usize>().ok()) {
                 a.lists.report_tab = r;

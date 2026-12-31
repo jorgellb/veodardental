@@ -315,3 +315,23 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 - Al cerrar, si lo pendiente no se puede guardar, se pregunta antes de perderlo.
 
 **Consecuencia:** pruebas en `local::tests`, `shared::tests::a_file_that_cannot_be_read_is_not_replaced` y el ensayo `ui_tests::damaged_data_is_recovered_from_a_backup`, que se ejecuta aparte.
+
+## D-34 Las imágenes de cada ficha, sin mezclarse con las de otra
+**Contexto.** La 0.2.3 copia a la carpeta del paciente las imágenes que se añaden a mano (antes solo se apuntaba su ruta, y se perdían al sacar el USB). Esa carpeta lleva el número de historia, y lo que hay en ella entra solo en la ficha. Una revisión encontró tres caminos por los que una imagen podía acabar en la ficha de otra persona.
+
+**Decisión:**
+- La carpeta de un paciente de ejemplo se llama `ejemplo-N`, no `N`: la clínica real empieza por los mismos números.
+- Un número de historia cuya carpeta ya tiene imágenes no se vuelve a dar.
+- Lo que se quita de una galería se aparta en `.quitadas`, dentro de la carpeta del paciente, sin borrarlo. Si está en la carpeta de un aparato, se apunta para que no vuelva a entrar.
+- Con varios puestos, lo que ya está en una carpeta de red se queda donde está. Lo demás se copia a ese ordenador y el programa avisa de que solo se verá en él.
+
+**Consecuencia:** pruebas en `elegir::tests` y `ui_tests_mejoras`. Que todos los puestos vean las imágenes sin una carpeta compartida queda para más adelante.
+
+## D-35 La declaración responsable la suscribe Veodar S.L., no el programa
+**Contexto.** El Reglamento (Real Decreto 1007/2023, art. 13) exige una declaración responsable de quien produce el sistema, visible en él y en cada versión. Es un compromiso legal de la empresa.
+
+**Decisión:**
+- El programa la lleva redactada, con el contenido y el orden de la Orden HAC/1177/2024, art. 15, y marcada como borrador sin suscribir.
+- Solo deja de ser borrador al rellenar `SIGNED` en `src/declaracion.rs` con quién, cuándo y dónde. Una prueba comprueba que lo suscrito sea para la versión que se compila.
+
+**Consecuencia:** hasta que Veodar S.L. la suscriba, no vale como declaración.

@@ -64,7 +64,7 @@ pub fn backups_panel(app: &mut App, ui: &mut Ui) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let before = app.db.config.backup_extra.clone();
-            field(ui, "Carpeta de la segunda copia (disco USB o carpeta en la nube)", &mut app.db.config.backup_extra, 360.0);
+            crate::elegir::field(ui, "backup_extra", "Carpeta de la segunda copia (disco USB o carpeta en la nube)", &mut app.db.config.backup_extra, 360.0, crate::elegir::What::Folder);
             if before != app.db.config.backup_extra {
                 app.dirty = true;
             }
@@ -194,8 +194,9 @@ fn data_encryption_card(app: &mut App, ui: &mut Ui) {
             });
         }
         ui.horizontal_wrapped(|ui| {
-            let w = (fit_width(ui) - 420.0).clamp(200.0, 420.0);
+            let w = (fit_width(ui) - 660.0).clamp(200.0, 420.0);
             ui.add_sized([w, 34.0], egui::TextEdit::singleline(&mut app.tools.data_key_path).hint_text("Fichero de la clave de recuperación de los datos"));
+            crate::elegir::button(ui, "data_key_save", &mut app.tools.data_key_path, crate::elegir::What::Save("clave_de_los_datos.json"));
             let p = PathBuf::from(app.tools.data_key_path.trim().trim_matches('"'));
             if ui.button("🔑 Guardarla aquí").clicked() && !p.as_os_str().is_empty() {
                 let data_dir = Db::path().parent().map(|d| d.to_path_buf()).unwrap_or_default();
@@ -204,6 +205,7 @@ fn data_encryption_card(app: &mut App, ui: &mut Ui) {
                     Err(e) => (false, e),
                 });
             }
+            crate::elegir::button(ui, "data_key_open", &mut app.tools.data_key_path, crate::elegir::What::File(crate::elegir::ANY));
             if ui.button("Recuperar con este fichero").clicked() && !p.as_os_str().is_empty() {
                 app.tools.data_msg = Some(match dc::import_keys(&p) {
                     Ok(()) => (true, "Clave recuperada: cierre y vuelva a abrir el programa para abrir los datos.".into()),
@@ -339,8 +341,9 @@ fn password_card(app: &mut App, ui: &mut Ui) {
             // clave de recuperación: para abrir las copias sin la contraseña, guardada aparte
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                let w = (fit_width(ui) - 280.0).clamp(200.0, 420.0);
+                let w = (fit_width(ui) - 410.0).clamp(200.0, 420.0);
                 ui.add_sized([w, 34.0], egui::TextEdit::singleline(&mut app.tools.key_export).hint_text("Fichero en un USB o carpeta que no sea la de las copias"));
+                crate::elegir::button(ui, "backup_key_save", &mut app.tools.key_export, crate::elegir::What::Save("clave_de_las_copias.json"));
                 if ui.button("🔑 Guardar la clave de recuperación").clicked() {
                     let extra = app.db.config.backup_extra.trim().to_string();
                     let dirs = [backup_dir(), PathBuf::from(&extra)];
@@ -435,6 +438,7 @@ fn restore_dialog(app: &mut App, ctx: &egui::Context) {
                 // en otro ordenador, o sin la contraseña: con la clave de recuperación
                 ui.horizontal(|ui| {
                     ui.add_sized([280.0, 34.0], egui::TextEdit::singleline(&mut app.tools.restore_keyfile).hint_text("…o fichero de la clave de recuperación"));
+                    crate::elegir::button(ui, "restore_key", &mut app.tools.restore_keyfile, crate::elegir::What::File(crate::elegir::ANY));
                     if ui.button("Abrir con la clave").clicked() {
                         with_key = true;
                     }
