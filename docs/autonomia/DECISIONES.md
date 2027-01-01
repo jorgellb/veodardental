@@ -388,3 +388,36 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 - Más de 40 registros de una vez no pasan por ella: eso es vaciar la clínica o restaurar, que ya dejan una copia.
 
 **Consecuencia:** pruebas en `papelera::tests` y `server::tests::what_a_station_deletes_can_be_recovered_from_another`.
+
+## D-40 Las llamadas apuntadas son tareas ya hechas
+**Contexto.** «A quién llamar» necesita guardar en qué quedó cada llamada. Una lista nueva en los datos, o un valor nuevo en una de las que ya hay, rompería las redes con puestos anteriores.
+
+**Decisión:**
+- Cada llamada es una tarea hecha con un campo más (`Task::call`), que no aparece en las demás tareas. Los datos no cambian de versión y un programa anterior ve una tarea hecha.
+- Un paciente sale una vez, con todos sus motivos. Las revisiones y las faltas no llevan importe: el programa no lo sabe y no se inventa.
+- No sale quien está de baja o tiene los datos limitados o bloqueados. Por un presupuesto, tampoco quien viene en los siete días siguientes.
+- Sin permiso de economía solo se ven revisiones y faltas.
+- «No le interesa» rechaza el presupuesto pendiente, pero no toca uno ya aceptado: eso lo decide la clínica.
+- **Lo recuperado** sigue un criterio que se lee en la pantalla. Solo cuentan las llamadas contestadas, las citas que no tenía antes de llamarle y una vez cada presupuesto. Es una asociación, no una prueba.
+- En Inicio, un solo aviso («pacientes por llamar») en lugar de los de revisiones vencidas y aceptados sin cita.
+
+**Consecuencia:** hace falta que el servidor tenga la 0.2.4; con uno anterior, la llamada se guarda como tarea hecha y el paciente vuelve a salir. Pruebas en `llamar::tests` y `ui_tests_mejoras`.
+
+## D-41 Encontrar el servidor no es confiar en él
+**Contexto.** Para conectar un puesto había que escribir una dirección como 192.168.1.10:8899. Buscarla en la red es cómodo, pero en una red puede contestar cualquiera.
+
+**Decisión:**
+- El puesto pregunta a la red local (UDP 8899) y el servidor dice el nombre del ordenador, el puerto y su huella. Nunca la clave ni el nombre de la clínica.
+- La respuesta solo rellena la dirección. La clave se sigue escribiendo, y el servidor tiene que demostrar que la sabe antes de que el puesto le mande nada.
+- En «Sin conexión» solo se sigue al servidor que demuestre tener la huella conocida. Si no, todo queda como estaba y no se ofrece confiar en otra.
+- El servidor solo contesta a direcciones de red local, con un máximo por segundo y nunca más largo que la pregunta, para que no sirva contra otros.
+- Si no puede abrir ese puerto, el servidor arranca igual y la dirección se escribe a mano.
+
+**Consecuencia:** no cruza una VPN ni llega a la nube. Pruebas en `encontrar::tests` y `ui_tests_mejoras::a_station_follows_its_server_to_a_new_address_and_no_other`.
+
+## D-42 «Que me ayude Veodar» no envía nada
+**Contexto.** El programa es gratis y Veodar cobra la instalación, la migración, el servidor y el soporte, pero en las pantallas donde hacen falta no se decía.
+
+**Decisión:** un botón en la puesta en marcha, en importar, en la red y en la ayuda. Abre un mensaje ya escrito que la persona completa, y lo manda ella desde su correo. Lleva la versión, el sistema y el nombre de la clínica si ya lo ha puesto; nada de pacientes. Dice que ese trabajo se paga y que el precio va antes por escrito.
+
+**Consecuencia:** el programa no sabe si se ha enviado. Pruebas en `pedir_ayuda::tests` y `ui_tests_mejoras::help_from_veodar_is_offered_where_it_is_hard`.

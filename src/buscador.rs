@@ -46,6 +46,7 @@ fn screen_words(s: Screen) -> &'static str {
         Screen::Facturas => "verifactu rectificativas aeat hacienda",
         Screen::Caja => "arqueo efectivo cierre dinero",
         Screen::Recalls => "revisiones llamar recordar",
+        Screen::Llamar => "llamadas telefono presupuestos faltas revisiones recuperado dinero",
         Screen::Comunicaciones => "mensajes sms recordatorios plantillas campañas",
         Screen::Listin => "contactos",
         Screen::Imagenes => "radiografias rx fotos tac dicom escaner",

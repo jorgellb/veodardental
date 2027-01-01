@@ -303,6 +303,7 @@ pub fn gesden_panel(app: &mut App, ui: &mut Ui) {
 }
 
 pub fn panel(app: &mut App, ui: &mut Ui) {
+    super::pedir_ayuda::offer(app, ui, "¿Prefiere que pasemos nosotros los datos de su programa anterior?", super::pedir_ayuda::Topic::Datos);
     sql_panel(app, ui);
     ui.add_space(10.0);
     super::migrar::panel(app, ui);

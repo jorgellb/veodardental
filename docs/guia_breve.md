@@ -25,7 +25,12 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
 - **Preparar el día:** en la agenda, a la derecha, «Falta para este día» dice qué queda por tener listo: trabajos del laboratorio, documentos por firmar, cuestionarios caducados y lo que se debe. Vaya al día siguiente para dejarlo preparado. También sale en la hoja de «🖨 Imprimir día».
 - **Justificante de asistencia:** en la cita, «🖨 Justificante», cuando el paciente ya haya llegado. Lleva la hora de llegada y la de salida, que se pueden corregir, y no dice a qué ha venido.
 - **Familia:** en el «Resumen» de la ficha salen quienes comparten teléfono o titular de los pagos, con su próxima cita.
-- **Aceptaron y no tienen cita:** en «Presupuestos», «Aceptados sin cita» enseña a quién llamar, y desde ahí se le da la cita.
+- **A quién llamar:** la entrada «A quién llamar» del menú junta a quienes aceptaron un tratamiento y no tienen cita, a quienes no han respondido a un presupuesto, a quienes no acudieron y a quienes les toca la revisión. Primero, lo de más importe.
+  1. Pulse en el paciente: salen su teléfono, el motivo y las llamadas anteriores.
+  2. Diga en qué queda: «📅 Dar cita», «📋 Abrir el presupuesto», «No contesta» (vuelve a salir el siguiente día de trabajo), «Volver a llamar el» día que elija o «No le interesa» (el presupuesto queda rechazado).
+  3. Si se ha equivocado, «Hechas hoy» › «Deshacer».
+
+  Arriba se ve lo recuperado en el mes con las llamadas, y debajo cómo se cuenta. Por un presupuesto no sale quien viene en los próximos siete días: háblelo con él en la cita.
 - **Llegadas:** al llegar el paciente, márquelo en la cita y pasará a la «Sala de espera». Si Dirección lo activa en Configuración › «Cita online», el paciente puede avisar con su móvil leyendo el «Cartel de la llegada».
 - **Cobrar:**
   1. Con la caja abierta («Abrir caja»), desde la ficha o desde «Cobros».
@@ -54,5 +59,6 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
 ## Si algo va mal
 - **Un aviso en rojo:** léalo, porque suele decir qué hacer.
 - **Abajo, en rojo, «registros por enviar a la AEAT»:** si está marcado el envío automático, los fallos de conexión se reintentan solos. Si no desaparece en un rato, púlselo para ver el motivo.
+- **Si prefiere que lo hagamos nosotros:** «🤝 Que me ayude Veodar», en la puesta en marcha, al importar los datos, en «Trabajo en red» y en la ayuda. Deja un mensaje escrito y lo envía usted. El programa es gratis; ese trabajo se paga, con el precio por escrito antes de empezar.
 - **Para soporte:** Configuración › «Registro de cambios» › «Preparar informe para soporte». Revíselo entero: no lleva datos de pacientes. Después cópielo o envíelo.
 - **Incidencias del piloto:** Configuración › «Registro de cambios» › «Medidas del piloto», «Apuntar incidencia», sin nombres de pacientes.

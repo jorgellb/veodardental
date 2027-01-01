@@ -90,6 +90,7 @@ ejemplo por error.
 ## 5. Acceso de los puestos
 - **Lo recomendado:** una VPN (por ejemplo, WireGuard) entre la clínica y el servidor, con el puerto del programa abierto solo en la VPN.
 - **Sin VPN:** el cortafuegos solo con las direcciones fijas de la clínica (`--permitir`).
+- **Encontrar el servidor solo** es cosa de la red de la clínica: en la nube el servidor no contesta a direcciones de internet, y el puerto UDP 8899 puede quedarse cerrado. En los puestos se escribe la dirección.
 - En los dos casos el protocolo protege igual: los puestos fijan la huella del servidor y se piden la clave de la clínica y el usuario. Los intentos con claves o contraseñas incorrectas se frenan.
 
 ## 6. Vigilancia y actualizaciones

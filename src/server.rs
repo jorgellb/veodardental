@@ -2408,6 +2408,10 @@ pub fn run(opts: &RunOptions) -> Result<(), String> {
         crate::disco::Disk::Unknown(why) => println!("  ⚠ Cifrado del disco: {why}"),
         _ => {}
     }
+    // para que los puestos lo encuentren sin escribir la dirección
+    if let Err(e) = crate::encontrar::start(cfg.port, cfg.pin()) {
+        println!("  ⚠ Los puestos no podrán encontrarlo solos (escriba en ellos la dirección): {e}");
+    }
     serve(listener, path, cfg.key, identity, db);
     Ok(())
 }

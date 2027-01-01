@@ -119,6 +119,11 @@ pub fn appointment_for(app: &App, x: &crate::sin_cita::NoAppt) -> (ApptDraft, bo
     (d, gap.is_some())
 }
 
+/// Que no hay hueco se dice: la cita propuesta es solo un punto de partida.
+pub fn no_gap(app: &App, doctor: u32) -> String {
+    format!("{} no tiene ningún hueco libre en los próximos {GAP_DAYS} días: elija usted el día y la hora.", app.db.doctor_alias(doctor))
+}
+
 /// Los que vienen de otro programa no dicen qué falta por hacer: no están en la lista.
 fn without_plan(app: &App, ui: &mut Ui) {
     let n = app.db.accepted_without_plan();
@@ -173,7 +178,7 @@ fn no_appt_list(app: &mut App, ui: &mut Ui) {
             0 => {
                 let (d, found) = appointment_for(app, x);
                 if !found {
-                    app.warn(format!("{} no tiene ningún hueco libre en los próximos {GAP_DAYS} días: elija usted el día y la hora.", app.db.doctor_alias(d.a.doctor_id)));
+                    app.warn(no_gap(app, d.a.doctor_id));
                 }
                 app.dialog = Dialog::Appointment(d);
             }

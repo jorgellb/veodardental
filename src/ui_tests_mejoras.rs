@@ -153,6 +153,8 @@ fn every_path_field_has_its_button() {
     assert_eq!(h.state().bank.path, "/elegido/cosa.x");
     open(h.state_mut(), CfgTab::Importar);
     steps(&mut h, 3);
+    h.get_all_by_label("📂 Elegir…").next().unwrap().scroll_to_me();
+    steps(&mut h, 3);
     assert_eq!(pick(&mut h, "📂 Elegir…", 0), [What::File(elegir::TABLES)]);
     open(h.state_mut(), CfgTab::Copias);
     steps(&mut h, 3);
@@ -362,7 +364,11 @@ fn an_accepted_treatment_without_appointment_gets_one() {
     let list = h.state().db.accepted_without_appt(h.state().today);
     assert!(!list.is_empty());
     let n = list.len();
-    h.get_by_label(&if n == 1 { "1 paciente con tratamiento aceptado y sin cita".to_string() } else { format!("{n} pacientes con tratamiento aceptado y sin cita") }).click();
+    h.get_by_label_contains("por llamar (").click();
+    steps(&mut h, 4);
+    assert_eq!(h.state().screen, Screen::Llamar);
+    h.get_by_label(&format!("Aceptados sin cita ({n})"));
+    crate::buscador::open(h.state_mut(), crate::buscador::Target::Do(crate::buscador::Cmd::SinCita));
     steps(&mut h, 4);
     assert!(h.state().screen == Screen::Presupuestos && h.state().lists.budget_no_appt);
     let x = list[0].clone();
@@ -1094,4 +1100,350 @@ fn the_lists_next_to_the_agenda_show_several_rows() {
     assert_eq!(all.len(), rows);
     let next = h.get_by_label("Buscar hueco libre").rect().top();
     assert!(all.last().unwrap().bottom() < next, "{all:?} · {next}");
+}
+
+// ───────────────────────── a quién llamar ─────────────────────────
+
+/// Solo dos a quien llamar: uno por un presupuesto y otro por su revisión.
+fn two_calls() -> Harness<'static, App> {
+    use crate::model::{BudgetState, RecallState};
+    let mut h = laptop();
+    let a = h.state_mut();
+    let today = a.today;
+    a.db.appointments.retain(|x| x.date < today - chrono::Duration::days(60));
+    a.db.tasks.clear();
+    let mut b = a.db.budgets.iter().find(|b| b.state == BudgetState::Pendiente && !b.lines.is_empty()).unwrap().clone();
+    (b.patient_id, b.date, b.tp) = (101, today - chrono::Duration::days(20), Default::default());
+    a.db.budgets.clear();
+    a.db.budgets.push(b);
+    a.db.entries.retain(|e| e.state != crate::model::TxState::Previsto);
+    let mut r = a.db.recalls[0].clone();
+    (r.patient_id, r.date, r.state, r.appt_id) = (102, today, RecallState::Pendiente, None);
+    a.db.recalls.clear();
+    a.db.recalls.push(r);
+    a.changed();
+    a.screen = Screen::Llamar;
+    steps(&mut h, 4);
+    assert_eq!(h.state_mut().call_list().iter().map(|x| x.patient_id).collect::<Vec<_>>(), [101, 102]);
+    h
+}
+
+fn call(h: &mut Harness<'static, App>, pid: u32) {
+    let a = h.state_mut();
+    let x = a.call_list().iter().find(|x| x.patient_id == pid).unwrap().clone();
+    a.dialog = crate::app::Dialog::Call(Box::new(crate::screens::llamar::CallDraft::new(a, &x)));
+    steps(h, 4);
+}
+
+fn calls_made(h: &Harness<'static, App>) -> Vec<crate::llamar::Outcome> {
+    h.state().db.tasks.iter().filter_map(|t| t.call.as_ref().map(|c| c.outcome)).collect()
+}
+
+/// De la lista al cuadro con un clic; «No contesta» lo deja para otro día y se
+/// puede deshacer.
+#[test]
+fn a_call_is_logged_from_the_list_and_can_be_undone() {
+    use crate::app::Dialog;
+    let mut h = two_calls();
+    let all = h.get_by_label("Todos (2)").rect();
+    // la primera fila, debajo de los filtros y de la cabecera
+    let at = egui::pos2(all.left() + 60.0, all.bottom() + 66.0);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        h.step();
+    }
+    steps(&mut h, 3);
+    assert!(matches!(&h.state().dialog, Dialog::Call(d) if d.pid == 101), "el de más importe, el primero");
+    h.get_by_label("No contesta").click();
+    steps(&mut h, 4);
+    assert!(matches!(h.state().dialog, Dialog::None));
+    assert_eq!(calls_made(&h), [crate::llamar::Outcome::NoContesta]);
+    h.get_by_label("Todos (1)");
+    h.get_by_label("Hechas hoy (1)").click();
+    steps(&mut h, 3);
+    h.get_by_label("Deshacer").click();
+    steps(&mut h, 4);
+    assert!(calls_made(&h).is_empty());
+    h.get_by_label("Todos (2)").click();
+    steps(&mut h, 3);
+    // el día de volver a llamar tiene que ser otro
+    call(&mut h, 102);
+    let today = h.state().today;
+    if let Dialog::Call(d) = &mut h.state_mut().dialog {
+        d.again = today;
+    }
+    steps(&mut h, 2);
+    h.get_by_label("Apuntar").click();
+    steps(&mut h, 3);
+    assert!(calls_made(&h).is_empty() && matches!(h.state().dialog, Dialog::Call(_)));
+}
+
+/// La cita que ya tenía no es una cita conseguida.
+#[test]
+fn an_appointment_from_before_is_not_won_by_the_call() {
+    let mut h = two_calls();
+    {
+        let a = h.state_mut();
+        let mut x = crate::model::Db::sample(a.today).appointments[0].clone();
+        (x.id, x.patient_id, x.date, x.state) = (80_000, Some(101), a.today + chrono::Duration::days(12), crate::model::ApptState::Planificada);
+        a.db.appointments.push(x);
+        a.changed();
+    }
+    call(&mut h, 101);
+    h.state_mut().dialog = match std::mem::replace(&mut h.state_mut().dialog, crate::app::Dialog::None) {
+        crate::app::Dialog::Call(mut d) => {
+            d.note = "Lo piensa".into();
+            crate::app::Dialog::Call(d)
+        }
+        _ => panic!("sin llamada"),
+    };
+    steps(&mut h, 2);
+    h.get_by_label("Apuntar").click();
+    steps(&mut h, 4);
+    let a = h.state_mut();
+    assert_eq!((a.recovered(a.today).calls, a.recovered(a.today).cited), (1, 0));
+    assert!(a.db.tasks.iter().any(|t| t.text == "Llamada: volver a llamar · Lo piensa"));
+}
+
+/// Cancelar la cita no da por hecha la llamada; guardarla, sí.
+#[test]
+fn an_appointment_given_on_the_phone_settles_the_call() {
+    use crate::app::Dialog;
+    let mut h = two_calls();
+    call(&mut h, 102);
+    h.get_by_label("📅 Dar cita").click();
+    steps(&mut h, 4);
+    assert!(matches!(&h.state().dialog, Dialog::Appointment(d) if d.a.patient_id == Some(102)));
+    h.get_by_label("Cancelar").click();
+    steps(&mut h, 4);
+    assert!(calls_made(&h).is_empty() && matches!(&h.state().dialog, Dialog::Call(d) if d.pid == 102), "se sigue con la llamada");
+    h.get_by_label("📅 Dar cita").click();
+    steps(&mut h, 4);
+    h.get_by_label("Guardar cita").click();
+    steps(&mut h, 5);
+    assert!(matches!(h.state().dialog, Dialog::None));
+    assert_eq!(calls_made(&h), [crate::llamar::Outcome::Cita]);
+    let a = h.state_mut();
+    assert_eq!(a.call_list().iter().map(|x| x.patient_id).collect::<Vec<_>>(), [101]);
+    let got = a.recovered(a.today);
+    assert_eq!((got.calls, got.cited, got.budgets), (1, 1, 0));
+}
+
+/// Acepta el presupuesto por teléfono: cuenta como recuperado, y lo siguiente
+/// que se ofrece es darle la cita.
+#[test]
+fn a_budget_accepted_on_the_phone_counts_and_asks_for_the_appointment() {
+    use crate::app::Dialog;
+    let mut h = two_calls();
+    let total = h.state().db.budgets[0].total();
+    call(&mut h, 101);
+    h.get_by_label("📋 Abrir el presupuesto").click();
+    steps(&mut h, 4);
+    let id = h.state().db.budgets[0].id;
+    assert!(matches!(h.state().dialog, Dialog::Budget(b) if b == id));
+    let today = h.state().today;
+    h.state_mut().db.accept_plan(id, "El paciente", today).unwrap();
+    h.state_mut().changed();
+    steps(&mut h, 3);
+    h.get_by_label("Guardar y cerrar").click();
+    steps(&mut h, 5);
+    assert_eq!(calls_made(&h), [crate::llamar::Outcome::Acepta]);
+    let a = h.state_mut();
+    assert_eq!((a.recovered(today).budgets, a.recovered(today).amount), (1, crate::model::round2(total)));
+    assert!(matches!(&a.dialog, Dialog::Call(d) if d.pid == 101 && d.reasons[0].kind == crate::llamar::Kind::Aceptado), "ahora, la cita");
+}
+
+/// Quien no ve la economía llama por revisiones y faltas, sin ver importes; y
+/// lo que se dejó a medias no le sale al siguiente que entra.
+#[test]
+fn who_does_not_see_money_does_not_see_it_here_either() {
+    let mut h = two_calls();
+    call(&mut h, 101);
+    h.get_by_label("📅 Dar cita").click();
+    steps(&mut h, 3);
+    h.state_mut().lock("Prueba");
+    assert!(h.state().calls.giving.is_none());
+    let hyg = h.state().db.users.iter().find(|u| u.profile == crate::users::Profile::Higienista).map(|u| u.id);
+    let id = hyg.unwrap_or_else(|| {
+        let u = h.state_mut().db.users.iter_mut().find(|u| u.profile == crate::users::Profile::Recepcion).unwrap();
+        u.profile = crate::users::Profile::Higienista;
+        u.id
+    });
+    h.state_mut().user_id = Some(id);
+    h.state_mut().changed();
+    steps(&mut h, 4);
+    assert!(matches!(h.state().dialog, crate::app::Dialog::None));
+    h.get_by_label("Todos (1)");
+    for s in ["En juego", "Recuperado este mes", "Importe"] {
+        assert!(h.query_by_label_contains(s).is_none(), "{s}");
+    }
+    assert!(h.query_by_label_contains("Presupuestos sin respuesta").is_none());
+}
+
+/// El cuadro de la llamada cabe en un portátil con todos los motivos.
+#[test]
+fn the_call_window_fits_on_a_small_screen() {
+    let mut h = two_calls();
+    h.set_size(egui::vec2(1280.0, 720.0));
+    {
+        let a = h.state_mut();
+        let mut r = a.db.recalls[0].clone();
+        for (i, reason) in ["Higiene", "Revisión de implantes", "Control de férula de descarga nocturna"].into_iter().enumerate() {
+            (r.id, r.patient_id, r.reason) = (70_000 + i as u32, 101, reason.into());
+            a.db.recalls.push(r.clone());
+        }
+        a.changed();
+    }
+    steps(&mut h, 2);
+    call(&mut h, 101);
+    for s in ["📅 Dar cita", "📋 Abrir el presupuesto", "No contesta", "No le interesa", "Apuntar", "Cerrar", "👤 Abrir ficha"] {
+        let r = h.get_by_label(s).rect();
+        assert!(r.bottom() <= 720.0 && r.right() <= 980.0 && r.left() >= 300.0, "{s}: {r:?}");
+    }
+}
+
+// ───────────────────────── encontrar el ordenador principal ─────────────────────────
+
+fn found(name: &str, address: &str, pin: &str) -> crate::encontrar::Found {
+    crate::encontrar::Found { name: name.into(), address: address.into(), pin: pin.into() }
+}
+
+/// Se busca, se rellena la dirección y el cursor queda en la clave, que es lo
+/// único que hay que escribir.
+#[test]
+fn a_station_finds_the_main_computer_and_only_asks_for_the_key() {
+    use crate::encontrar::tests::will_find;
+    let mut h = laptop();
+    crate::screens::config::open(h.state_mut(), crate::screens::config::CfgTab::Red);
+    steps(&mut h, 3);
+    will_find(vec![]);
+    h.get_by_label("🔍 Buscar el ordenador principal").click();
+    steps(&mut h, 4);
+    h.get_by_label_contains("No se ha encontrado.");
+    will_find(vec![found("RECEPCION", "192.168.1.40:8899", &"ab".repeat(32))]);
+    h.get_by_label("🔍 Buscar el ordenador principal").click();
+    steps(&mut h, 4);
+    h.get_by_label("✔ RECEPCION");
+    assert_eq!(h.state().tools.puesto.st.server, "192.168.1.40:8899");
+    h.event(egui::Event::Text("CLAVE9".into()));
+    steps(&mut h, 2);
+    assert_eq!(h.state().tools.puesto.st.key, "CLAVE9");
+    // con dos, elige la persona
+    h.state_mut().tools.puesto.st.server.clear();
+    will_find(vec![found("DESPACHO", "192.168.1.41:8899", &"cd".repeat(32)), found("RECEPCION", "192.168.1.40:8899", &"ab".repeat(32))]);
+    h.get_by_label("🔍 Buscar el ordenador principal").click();
+    steps(&mut h, 4);
+    assert!(h.state().tools.puesto.st.server.is_empty());
+    h.get_by_label("DESPACHO").click();
+    steps(&mut h, 3);
+    assert_eq!(h.state().tools.puesto.st.server, "192.168.1.41:8899");
+}
+
+#[test]
+fn the_first_login_can_join_a_clinic_that_already_uses_it() {
+    let mut h = first_login();
+    crate::encontrar::tests::will_find(vec![found("RECEPCION", "192.168.1.40:8899", &"ab".repeat(32))]);
+    h.get_by_label("Conectar este ordenador con el principal de la clínica").click();
+    steps(&mut h, 5);
+    let a = h.state();
+    assert!(a.login.welcome.is_none() && a.screen == Screen::Config);
+    assert_eq!((a.lists.cfg_tab, a.tools.puesto.st.server.as_str()), (crate::screens::config::CfgTab::Red, "192.168.1.40:8899"));
+}
+
+/// El router le ha dado otra dirección al servidor: se le reconoce por su huella.
+/// Otro que diga ser él, sin serlo, no cambia nada.
+#[test]
+fn a_station_follows_its_server_to_a_new_address_and_no_other() {
+    use crate::server::{Remote, new_identity, serve};
+    let dir = tmp("sigue");
+    let start = |name: &str, identity: Vec<u8>| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let path = dir.join(name);
+        let db = crate::model::Db::sample(crate::model::today());
+        (addr, std::thread::spawn(move || serve(listener, path, "CLAVE_SIGUE".into(), identity, db)))
+    };
+    let id = new_identity().unwrap();
+    let (first, t1) = start("uno.json", id.clone());
+    let (liar, t2) = start("otro.json", new_identity().unwrap());
+    // los ajustes con los que arrancan las pruebas, leídos antes de guardar otros
+    crate::shared::station();
+    let mut h = laptop();
+    h.state_mut().connect_to(Remote::new(&first, "CLAVE_SIGUE", 0)).unwrap();
+    let pin = h.state().remote.as_ref().unwrap().pinned();
+    Remote::new(&first, "CLAVE_SIGUE", 0).stop().unwrap();
+    t1.join().unwrap();
+    h.state_mut().offline = Some("No hay conexión.".into());
+    steps(&mut h, 3);
+    // alguien en la red dice ser el servidor
+    crate::encontrar::tests::will_find(vec![found("RECEPCION", &liar, &pin)]);
+    h.get_by_label("🔍 Buscar el servidor en la red").click();
+    steps(&mut h, 4);
+    h.get_by_label_contains("no ha demostrado ser el de la clínica");
+    let a = h.state();
+    assert_eq!((a.offline.as_deref(), a.remote.as_ref().unwrap().address()), (Some("No hay conexión."), first.as_str()));
+    assert!(h.query_by_label("La huella coincide: confiar en este servidor").is_none());
+    // y el de verdad, en otra dirección
+    let (second, t3) = start("dos.json", id);
+    crate::encontrar::tests::will_find(vec![found("OTRO", &liar, &"cd".repeat(32)), found("RECEPCION", &second, &pin)]);
+    h.get_by_label("🔍 Buscar el servidor en la red").click();
+    steps(&mut h, 4);
+    let a = h.state();
+    assert!(a.offline.is_none(), "{:?}", a.offline);
+    assert_eq!((a.remote.as_ref().unwrap().address(), crate::shared::load_station().server.as_str()), (second.as_str(), second.as_str()));
+    crate::shared::save_station(crate::shared::station()).unwrap();
+    for (addr, t) in [(liar, t2), (second, t3)] {
+        Remote::new(&addr, "CLAVE_SIGUE", 0).stop().unwrap();
+        t.join().unwrap();
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// ───────────────────────── que me ayude Veodar ─────────────────────────
+
+/// El botón está donde cuesta, el mensaje no lleva pacientes y lo escrito no se
+/// pierde al cambiar de tema.
+#[test]
+fn help_from_veodar_is_offered_where_it_is_hard() {
+    use crate::screens::{config::CfgTab, pedir_ayuda::Topic};
+    let mut h = laptop();
+    for (tab, topic) in [(CfgTab::Importar, Topic::Datos), (CfgTab::Red, Topic::Red), (CfgTab::Marcha, Topic::Marcha)] {
+        crate::screens::config::open(h.state_mut(), tab);
+        steps(&mut h, 3);
+        h.get_by_label("🤝 Que me ayude Veodar").click();
+        steps(&mut h, 3);
+        let a = h.state();
+        let ask = a.ask.as_ref().unwrap();
+        assert_eq!(ask.topic, topic);
+        assert!(ask.text.contains(env!("CARGO_PKG_VERSION")) && ask.text.to_lowercase().contains(&topic.label().to_lowercase()), "{}", ask.text);
+        // los datos de ejemplo no se mandan como si fueran de la clínica
+        assert!(!ask.text.contains(&a.db.config.name) && a.db.patients.iter().all(|p| !ask.text.contains(&p.last_name)), "{}", ask.text);
+        h.get_by_label("Cerrar").click();
+        steps(&mut h, 3);
+        assert!(h.state().ask.is_none());
+    }
+    h.state_mut().db.config.name = "Clínica Prueba".into();
+    h.get_by_label("🤝 Que me ayude Veodar").click();
+    steps(&mut h, 3);
+    assert!(h.state().ask.as_ref().unwrap().text.contains("Somos Clínica Prueba"));
+    h.get_by_label(Topic::Otro.label()).click();
+    steps(&mut h, 3);
+    assert!(h.state().ask.as_ref().unwrap().text.contains("otra cosa"), "sin tocar, cambia con el tema");
+    h.state_mut().ask.as_mut().unwrap().text.push_str(" Tenemos tres gabinetes.");
+    steps(&mut h, 2);
+    h.get_by_label(Topic::Red.label()).click();
+    steps(&mut h, 3);
+    let ask = h.state().ask.as_ref().unwrap();
+    assert!(ask.topic == Topic::Red && ask.text.contains("tres gabinetes"), "lo escrito se queda");
+    for s in ["✉ Abrir mi correo", "Copiar el mensaje", "Copiar la dirección"] {
+        h.get_by_label(s);
+    }
+    // y desde la ayuda, que se aparta
+    h.get_by_label("Cerrar").click();
+    h.state_mut().help.show(crate::screens::ayuda::Page::Acerca);
+    steps(&mut h, 3);
+    h.query_all_by_label("🤝 Que me ayude Veodar").last().unwrap().click();
+    steps(&mut h, 3);
+    assert!(!h.state().help.open && h.state().ask.is_some());
 }

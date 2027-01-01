@@ -135,7 +135,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             card(ui, |ui| {
                 ui.set_width(ui.available_width());
                 section(ui, "Avisos");
-                let overdue = app.db.recalls.iter().filter(|r| app.db.recall_due(r) && r.date <= today).count();
                 let exp = app.db.budgets.iter().filter(|b| b.state == BudgetState::Pendiente && b.expires() < today).count();
                 let pend_b = app.db.budgets.iter().filter(|b| b.state == BudgetState::Pendiente).count();
                 let unconfirmed = app.db.appointments.iter().filter(|a| a.date == today + chrono::Duration::days(1) && cid(a.center_id) == center && a.state == ApptState::Planificada).count();
@@ -171,10 +170,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         app.screen = Screen::Caja;
                     }
                 }
-                if overdue > 0 {
+                // revisiones, faltas, presupuestos sin respuesta y aceptados sin cita
+                let calls = app.call_list();
+                if !calls.is_empty() && !crate::aspecto::hidden(&app.db.config, Screen::Llamar) {
                     any = true;
-                    if aviso(ui, WARN, plural(overdue, "recall vencido por llamar", "recalls vencidos por llamar")) {
-                        app.screen = Screen::Recalls;
+                    let amount: f64 = calls.iter().map(|x| x.amount).sum();
+                    let at_stake = if amount > 0.0 { format!(" ({} en juego)", money(amount)) } else { String::new() };
+                    if aviso(ui, WARN, format!("{}{at_stake}", plural(calls.len(), "paciente por llamar", "pacientes por llamar"))) {
+                        crate::screens::llamar::open(app);
                     }
                 }
                 if unconfirmed > 0 {
@@ -218,16 +221,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     any = true;
                     if aviso(ui, DANGER, crate::screens::verifactu::unsent_text(unsent)) {
                         crate::screens::verifactu::open(app);
-                    }
-                }
-                // trabajo ya aceptado que se pierde si no se le llama
-                let no_appt = if app.allowed(Screen::Presupuestos) { app.no_appt().len() } else { 0 };
-                if no_appt > 0 {
-                    any = true;
-                    if aviso(ui, WARN, plural(no_appt, "paciente con tratamiento aceptado y sin cita", "pacientes con tratamiento aceptado y sin cita")) {
-                        app.lists.budget_no_appt = true;
-                        app.lists.budget_text.clear();
-                        app.screen = Screen::Presupuestos;
                     }
                 }
                 if pend_b > 0 {

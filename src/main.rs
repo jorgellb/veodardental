@@ -32,6 +32,7 @@ mod disco;
 mod doc_link;
 mod docs_tests;
 mod elegir;
+mod encontrar;
 mod encuestas;
 mod enlaces;
 mod entrada;
@@ -57,6 +58,7 @@ mod insurer;
 mod jornada;
 mod lab_order;
 mod libros;
+mod llamar;
 mod llegada;
 mod local;
 mod mail;
@@ -266,6 +268,18 @@ fn main() -> eframe::Result<()> {
             std::process::exit(1)
         }
         println!("{}", cfg.key);
+        return Ok(());
+    }
+    // qué servidores contestan en la red (para mirar por qué un puesto no lo encuentra)
+    if args.iter().any(|a| a == "--buscar-servidor") {
+        let list = encontrar::find();
+        for f in &list {
+            println!("{} · {} · huella {}", f.name, f.address, server::fingerprint(&f.pin));
+        }
+        if list.is_empty() {
+            eprintln!("No contesta ningún servidor de VeodarDental en esta red.");
+            std::process::exit(1)
+        }
         return Ok(());
     }
     if args.iter().any(|a| a == "--repositorio-recetas") {
@@ -568,6 +582,15 @@ fn main() -> eframe::Result<()> {
             }
             if let Some(d) = arg("--dialog") {
                 a.open_dialog_by_name(&d);
+            }
+            // el ordenador principal, encontrado en la red, y el mensaje a Veodar
+            if shot_mode && std::env::args().any(|x| x == "--encontrado") {
+                let f = encontrar::Found { name: "RECEPCION".into(), address: "192.168.1.40:8899".into(), pin: "ab".repeat(32) };
+                a.tools.puesto.st.server = f.address.clone();
+                a.tools.puesto.search.found = Some(vec![f]);
+            }
+            if shot_mode && std::env::args().any(|x| x == "--pedir-ayuda") {
+                screens::pedir_ayuda::open(&mut a, screens::pedir_ayuda::Topic::Datos);
             }
             if arg("--scroll").as_deref() == Some("telefonia") {
                 a.phone.scroll_here = true;

@@ -20,6 +20,9 @@ pub struct Task {
     pub done_by: String,
     /// Clave de las tareas automáticas, para no repetirlas.
     pub auto: String,
+    /// Es una llamada apuntada en «A quién llamar» (ver `llamar`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<crate::llamar::Call>,
 }
 
 impl Task {
@@ -37,7 +40,7 @@ impl Task {
 impl Db {
     pub fn add_task(&mut self, today: NaiveDate, by: &str, to: &str, patient_id: Option<u32>, text: &str, due: Option<NaiveDate>) -> u32 {
         let id = self.new_id();
-        self.tasks.push(Task { id, created: today, by: by.into(), to: to.into(), patient_id, text: text.trim().into(), due, done_on: None, done_by: String::new(), auto: String::new() });
+        self.tasks.push(Task { id, created: today, by: by.into(), to: to.into(), patient_id, text: text.trim().into(), due, done_on: None, done_by: String::new(), auto: String::new(), call: None });
         id
     }
 
@@ -98,7 +101,7 @@ impl Db {
                 continue;
             }
             let id = self.new_id();
-            self.tasks.push(Task { id, created: today, by: "Automática".into(), to: String::new(), patient_id: pid, text, due: Some(due), done_on: None, done_by: String::new(), auto: key });
+            self.tasks.push(Task { id, created: today, by: "Automática".into(), to: String::new(), patient_id: pid, text, due: Some(due), done_on: None, done_by: String::new(), auto: key, call: None });
             n += 1;
         }
         n

@@ -120,7 +120,8 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
             ui.checkbox(&mut app.tasks.show_done, "Mostrar hechas");
         });
         ui.add_space(4.0);
-        let mut list: Vec<Task> = app.db.tasks.iter().filter(|t| (app.tasks.all_users || t.for_user(&me)) && (app.tasks.show_done || t.pending())).cloned().collect();
+        // (las llamadas apuntadas se ven, y se deshacen, en «A quién llamar»)
+        let mut list: Vec<Task> = app.db.tasks.iter().filter(|t| t.call.is_none() && (app.tasks.all_users || t.for_user(&me)) && (app.tasks.show_done || t.pending())).cloned().collect();
         list.sort_by_key(|t| (!t.pending(), t.due.unwrap_or(chrono::NaiveDate::MAX), t.id));
         let mut change = None;
         crate::theme::list_area(380.0).id_salt("tasks_list").show(ui, |ui| {

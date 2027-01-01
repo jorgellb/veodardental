@@ -315,7 +315,7 @@ pub fn pick_station(seen: &[StationSeen], current: u32, who: &str, now: NaiveDat
     if current > 0 {
         if let Some(o) = seen.iter().find(|s| s.id == current && s.name != who && now - s.last_seen < chrono::Duration::minutes(STATION_BUSY_MIN)) {
             return Err(format!(
-                "Este ordenador tiene el número de puesto {current}, que está usando también «{}» (hace {} min). Cada ordenador necesita uno distinto: cámbielo en Configuración › Puestos. No se ha guardado.",
+                "Este ordenador tiene el número de puesto {current}, que está usando también «{}» (hace {} min). Cada ordenador necesita uno distinto: cámbielo en Configuración › Trabajo en red. No se ha guardado.",
                 o.name,
                 (now - o.last_seen).num_minutes()
             ));

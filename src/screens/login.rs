@@ -476,7 +476,7 @@ fn welcome_dialog(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let Some(mut w) = app.login.welcome.take() else { return };
-    let (mut look, mut start, mut import) = (false, false, false);
+    let (mut look, mut join, mut start, mut import) = (false, false, false, false);
     crate::theme::modal("bienvenida").show(ctx, |ui| {
         ui.set_width(560.0);
         title(ui, "¿Cómo quiere empezar?", "El programa trae una clínica de ejemplo, con pacientes inventados, para que lo conozca sin miedo a estropear nada.");
@@ -485,6 +485,11 @@ fn welcome_dialog(app: &mut App, ctx: &egui::Context) {
             look = true;
         }
         muted(ui, "Cuando quiera trabajar de verdad: Configuración › Puesta en marcha.");
+        ui.add_space(4.0);
+        if secondary(ui, "Conectar este ordenador con el principal de la clínica").clicked() {
+            join = true;
+        }
+        muted(ui, "Si en otro ordenador de la clínica ya se trabaja con VeodarDental: se busca solo en la red.");
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(4.0);
@@ -527,6 +532,10 @@ fn welcome_dialog(app: &mut App, ctx: &egui::Context) {
             app.db.config.update_notice = true;
             app.changed();
         }
+        return;
+    }
+    if join {
+        crate::screens::puestos::join(app, ctx);
         return;
     }
     if (start || import) && crate::screens::marcha::start_empty(app) {

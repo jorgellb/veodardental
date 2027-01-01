@@ -89,6 +89,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     let done = essential.iter().filter(|c| c.status == Status::Listo).count();
     let mut go = None;
 
+    super::pedir_ayuda::offer(app, ui, "¿Prefiere que lo dejemos todo listo nosotros?", super::pedir_ayuda::Topic::Marcha);
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         let left = essential.len() - done;

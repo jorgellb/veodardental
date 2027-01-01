@@ -2671,3 +2671,29 @@ Versión pequeña, sobre la 0.2.2 publicada y sin las mejoras de la rama `autono
 | `cargo test --workspace --all-targets --locked` | 0 | 675 pasan (673 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-102 A quién llamar, encontrar el servidor solo y pedir ayuda a Veodar
+
+Tres mejoras de la 0.2.4, pedidas el 01/01/2027. Decisiones D-40 a D-42. Los datos no cambian de versión.
+
+- **A quién llamar:** una lista con aceptados sin cita, presupuestos sin respuesta, faltas y revisiones vencidas, lo de más importe primero. Se apunta en qué queda cada llamada, se puede deshacer y se ve lo recuperado en el mes (`llamar::tests`, `ui_tests_mejoras`).
+- **Encontrar el servidor:** el puesto lo busca en la red, sin escribir la dirección, y si cambia de dirección lo sigue por su huella (`encontrar::tests`, `ui_tests_mejoras::a_station_follows_its_server_to_a_new_address_and_no_other`).
+  - Comprobado con el programa de verdad en dos ordenadores simulados, cada uno con su red, en este equipo: `veodardental --buscar-servidor` no encuentra nada sin servidor (código 1) y, con él, da su dirección y la misma huella que enseña el servidor (código 0). A una dirección de internet no le contesta.
+- **Que me ayude Veodar:** un mensaje ya escrito que manda la persona desde su correo; el programa no envía nada (`pedir_ayuda::tests`, `ui_tests_mejoras::help_from_veodar_is_offered_where_it_is_hard`).
+- **Fallos encontrados al repasarlo, corregidos con su prueba, que falló antes:**
+  - una llamada que nadie contestó contaba como dinero recuperado (`llamar::tests::a_call_nobody_answered_recovers_nothing`);
+  - apuntar la llamada borraba lo escrito en la revisión (`llamar::tests::a_call_keeps_what_was_written_on_the_recall`);
+  - una cita que ya tenía contaba como conseguida al llamarle (`ui_tests_mejoras::an_appointment_from_before_is_not_won_by_the_call`);
+  - un equipo de la red que no parase de contestar dejaba la búsqueda sin acabar (`encontrar::tests::someone_who_never_stops_answering_does_not_hang_the_search`).
+- **Cambia en Inicio:** los avisos de revisiones vencidas y de aceptados sin cita son ahora uno, «pacientes por llamar».
+- **El menú,** con una entrada más, sigue viéndose entero a 1280 × 720 y 1366 × 768 (`ui_tests::the_whole_menu_shows_on_a_laptop`).
+- **Sin probar:** en Windows ni en macOS, donde el cortafuegos o el permiso de red local pueden preguntar; ni entre dos ordenadores de verdad, ni por wifi.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 817 pasan (815 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

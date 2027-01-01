@@ -20,6 +20,7 @@ pub enum Screen {
     Facturas,
     Caja,
     Recalls,
+    Llamar,
     Comunicaciones,
     Listin,
     Pizarra,
@@ -39,16 +40,17 @@ pub enum Screen {
 impl Screen {
     /// Los apartados del menú lateral.
     pub const GROUPS: [(&'static str, &'static [Screen]); 5] = [
-        ("", &[Screen::Inicio, Screen::Agenda, Screen::Pacientes]),
+        ("", &[Screen::Inicio, Screen::Agenda, Screen::Pacientes, Screen::Llamar]),
         ("Clínica", &[Screen::Imagenes, Screen::Ortodoncia, Screen::Laboratorio, Screen::Recalls, Screen::Comunicaciones, Screen::Listin]),
         ("Economía", &[Screen::Presupuestos, Screen::Cobros, Screen::Facturas, Screen::Caja, Screen::Gastos, Screen::Bancos]),
         ("Gestión", &[Screen::Almacen, Screen::Tarifas, Screen::Colaboradores, Screen::Informes]),
         ("Sistema", &[Screen::Config, Screen::Modulos]),
     ];
-    pub const NAV: [(Screen, &'static str, &'static str); 21] = [
+    pub const NAV: [(Screen, &'static str, &'static str); 22] = [
         (Screen::Inicio, "🏠", "Inicio"),
         (Screen::Agenda, "📅", "Agenda"),
         (Screen::Pacientes, "👥", "Pacientes"),
+        (Screen::Llamar, "📞", "A quién llamar"),
         (Screen::Presupuestos, "📋", "Presupuestos"),
         (Screen::Cobros, "💳", "Cobros"),
         (Screen::Facturas, "📄", "Facturas"),
@@ -121,7 +123,12 @@ pub enum Dialog {
     NewPatient(Box<Patient>),
     Budget(u32),
     Invoice(u32),
-    Confirm { text: String, action: ConfirmAction },
+    Confirm {
+        text: String,
+        action: ConfirmAction,
+    },
+    /// La llamada que se está haciendo (ver `screens::llamar`).
+    Call(Box<screens::llamar::CallDraft>),
 }
 
 #[derive(Clone, Debug)]
@@ -158,6 +165,12 @@ pub struct App {
     /// La familia del paciente abierto y lo que falta para un día, ya calculados.
     pub family: crate::recepcion::Kept<u32, Vec<(u32, String)>>,
     pub missing: crate::recepcion::Kept<(NaiveDate, u32, bool), crate::recepcion::Missing>,
+    /// A quién llamar y lo recuperado en el mes, ya calculados.
+    to_call: crate::recepcion::Kept<(NaiveDate, bool), Vec<crate::llamar::ToCall>>,
+    recovered: crate::recepcion::Kept<NaiveDate, crate::llamar::Recovered>,
+    pub calls: screens::llamar::CallsState,
+    /// El mensaje para pedir ayuda a Veodar, abierto.
+    pub ask: Option<screens::pedir_ayuda::Ask>,
     /// Cuándo se miró si faltaba la segunda copia.
     second: crate::tools::SecondCopy,
     /// Con datos de ejemplo a propósito (capturas y pruebas).
@@ -366,6 +379,10 @@ impl App {
             no_appt: None,
             family: Default::default(),
             missing: Default::default(),
+            to_call: Default::default(),
+            recovered: Default::default(),
+            calls: Default::default(),
+            ask: None,
             second: Default::default(),
             demo: !live,
             screen: start.unwrap_or(Screen::Inicio),
@@ -586,6 +603,11 @@ impl App {
                 screens::llamadas::incoming(self, &format!("+34 {n}"));
                 Dialog::None
             }
+            // el cuadro del primero de «A quién llamar»
+            "a-quien-llamar" => match self.call_list().first() {
+                Some(x) => Dialog::Call(Box::new(screens::llamar::CallDraft::new(self, x))),
+                None => Dialog::None,
+            },
             "llamada-desconocida" => {
                 screens::llamadas::incoming(self, "699 000 111");
                 Dialog::None
@@ -646,6 +668,8 @@ impl App {
         self.no_appt = None;
         self.family.forget();
         self.missing.forget();
+        self.to_call.forget();
+        self.recovered.forget();
         // una cita movida o anulada se lleva su recordatorio sin enviar; si sigue
         // siendo para mañana, se prepara otro con la hora buena
         if self.db.drop_stale_reminders() > 0 {
@@ -871,6 +895,20 @@ impl App {
         let key = (day, self.db.config.current_center, self.can(crate::users::Perm::Economia));
         let db = &self.db;
         self.missing.get(key, |k| db.day_missing(k.0, k.2))
+    }
+
+    /// A quién llamar hoy (ver `llamar`). Presupuestos e importes, solo a quien ve
+    /// la economía.
+    pub fn call_list(&mut self) -> std::rc::Rc<Vec<crate::llamar::ToCall>> {
+        let key = (self.today, self.can(crate::users::Perm::Economia));
+        let db = &self.db;
+        self.to_call.get(key, |k| db.to_call(k.0, k.1))
+    }
+
+    /// Lo conseguido con las llamadas desde un día hasta hoy.
+    pub fn recovered(&mut self, from: NaiveDate) -> std::rc::Rc<crate::llamar::Recovered> {
+        let (db, today) = (&self.db, self.today);
+        self.recovered.get(from, |f| db.recovered(*f, today))
     }
 
     /// «No se han podido guardar los últimos cambios», al cerrar.
@@ -1441,6 +1479,20 @@ impl App {
             }
             (None, None) => {}
         }
+    }
+
+    /// El servidor de siempre ha aparecido en otra dirección: se sigue allí. Quien
+    /// contesta en la red puede mentir, así que si no demuestra ser él, todo queda
+    /// como estaba (tampoco se ofrece confiar en otra huella).
+    pub fn follow_server(&mut self, address: &str) -> bool {
+        let (remote, offline) = (self.remote.clone(), self.offline.clone());
+        self.change_server(address, "");
+        if self.offline.is_some() {
+            (self.remote, self.offline) = (remote, offline);
+            return false;
+        }
+        self.tools.puesto.st.server = address.to_string();
+        true
     }
 
     /// Para las pruebas: conecta este puesto con un servidor (queda en la
@@ -2085,15 +2137,15 @@ impl App {
         const GROUPS: [(&str, &[Screen]); 5] = Screen::GROUPS;
         let soft = Color32::from_rgb(70, 86, 81);
         // en una ventana baja, cada entrada un poco más junta para que el menú se
-        // vea entero (con sitio, 38 px; sin él, hasta 25)
+        // vea entero (con sitio, 38 px; sin él, hasta 24)
         let low = theme::compact();
         let (entries, titles) = GROUPS.iter().fold((0, 0), |(e, t), (g, s)| {
             let n = s.iter().filter(|s| self.in_menu(**s)).count();
             (e + n, t + (n > 0 && !g.is_empty()) as usize)
         });
-        let entry_h = if low { ((ui.clip_rect().height() - 80.0 - 23.0 * titles as f32) / entries.max(1) as f32 - 1.0).floor().clamp(25.0, 38.0) } else { 38.0 };
+        let entry_h = if low { ((ui.clip_rect().height() - 76.0 - 23.0 * titles as f32) / entries.max(1) as f32 - 1.0).floor().clamp(24.0, 38.0) } else { 38.0 };
         ui.spacing_mut().item_spacing.y = if low { 1.0 } else { 2.0 };
-        ui.add_space(theme::dense(20.0, 10.0));
+        ui.add_space(theme::dense(20.0, 8.0));
         ui.horizontal(|ui| {
             ui.add_space(20.0);
             let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
@@ -2106,7 +2158,7 @@ impl App {
                 ui.label(RichText::new(crate::i18n::t(self.db.config.ui_lang, "Gestión de clínica dental")).color(ACCENT_DARK).font(theme::mdf(12.0)));
             });
         });
-        ui.add_space(theme::dense(16.0, 6.0));
+        ui.add_space(theme::dense(16.0, 4.0));
         for (group, screens) in GROUPS {
             let visible: Vec<Screen> = screens.iter().copied().filter(|s| self.in_menu(*s)).collect();
             if visible.is_empty() {
@@ -2142,6 +2194,7 @@ impl App {
                 // contador
                 let badge = match scr {
                     Screen::Recalls => self.db.recalls.iter().filter(|r| self.db.recall_due(r) && r.date <= self.today).count(),
+                    Screen::Llamar => self.call_list().len(),
                     Screen::Presupuestos => self.db.budgets.iter().filter(|b| b.state == BudgetState::Pendiente).count(),
                     Screen::Agenda => self.db.appointments.iter().filter(|a| a.date == self.today && a.state == ApptState::SalaEspera).count(),
                     _ => 0,
@@ -2453,6 +2506,8 @@ impl App {
             self.changed();
         }
         self.dialog = Dialog::None;
+        self.calls.giving = None;
+        self.ask = None;
         self.login.pin.clear();
     }
 
@@ -2460,6 +2515,7 @@ impl App {
     fn page(&mut self, ui: &mut egui::Ui) {
         match self.screen {
             Screen::Inicio => screens::inicio::show(self, ui),
+            Screen::Llamar => screens::llamar::show(self, ui),
             Screen::Caja => screens::caja::show(self, ui),
             Screen::Tarifas => screens::tarifas::show(self, ui),
             Screen::Colaboradores => screens::config::collaborators(self, ui),
@@ -2660,6 +2716,7 @@ impl eframe::App for App {
                 self.help.show(screens::ayuda::Page::Guia);
             }
             screens::ayuda::window(self, &ctx);
+            screens::pedir_ayuda::window(self, &ctx);
             self.toast(&ctx);
             self.autosave(time);
             self.check_close(&ctx);
@@ -2703,7 +2760,19 @@ impl eframe::App for App {
             self.statusbar(ui)
         });
         egui::CentralPanel::default().frame(Frame::new().fill(BG).inner_margin(if theme::compact() { Margin::symmetric(22, 12) } else { Margin::symmetric(26, 22) })).show(ui, |ui| match self.screen {
-            Screen::Inicio | Screen::Caja | Screen::Tarifas | Screen::Colaboradores | Screen::Modulos | Screen::Imagenes | Screen::Almacen | Screen::Laboratorio | Screen::Gastos | Screen::Ortodoncia | Screen::Listin | Screen::Bancos => {
+            Screen::Inicio
+            | Screen::Caja
+            | Screen::Tarifas
+            | Screen::Colaboradores
+            | Screen::Modulos
+            | Screen::Imagenes
+            | Screen::Almacen
+            | Screen::Laboratorio
+            | Screen::Gastos
+            | Screen::Ortodoncia
+            | Screen::Listin
+            | Screen::Bancos
+            | Screen::Llamar => {
                 let mut sa = egui::ScrollArea::vertical().id_salt(("page", self.screen as u8)).auto_shrink([false, false]);
                 if let Some(y) = self.lists.scroll_to.take() {
                     sa = sa.vertical_scroll_offset(y);
@@ -2730,6 +2799,7 @@ impl eframe::App for App {
         });
         self.shortcuts(&ctx);
         screens::dialogs(self, &ctx);
+        screens::llamar::settle(self);
         screens::avisos::window(self, &ctx);
         screens::avisos::popups(self, &ctx);
         screens::llamadas::poll(self, &ctx);
@@ -2754,6 +2824,7 @@ impl eframe::App for App {
         screens::login::change_pin_dialog(self, &ctx);
         screens::login::recovery_dialogs(self, &ctx);
         screens::ayuda::window(self, &ctx);
+        screens::pedir_ayuda::window(self, &ctx);
         screens::papelera::window(self, &ctx);
         self.toast(&ctx);
         self.poll_shared(time);

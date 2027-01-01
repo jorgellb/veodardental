@@ -22,14 +22,17 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 - [ ] Configuración › «Trabajo en red» › «Hacer de este ordenador el servidor».
   - También se puede arrancar solo el servidor: `veodardental --servidor`. En un servidor Linux propio o alquilado (en la nube), consulte antes a soporte.
   - El programa pide cerrarlo y volver a abrirlo. Al volver a entrar, en el mismo sitio están la dirección, la **clave de la clínica** y la **huella**: apúntelas (la huella la verán los puestos).
-  - Si el sistema pregunta si deja que VeodarDental use la red, acepte. Si no preguntó y los puestos no conectan, permita el puerto 8899 en el cortafuegos del servidor.
+  - Si el sistema pregunta si deja que VeodarDental use la red, acepte. Si no preguntó y los puestos no conectan, permita el puerto 8899 (TCP y UDP) en el cortafuegos del servidor.
 - [ ] Compruebe que abre los datos: `veodardental --comprobar` debe decir la versión, la versión de los datos y cuántos pacientes hay, y terminar con código 0.
 
 ## 2. Cada puesto
 - [ ] Instale el programa.
-- [ ] Configuración › «Trabajo en red» › «Conectar este puesto», con la dirección del servidor y la clave de la clínica.
+- [ ] Al entrar por primera vez, «Conectar este ordenador con el principal de la clínica». O más tarde, Configuración › «Trabajo en red» › «🔍 Buscar el ordenador principal».
+- [ ] Cuando lo encuentre, escriba la clave de la clínica y pulse «Conectar este puesto».
+  - Si no aparece: el servidor tiene que estar encendido, con la versión 0.2.4 o posterior y en la misma red, y su cortafuegos tiene que dejar pasar el puerto 8899 (TCP y UDP). Por una VPN o en la nube no se encuentra solo: escriba la dirección.
+  - Para mirarlo desde una terminal: `veodardental --buscar-servidor`.
 - [ ] El puesto también pide cerrar y volver a abrir el programa.
-- [ ] Si más adelante el servidor cambia de dirección, el puesto lo dirá al abrirse: póngala en «El servidor tiene otra dirección u otra clave».
+- [ ] Si más adelante el servidor cambia de dirección, el puesto lo dirá al abrirse: pulse «🔍 Buscar el servidor en la red». Si no lo encuentra, escríbala en «El servidor tiene otra dirección u otra clave».
 - [ ] Compruebe que la huella que enseña el puesto es la del servidor. Si alguna vez cambia sin haber reinstalado el servidor, avise: alguien podría hacerse pasar por él.
 - [ ] Si reinstala el servidor y cambian a la vez la huella y la clave, cada puesto pide también la clave que tenía antes: guárdela hasta haberlos pasado todos. Sin ella, hay que borrar `puesto.json` de la carpeta de ajustes del programa en ese ordenador y conectarlo de nuevo.
 - [ ] Entre con cada usuario y compruebe que ve lo que le toca («Usuarios y permisos»).

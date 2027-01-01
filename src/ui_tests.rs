@@ -1770,6 +1770,8 @@ fn go_live_checklist_and_empty_clinic() {
     }
     h.get_by_label("Faltan 6 de 8 pasos imprescindibles");
     h.get_by_label_contains("Sin datos de ejemplo");
+    h.get_by_label("Marcar como hecho").scroll_to_me();
+    steps(&mut h, 3);
     h.get_by_label("Marcar como hecho").click();
     for _ in 0..3 {
         h.step();
@@ -3265,11 +3267,14 @@ pub fn laptop() -> Harness<'static, App> {
 /// las siete últimas entradas (de Bancos a Más módulos).
 #[test]
 fn the_whole_menu_shows_on_a_laptop() {
-    let mut h = laptop();
-    steps(&mut h, 3);
-    for (_, _, name) in crate::app::Screen::NAV.iter().filter(|n| n.0 != crate::app::Screen::Pizarra) {
-        let r = h.get_all_by_label(name).map(|n| n.rect()).find(|r| r.min.x < 60.0).unwrap_or_else(|| panic!("falta «{name}» en el menú"));
-        assert!(r.bottom() <= 768.0, "«{name}» no se ve: {r:?}");
+    for (w, hgt) in [(1366.0, 768.0), (1280.0, 720.0)] {
+        let mut h = laptop();
+        h.set_size(egui::vec2(w, hgt));
+        steps(&mut h, 4);
+        for (_, _, name) in crate::app::Screen::NAV.iter().filter(|n| n.0 != crate::app::Screen::Pizarra) {
+            let r = h.get_all_by_label(name).map(|n| n.rect()).find(|r| r.min.x < 60.0).unwrap_or_else(|| panic!("falta «{name}» en el menú"));
+            assert!(r.bottom() <= hgt && r.height() >= 24.0, "{w}×{hgt}: «{name}» no se ve: {r:?}");
+        }
     }
 }
 

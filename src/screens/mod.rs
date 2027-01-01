@@ -32,6 +32,7 @@ pub mod inicio;
 pub mod jornada;
 pub mod laboratorio;
 pub mod llamadas;
+pub mod llamar;
 pub mod login;
 pub mod marcha;
 pub mod mi_espacio;
@@ -43,6 +44,7 @@ pub mod ortodoncia;
 pub mod pacientes;
 pub mod pagos;
 pub mod papelera;
+pub mod pedir_ayuda;
 pub mod perio;
 pub mod presupuestos;
 pub mod puestos;
@@ -284,6 +286,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         Dialog::NewPatient(p) => pacientes::new_dialog(app, ctx, p),
         Dialog::Budget(id) => presupuestos::edit_dialog(app, ctx, id),
         Dialog::Invoice(id) => facturas::invoice_dialog(app, ctx, id),
+        Dialog::Call(d) => llamar::dialog(app, ctx, d),
         Dialog::Confirm { text, action } => {
             let mut keep = true;
             crate::theme::modal("confirm").show(ctx, |ui| {

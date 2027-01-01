@@ -452,6 +452,10 @@ fn about(app: &mut App, ui: &mut Ui) {
         if ui.button("🌐 Página de VeodarDental").clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(de::WEB));
         }
+        crate::screens::pedir_ayuda::button(app, ui, crate::screens::pedir_ayuda::Topic::Otro);
+        if app.ask.is_some() {
+            app.help.open = false;
+        }
         if ui.button("📋 Copiar los datos de la versión").on_hover_text("Para pegarlos en un correo a soporte. No llevan datos de la clínica ni de pacientes").clicked() {
             ui.ctx().copy_text(version_text(place));
             app.notify("Copiado.");
