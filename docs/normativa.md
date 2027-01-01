@@ -44,7 +44,7 @@ queda marcado como pendiente.
   - remisión (Orden HAC/1177/2024, art. 16.4): tras un problema técnico se reintenta al menos cada hora, el envío lo indica («Incidencia») y el programa avisa de cuántos registros faltan mientras quede alguno;
   - según las preguntas frecuentes de la AEAT, después de esas fechas tener un sistema de facturación no adaptado ya es sancionable;
   - quien opte por VERI*FACTU tras la obligatoriedad lo mantiene al menos hasta el final del año natural del primer envío.
-- **Efecto en el código:** declaración responsable, campo «Incidencia» y aviso permanente de lo que falta por enviar (0.2.3). El envío VERI*FACTU está probado contra una AEAT simulada (E-027). La fecha desde la que se envía es configurable (`VfConfig::since`). La prueba con la AEAT real sigue en B-06.
+- **Efecto en el código:** declaración responsable, campo «Incidencia» y aviso permanente de lo que falta por enviar (0.2.4). El envío VERI*FACTU está probado contra una AEAT simulada (E-027). La fecha desde la que se envía es configurable (`VfConfig::since`). La prueba con la AEAT real sigue en B-06.
 
 ## Historia clínica: acceso y conservación (Ley 41/2002)
 - **Fuente:** Ley 41/2002, de 14 de noviembre, básica reguladora de la autonomía del paciente (BOE-A-2002-22188, https://www.boe.es/buscar/act.php?id=BOE-A-2002-22188), artículos 16 y 17.

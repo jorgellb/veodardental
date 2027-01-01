@@ -1,4 +1,4 @@
-//! Pruebas de pantalla de las mejoras de la 0.2.3: elegir ficheros, ayuda,
+//! Pruebas de pantalla de las mejoras de la 0.2.4: elegir ficheros, ayuda,
 //! menú, logo, buscador, aceptados sin cita, tarjeta de cita y primer arranque.
 
 use crate::app::{App, PatTab, Screen};

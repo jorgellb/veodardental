@@ -4843,7 +4843,9 @@ mod tests {
         };
         let (ka_id, ka) = key(&dir_a, 0.0);
         let (_, kb) = key(&dir_b, 250.0);
-        let (from, to) = (NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), NaiveDate::from_ymd_opt(2026, 12, 31).unwrap());
+        // hasta hoy: el cobro lleva la fecha del reloj, y con el año escrito fallaba al cambiar de año
+        let today = crate::model::today();
+        let (from, to) = (today - chrono::Duration::days(365), today);
         let link = |addr: &str, pin: &str, token: &str| Link { name: addr.into(), address: addr.into(), pin: pin.into(), token: token.into() };
         let sa = group_summary(&link(&addr_a, &pin_a, &ka), from, to).unwrap();
         let sb = group_summary(&link(&addr_b, &pin_b, &kb), from, to).unwrap();

@@ -529,7 +529,7 @@ fn main() -> eframe::Result<()> {
             if recetas_flag {
                 a.docs_mode = 1;
             }
-            // pantallas de la 0.2.3: ayuda, buscador, aceptados sin cita y primera entrada
+            // pantallas de la 0.2.4: ayuda, buscador, aceptados sin cita y primera entrada
             if let Some(n) = arg("--ayuda").and_then(|s| s.parse::<usize>().ok()) {
                 a.help.show(screens::ayuda::Page::ALL[n.min(6)]);
             }

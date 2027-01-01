@@ -298,6 +298,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// Repite mientras los datos sigan bloqueados. Otra prueba que lanza un
+    /// programa a la vez hereda el bloqueo un instante, aunque aquí ya se haya
+    /// soltado.
+    fn when_free<T>(f: impl Fn() -> Result<T, String>) -> Result<T, String> {
+        for _ in 0..300 {
+            match f() {
+                Err(e) if e == IN_USE || e.contains("Ciérrelo (y") => std::thread::sleep(std::time::Duration::from_millis(10)),
+                r => return r,
+            }
+        }
+        f()
+    }
+
     /// `--restablecer-direccion`: con el programa cerrado, Dirección vuelve a
     /// 0000 y lo demás queda igual; con los datos abiertos, no toca nada.
     #[test]
@@ -315,14 +328,14 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), before);
         drop(open);
         // lo que quedó en el diario tras un cierre brusco no se pierde
-        let mut st = LocalStore::new(path.clone(), lock(&path).unwrap(), &mut db).unwrap();
+        let mut st = LocalStore::new(path.clone(), when_free(|| lock(&path)).unwrap(), &mut db).unwrap();
         db.appointments[0].notes = "sin cerrar".into();
         st.save(&mut db).unwrap();
         drop(st);
         // las sesiones abiertas en los puestos no sobreviven al restablecimiento
         let sessions = path.with_file_name("sesiones.json");
         std::fs::write(&sessions, "{}").unwrap();
-        let m = reset_director_at(&path, None, false).unwrap();
+        let m = when_free(|| reset_director_at(&path, None, false)).unwrap();
         assert!(!sessions.exists(), "quedan sesiones de antes");
         assert!(m.contains("0000") && m.contains("Dirección"), "{m}");
         let (mut back, err) = Db::load_from(&path, true);
@@ -334,7 +347,7 @@ mod tests {
         assert!(back.access_log.iter().any(|l| l.event.contains("restablecida")));
         // un nombre que no es de Dirección: se dice y no se toca nada
         let before = std::fs::read(&path).unwrap();
-        assert!(reset_director_at(&path, Some("Recepción"), false).unwrap_err().contains("Hay: «Dirección»"));
+        assert!(when_free(|| reset_director_at(&path, Some("Recepción"), false)).unwrap_err().contains("Hay: «Dirección»"));
         assert_eq!(std::fs::read(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

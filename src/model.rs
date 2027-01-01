@@ -1076,7 +1076,7 @@ pub struct PatientImage {
     #[serde(default)]
     pub demo: bool,
     /// Huella del contenido: con ella se sabe, en cualquier ordenador, cuál es su
-    /// fichero (ver `compartidas`). Vacía en las de antes de la 0.2.3.
+    /// fichero (ver `compartidas`). Vacía en las de antes de la 0.2.4.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sha: String,
 }

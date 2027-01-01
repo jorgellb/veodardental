@@ -4581,3 +4581,71 @@ fn another_server_with_another_key_needs_the_old_one() {
     assert!(!may_trust("VIEJA", "NUEVA", "NUEVA"));
     assert!(!may_trust("", "NUEVA", ""), "sin clave guardada no hay con qué compararla");
 }
+
+/// «Guardar paciente» se ve y funciona en las pantallas corrientes. En la 0.2.2
+/// quedaba por debajo del borde hasta en una de 1920 × 1080, y no se podía dar
+/// de alta a nadie sin reducir la letra.
+#[test]
+fn a_new_patient_can_be_saved_on_any_screen() {
+    for (w, height) in [(1100.0, 680.0), (1280.0, 720.0), (1366.0, 705.0), (1366.0, 768.0), (1440.0, 900.0), (1536.0, 801.0), (1920.0, 1017.0), (1920.0, 1080.0)] {
+        let mut h = laptop();
+        h.set_size(egui::vec2(w, height));
+        let a = h.state_mut();
+        let mut p = crate::screens::pacientes::blank_patient(&a.db, a.today);
+        // con el aviso de posible duplicado, que ocupa una línea más
+        let known = a.db.patients[0].clone();
+        (p.first_name, p.last_name) = (known.first_name, known.last_name);
+        a.dialog = crate::app::Dialog::NewPatient(Box::new(p));
+        let before = a.db.patients.len();
+        steps(&mut h, 6);
+        assert!(h.query_by_label_contains("Posible duplicado").is_some());
+        for s in ["Guardar paciente", "Cancelar"] {
+            let r = h.get_by_label(s).rect();
+            // en la ventana mínima el formulario es algo más ancho que la pantalla:
+            // se admiten 4 píxeles por los lados
+            assert!(r.left() >= -4.0 && r.right() <= w && r.top() >= 0.0 && r.bottom() <= height, "«{s}» a {w} × {height}: {r:?}");
+        }
+        // y se llega al último dato del formulario
+        h.get_by_label("Avisos que quiere recibir").scroll_to_me();
+        steps(&mut h, 8);
+        assert!(h.get_by_label("Avisos que quiere recibir").rect().bottom() < h.get_by_label("Guardar paciente").rect().top(), "a {w} × {height}");
+        h.get_by_label("Guardar paciente").click();
+        steps(&mut h, 3);
+        assert_eq!(h.state().db.patients.len(), before + 1, "a {w} × {height}");
+    }
+}
+
+/// Los botones del presupuesto se ven y funcionan en las pantallas corrientes.
+/// En la 0.2.2, en los portátiles, «Aceptar presupuesto» y «Guardar y cerrar»
+/// quedaban por debajo del borde.
+#[test]
+fn a_budget_can_be_accepted_on_any_screen() {
+    for (w, height) in [(1100.0, 680.0), (1280.0, 720.0), (1366.0, 705.0), (1366.0, 768.0), (1440.0, 900.0), (1536.0, 801.0), (1920.0, 1017.0), (1920.0, 1080.0)] {
+        for accept in [true, false] {
+            let mut h = laptop();
+            h.set_size(egui::vec2(w, height));
+            let a = h.state_mut();
+            // uno pendiente que se pueda aceptar, con muchas líneas y a plazos
+            let id = a.db.budgets.iter().filter(|b| b.state == crate::model::BudgetState::Pendiente && b.tp.alt.is_empty() && !b.lines.is_empty()).map(|b| b.id).find(|id| a.db.accept_problem(*id).is_none()).expect("un presupuesto pendiente");
+            let b = a.db.budgets.iter_mut().find(|b| b.id == id).unwrap();
+            let line = b.lines[0].clone();
+            b.lines.resize(12, line);
+            b.plan = Some(crate::model::FinancePlan { down_payment: 0.0, installments: 6, first_date: a.today, every_months: 1, paid: vec![false; 6], exact: true });
+            a.dialog = crate::app::Dialog::Budget(id);
+            steps(&mut h, 6);
+            for s in ["✔ Aceptar presupuesto", "Guardar y cerrar", "Ver ficha del paciente", "🖨 Imprimir / PDF", "📄 Exportar a texto", "Borrar"] {
+                let r = h.get_by_label(s).rect();
+                assert!(r.left() >= 0.0 && r.right() <= w && r.top() >= 0.0 && r.bottom() <= height, "«{s}» a {w} × {height}: {r:?}");
+            }
+            // y se llega a lo último de la ventana
+            h.get_by_label("Notas y seguimiento").scroll_to_me();
+            steps(&mut h, 8);
+            assert!(h.get_by_label("Notas y seguimiento").rect().bottom() < h.get_by_label("Guardar y cerrar").rect().top(), "a {w} × {height}");
+            h.get_by_label(if accept { "✔ Aceptar presupuesto" } else { "Guardar y cerrar" }).click();
+            steps(&mut h, 3);
+            let state = h.state().db.budgets.iter().find(|b| b.id == id).unwrap().state;
+            assert_eq!(state == crate::model::BudgetState::Aceptado, accept, "a {w} × {height}");
+            assert!(accept || matches!(h.state().dialog, crate::app::Dialog::None), "se cierra a {w} × {height}");
+        }
+    }
+}

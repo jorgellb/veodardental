@@ -317,7 +317,7 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 **Consecuencia:** pruebas en `local::tests`, `shared::tests::a_file_that_cannot_be_read_is_not_replaced` y el ensayo `ui_tests::damaged_data_is_recovered_from_a_backup`, que se ejecuta aparte.
 
 ## D-34 Las imágenes de cada ficha, sin mezclarse con las de otra
-**Contexto.** La 0.2.3 copia a la carpeta del paciente las imágenes que se añaden a mano (antes solo se apuntaba su ruta, y se perdían al sacar el USB). Esa carpeta lleva el número de historia, y lo que hay en ella entra solo en la ficha. Una revisión encontró tres caminos por los que una imagen podía acabar en la ficha de otra persona.
+**Contexto.** La 0.2.4 copia a la carpeta del paciente las imágenes que se añaden a mano (antes solo se apuntaba su ruta, y se perdían al sacar el USB). Esa carpeta lleva el número de historia, y lo que hay en ella entra solo en la ficha. Una revisión encontró tres caminos por los que una imagen podía acabar en la ficha de otra persona.
 
 **Decisión:**
 - La carpeta de un paciente de ejemplo se llama `ejemplo-N`, no `N`: la clínica real empieza por los mismos números.

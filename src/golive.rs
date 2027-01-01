@@ -113,8 +113,9 @@ struct Demo {
 }
 
 /// Cuántos gastos, fichajes, movimientos de banco, tareas y cobros con tarjeta hay.
+/// Las tareas automáticas no cuentan: el programa las crea solo, y cada día las suyas.
 fn own_work(db: &Db) -> [usize; 5] {
-    [db.expenses.len(), db.punches.len(), db.bank_moves.len(), db.tasks.len(), db.card_txs.len()]
+    [db.expenses.len(), db.punches.len(), db.bank_moves.len(), db.tasks.iter().filter(|t| t.auto.is_empty()).count(), db.card_txs.len()]
 }
 
 fn demo() -> &'static Demo {
@@ -725,6 +726,15 @@ mod tests {
         let e = b.expenses[0].clone();
         b.expenses.push(e);
         assert!(only_demo(&b) && !untouched(&b), "con un gasto suyo");
+        for k in 0..7 {
+            // instalado otro día de la semana, con más o menos tareas automáticas
+            let d = today() - chrono::Duration::days(k);
+            let mut c = Db::sample(d);
+            c.generate_tasks(today());
+            assert!(untouched(&c), "instalado el {d}");
+            c.add_task(today(), "Dirección", "", None, "Pedir batas", None);
+            assert!(only_demo(&c) && !untouched(&c), "con una tarea suya, instalado el {d}");
+        }
     }
 
     #[test]

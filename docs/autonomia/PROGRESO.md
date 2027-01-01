@@ -100,7 +100,9 @@ Trabajar siempre con `tools/aislado.sh` y en la rama `autonomia/fases-0-6`. Cada
 | T-CIERRE-02: cierre con el verificador, las órdenes de calidad y ENTREGA.md | E-087 | `8a76451` |
 
 ## Siguiente acción
-**La 0.2.3 está hecha y probada en local (E-096 a E-100), sin publicar.** Antes de publicarla hacen falta el permiso expreso y que Veodar S.L. suscriba la declaración responsable (D-35). Después: rehacer las capturas de la web, porque cambia la interfaz, y su `VD_VERSION`.
+**Publicada la 0.2.3 el 01/01/2027 (E-101):** los botones de «Nuevo paciente» y del presupuesto, siempre a la vista.
+
+**La 0.2.4 está hecha y probada en local (E-096 a E-100), sin publicar.** Ya incluye la 0.2.3. Antes de publicarla hacen falta el permiso expreso y que Veodar S.L. suscriba la declaración responsable (D-35). Después: rehacer las capturas de la web, porque cambia la interfaz, y su `VD_VERSION`.
 
 **Ingeniería disponible completada; validaciones o activaciones externas pendientes.** Las tareas de ingeniería de las fases 0 a 6, las transversales y las de cierre están hechas. El resumen de la entrega está en `ENTREGA.md`.
 

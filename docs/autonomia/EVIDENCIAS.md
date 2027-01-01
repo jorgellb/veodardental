@@ -2513,7 +2513,9 @@ Revisión de seguridad automática de lo subido con la primera etiqueta `v0.2.2`
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
 | `cargo test --workspace --all-targets --locked` | 0 | 672 pasan (670 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas |
 
-## E-096 Mejoras de la 0.2.3
+## E-096 Mejoras de la 0.2.4
+
+Se hicieron con el número 0.2.3. Antes se publicó con ese número una corrección pequeña (E-101), y estas mejoras pasaron a ser la 0.2.4.
 
 Pedido: añadir más mejoras antes de publicar otra versión. **No está publicada:** falta el permiso expreso.
 
@@ -2535,7 +2537,7 @@ Pedido: añadir más mejoras antes de publicar otra versión. **No está publica
   - cerrar el programa a media copia dejaba la imagen fuera de la ficha (`ui_tests_mejoras::closing_waits_for_the_images`);
   - la lista de aceptados sin cita era lenta en una clínica grande (`sin_cita::tests::a_big_clinic_does_not_slow_it_down`).
 - **Sin probar:** nada de esto en Windows ni en macOS, ni las ventanas de elegir fichero del sistema; el envío, solo contra una AEAT simulada (B-06).
-- **Queda así:** un puesto con la 0.2.3 y un servidor con la 0.2.2 no guardan el logo, el menú ni el aviso de versión. Se actualiza antes el servidor.
+- **Queda así:** un puesto con la 0.2.4 y un servidor con la 0.2.2 o la 0.2.3 no guardan el logo, el menú ni el aviso de versión. Se actualiza antes el servidor.
 - **Batería:**
 
 | Orden | Código de salida | Resultado |
@@ -2546,7 +2548,7 @@ Pedido: añadir más mejoras antes de publicar otra versión. **No está publica
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
 
-## E-097 Más mejoras de la 0.2.3: imágenes, papelera, letra y llegada
+## E-097 Más mejoras de la 0.2.4: imágenes, papelera, letra y llegada
 
 Pedido: implementar las cinco mejoras propuestas, en este ordenador. **No está publicada:** falta el permiso expreso.
 
@@ -2580,7 +2582,7 @@ Pedido: implementar las cinco mejoras propuestas, en este ordenador. **No está 
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
 
-## E-098 Seguridad de las mejoras de la 0.2.3
+## E-098 Seguridad de las mejoras de la 0.2.4
 
 Avisos de la revisión automática de seguridad sobre el código de E-097. Cada uno se comprobó en el código antes de corregirlo:
 
@@ -2588,7 +2590,7 @@ Avisos de la revisión automática de seguridad sobre el código de E-097. Cada 
 - **Compartir las imágenes de antes** podía mandar a los demás un fichero cualquiera cuya ruta hubiera escrito otro puesto. Ahora solo van imágenes y documentos de los de la galería, nunca la configuración, los datos ni las copias (`compartidas::tests::only_images_can_be_shared`), y la pantalla enseña antes de qué carpetas salen (`ui_tests_mejoras::before_sharing_old_images_the_folders_are_shown`). Queda un resto: un PDF o una foto en una carpeta que se liste y nadie mire.
 - **Recuperar de la segunda copia** aceptaba ficheros sin cifrar puestos en ella por otra persona. Ahora solo lo cifrado, y una imagen guardada por su huella tiene que ser la suya (`copia_imagenes::tests::what_someone_leaves_in_the_second_copy_is_not_restored`).
 - **El servidor abría la ruta escrita en una ficha**, que podía ser la dirección de otro equipo. Ya no la mira si no la añadió él (`compartidas::tests::neither_a_copy_nor_the_server_give_another_image`). Consecuencia: las imágenes de un NAS no van en la copia del servidor, y la guía lo dice.
-- **Encontrado al comprobarlo, de antes de la 0.2.3:** el servidor aceptaba de cualquier usuario con sesión un cambio en el programa que abre cada aparato, que después se abre en los demás ordenadores. Ahora hace falta el permiso clínico, como en la pantalla (`server::tests::reception_cannot_change_which_program_a_device_opens`).
+- **Encontrado al comprobarlo, de antes de la 0.2.4:** el servidor aceptaba de cualquier usuario con sesión un cambio en el programa que abre cada aparato, que después se abre en los demás ordenadores. Ahora hace falta el permiso clínico, como en la pantalla (`server::tests::reception_cannot_change_which_program_a_device_opens`).
 - Cinco de esas pruebas se pasaron también sin las correcciones, y fallaron las cinco.
 - **Sin probar:** en Windows, con un NAS o con dos ordenadores de verdad.
 - **Batería:**
@@ -2601,7 +2603,7 @@ Avisos de la revisión automática de seguridad sobre el código de E-097. Cada 
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
 
-## E-099 Seguridad de las mejoras de la 0.2.3: segunda vuelta
+## E-099 Seguridad de las mejoras de la 0.2.4: segunda vuelta
 
 Tres avisos de la revisión automática sobre las correcciones de E-098. Los tres eran ciertos:
 
@@ -2637,6 +2639,7 @@ Nada de esto guarda datos nuevos: un puesto con la 0.2.2 sigue entendiendo los d
   - Un mensaje a varios pacientes podía llevar datos de salud y llegar a quien pidió limitar el uso de sus datos (`ui_tests_mejoras::nobody_who_limited_their_data_is_written_to`).
   - El mensaje escrito para un paciente seguía escrito al pasar a otro (`ui_tests_mejoras::a_payment_reminder_is_written_but_not_sent`).
 - Seis de esas pruebas se pasaron también sin las correcciones, y fallaron las seis.
+- **Al juntarla con la 0.2.3 (01/01/2027), otro fallo de estas mejoras, corregido:** según el día de la semana en que se instalara, no se ofrecía empezar de cero, porque se contaban las tareas automáticas. Ahora solo cuentan las escritas a mano (`golive::tests::only_a_clinic_nobody_has_touched_is_untouched`, que falló ese día).
 - **Sin probar:** en Windows ni en macOS.
 - **Batería:**
 
@@ -2644,6 +2647,27 @@ Nada de esto guarda datos nuevos: un puesto con la 0.2.2 sigue entendiendo los d
 |---|---|---|
 | `cargo fmt --all -- --check` | 0 | — |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
-| `cargo test --workspace --all-targets --locked` | 0 | 787 pasan (785 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test --workspace --all-targets --locked` | 0 | 789 pasan (787 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-101 Los botones del paciente y del presupuesto, siempre a la vista
+
+Versión pequeña, sobre la 0.2.2 publicada y sin las mejoras de la rama `autonomia/fases-0-6` (allí están E-096 a E-100, por eso el número).
+
+- **Qué pasaba:** al crear un paciente, la ventana era más alta que la pantalla y no se podía desplazar. «Guardar paciente» quedaba fuera a 1366 × 768, 1440 × 900 y 1920 × 1080. En la 0.2.2 se sale del paso reduciendo con Ctrl y «−».
+- **Ahora:** los datos se desplazan y el título, el aviso de posible duplicado y los botones no se mueven. La prueba da de alta a un paciente en ocho tamaños de pantalla (`ui_tests::a_new_patient_can_be_saved_on_any_screen`), y falló antes de corregirlo.
+- **Datos de ejemplo:** a fin de año ponían una petición de cita en Año Nuevo, que no se puede confirmar, y con ella fallaba una prueba de la 0.2.2 (`booking::tests::the_sample_requests_can_be_confirmed_any_day`). No afecta a los datos de una clínica.
+- **Una prueba que fallaba a veces:** `local::tests::the_director_is_reset_only_with_the_program_closed`, porque los programas que lanzan otras pruebas a la vez heredan un instante el bloqueo de los datos (comprobado: 0 de 1000 sin ellos y 908 de 1000 con ellos). Ahora espera. El programa no cambia.
+- **Presupuesto:** en portátiles, «Aceptar presupuesto» y «Guardar y cerrar» también quedaban fuera (a 1100 × 680, en el píxel 912). Lleva el mismo arreglo. La prueba acepta y cierra un presupuesto de doce líneas a plazos en los ocho tamaños (`ui_tests::a_budget_can_be_accepted_on_any_screen`), y falló antes de corregirlo. Visto también en el programa a 1100 × 680, 1366 × 705 y 1920 × 1017.
+- **Cambio de año:** `server::tests::a_group_of_two_clinics_adds_up_their_summaries` tenía escrito 2026 y falló el 01/01/2027. Ahora mira los últimos 365 días. El programa no cambia. Con el reloj del proceso adelantado 2, 90 y 364 días pasan todas menos `entrada::tests::a_device_folder_is_read_without_waiting_for_files_still_being_written`, que compara con la hora real de los ficheros y no admite ese truco.
+- **Sin probar:** en Windows ni en macOS.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 675 pasan (673 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
