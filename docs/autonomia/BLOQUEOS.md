@@ -6,7 +6,7 @@ preparación técnica se hace aparte (tareas de ingeniería enlazadas en
 qué tareas la componen; el verificador comprueba que estén HECHA.
 
 ## B-01 Exención de IVA en las facturas
-- **Desde la 0.2.4 (D-44):** el programa no hace facturas; la referencia la pone la gestoría en las suyas. Lo de abajo es de antes.
+- **Desde la 0.2.5 (D-44):** el programa no hace facturas; la referencia la pone la gestoría en las suyas. Lo de abajo es de antes.
 - Falta: decisión de la gestoría sobre el artículo citado (20.Uno.3º o 20.Uno.5º de la Ley 37/1992) y fecha de activación.
 - Por qué: es una decisión fiscal; el programa no debe presentar una interpretación propia como aprobación.
 - Parte afectada: solo el texto de exención de las facturas nuevas (T-F0-05).
@@ -52,7 +52,7 @@ qué tareas la componen; el verificador comprueba que estén HECHA.
 - Prueba posterior: lectura con el perfil y simulacro sin errores.
 
 ## B-06 AEAT: entorno de pruebas con el certificado de la clínica
-- **Desde la 0.2.4 (D-44):** ya no hay envío que probar. Falta que un asesor fiscal confirme, antes de publicarla, que un programa que no hace facturas queda fuera del Reglamento y que el envío para su programa (D-45), el listado, los recibos y las liquidaciones no son documentos preparatorios. Lo de abajo es de antes.
+- **Desde la 0.2.5 (D-44):** ya no hay envío que probar. Falta que un asesor fiscal confirme, antes de publicarla, que un programa que no hace facturas queda fuera del Reglamento y que el envío para su programa (D-45), el listado, los recibos y las liquidaciones no son documentos preparatorios. Lo de abajo es de antes.
 - Falta: certificado electrónico de la clínica instalado en un puesto autorizado y permiso para usar el entorno de pruebas de VERI*FACTU.
 - Por qué: la AEAT solo responde con certificado válido; el encargo prohíbe acceder a los certificados de la clínica.
 - Parte afectada: prueba real de envío (T-F3-06X).
@@ -112,7 +112,7 @@ qué tareas la componen; el verificador comprueba que estén HECHA.
 
 
 ## B-12 Facturación foral: homologación y activación
-- **Desde la 0.2.4 (D-44):** no procede, el programa no hace facturas. Lo preparado queda en el historial de git. Lo de abajo es de antes.
+- **Desde la 0.2.5 (D-44):** no procede, el programa no hace facturas. Lo preparado queda en el historial de git. Lo de abajo es de antes.
 - Falta: alta en el entorno de pruebas de la hacienda foral, certificado y, en su caso, homologación del software.
 - Por qué: TicketBAI exige entorno y certificados de cada diputación; la activación solo procede si la clínica tributa allí.
 - Parte afectada: homologación y activación foral (T-F4-08X).

@@ -40,7 +40,7 @@ pub struct Share {
     hashing: Option<Receiver<Hashed>>,
     unreadable: HashSet<String>,
     next_hash: f64,
-    /// Se ha pedido compartir las de antes de la 0.2.4, y cuántas van.
+    /// Se ha pedido compartir las de antes de la 0.2.5, y cuántas van.
     old: Option<usize>,
     sending: Option<Receiver<Sent>>,
     /// Las que ya se sabe que tienen los demás.

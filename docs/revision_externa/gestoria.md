@@ -5,7 +5,7 @@ con fecha y versión, están en `docs/normativa.md`.
 
 ## 1. Las facturas las hace la gestoría (B-06)
 - **Hecho:**
-  - desde la 0.2.4 el programa no hace facturas, ni las rectifica ni las envía;
+  - desde la 0.2.5 el programa no hace facturas, ni las rectifica ni las envía;
   - tampoco el servidor las acepta de un puesto con una versión anterior;
   - sigue con presupuestos, cobros, recibos, caja y liquidaciones a las mutuas. Los recibos dicen que no son una factura.
 - **Dónde:** `src/app.rs` y `src/server.rs`. La decisión es D-44.
@@ -74,7 +74,7 @@ con fecha y versión, están en `docs/normativa.md`.
   - libros unificados («T») para una persona física;
   - libros de IVA («C»), sin las columnas del IRPF, para una sociedad;
   - antes de entregarse se comprueban las validaciones 2, 4, 5, 11, 32, 33 y 37 de la AEAT.
-- **Desde la 0.2.4:** el libro de expedidas solo lleva las facturas de versiones anteriores. Las nuevas las tiene la gestoría.
+- **Desde la 0.2.5:** el libro de expedidas solo lleva las facturas de versiones anteriores. Las nuevas las tiene la gestoría.
 - **Dónde:** `src/libros.rs` y Configuración › Cobros y gestoría (libros registro).
 - **Pruebas:**
   - `libros::tests::the_books_follow_the_official_layout_and_validations`;

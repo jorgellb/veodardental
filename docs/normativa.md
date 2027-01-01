@@ -9,7 +9,7 @@ queda marcado como pendiente.
 - **Consultado:** 13/11/2026. Versión: «Última actualización publicada el 07/10/2026».
 - **Texto del 3.º:** «La asistencia a personas físicas por profesionales médicos o sanitarios, cualquiera que sea la persona destinataria de dichos servicios.»
 - **Texto del 5.º:** «Las prestaciones de servicios realizadas en el ámbito de sus respectivas profesiones por estomatólogos, odontólogos, mecánicos dentistas y protésicos dentales, así como la entrega, reparación y colocación de prótesis dentales y ortopedias maxilares realizadas por los mismos, cualquiera que sea la persona a cuyo cargo se realicen dichas operaciones.»
-- **Efecto en el código:** desde la 0.2.4 el programa no hace facturas (D-44), así que la referencia la pone la gestoría en las suyas. Las de versiones anteriores conservan la leyenda con la que se hicieron (`Invoice::exemption`). Este registro no es una interpretación fiscal.
+- **Efecto en el código:** desde la 0.2.5 el programa no hace facturas (D-44), así que la referencia la pone la gestoría en las suyas. Las de versiones anteriores conservan la leyenda con la que se hicieron (`Invoice::exemption`). Este registro no es una interpretación fiscal.
 
 ## Quién puede recetar
 - **Real Decreto 1718/2010, sobre receta médica y órdenes de dispensación, art. 1.a)**
@@ -121,7 +121,7 @@ queda marcado como pendiente.
   - 4.3.2: identificativo TBAI de 39 caracteres, «TBAI-NIF-DDMMAA-13 primeros caracteres de la firma-CRC»;
   - 4.3.3: QR con nivel de corrección M y de 30 a 40 mm, con la dirección de cada hacienda y los parámetros id, s, nf, i y cr;
   - anexo 3: CRC-8 de polinomio x⁸+x²+x+1, valor inicial 0 y sin reflejar.
-- **Efecto en el código:** se retiró en la 0.2.4 junto con la emisión de facturas (D-44). Lo preparado en T-F4-08 (E-041) está en el historial de git.
+- **Efecto en el código:** se retiró en la 0.2.5 junto con la emisión de facturas (D-44). Lo preparado en T-F4-08 (E-041) está en el historial de git.
 - **Navarra:** sin consultar a esta fecha; pendiente.
 
 ## Receta electrónica privada: organismos

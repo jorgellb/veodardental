@@ -4383,6 +4383,27 @@ fn a_new_patient_can_be_saved_on_any_screen() {
     }
 }
 
+/// Las opciones de las capturas no valen al abrir el programa de verdad: «--user dir»
+/// entraría como Dirección sin contraseña, y otras cambian los datos.
+#[test]
+fn the_options_for_screenshots_do_nothing_in_a_real_clinic() {
+    let mut h = harness();
+    let a = h.state_mut();
+    a.user_id = None;
+    let before = serde_json::to_string(&a.db).unwrap();
+    let args: Vec<String> =
+        ["veodardental", "--user", "dir", "--cita-online", "--huecos", "--horario", "--doble-factor", "entrar", "--fact-tab", "3", "--gestoria-programa", "FactuSol", "--recuperar", "codigo", "--sin-cita"].map(String::from).to_vec();
+    crate::capture_options(a, &args[..3]);
+    assert_eq!(a.user_id, None, "sin contraseña no se entra");
+    crate::capture_options(a, &args);
+    assert_eq!(a.user_id, None);
+    assert!(serde_json::to_string(&a.db).unwrap() == before, "los datos no cambian");
+    // en una captura, sí: son datos de ejemplo
+    a.screenshot = Some(crate::app::Screenshot { path: "x.png".into(), frames: 0, state: Default::default() });
+    crate::capture_options(a, &args[..3]);
+    assert!(a.user_id.is_some());
+}
+
 /// Los botones del presupuesto se ven y funcionan en las pantallas corrientes.
 /// En la 0.2.2, en los portátiles, «Aceptar presupuesto» y «Guardar y cerrar»
 /// quedaban por debajo del borde.

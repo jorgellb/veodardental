@@ -255,7 +255,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
 }
 
 /// Qué mirar si no aparece nadie.
-const NOT_FOUND: &str = "No se ha encontrado. Mire que el ordenador principal esté encendido, con VeodarDental abierto (versión 0.2.4 o posterior), que los dos estén en la misma red y que su cortafuegos deje pasar a VeodarDental. También puede escribir la dirección: se ve en ese ordenador, en Configuración › Trabajo en red.";
+const NOT_FOUND: &str = "No se ha encontrado. Mire que el ordenador principal esté encendido, con VeodarDental abierto (versión 0.2.5 o posterior), que los dos estén en la misma red y que su cortafuegos deje pasar a VeodarDental. También puede escribir la dirección: se ve en ese ordenador, en Configuración › Trabajo en red.";
 
 /// Buscar el ordenador principal en la red de la clínica, para no escribir su
 /// dirección. La clave sí se escribe: es lo que demuestra que es el de la clínica.

@@ -29,7 +29,7 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 - [ ] Instale el programa.
 - [ ] Al entrar por primera vez, «Conectar este ordenador con el principal de la clínica». O más tarde, Configuración › «Trabajo en red» › «🔍 Buscar el ordenador principal».
 - [ ] Cuando lo encuentre, escriba la clave de la clínica y pulse «Conectar este puesto».
-  - Si no aparece: el servidor tiene que estar encendido, con la versión 0.2.4 o posterior y en la misma red, y su cortafuegos tiene que dejar pasar el puerto 8899 (TCP y UDP). Por una VPN o en la nube no se encuentra solo: escriba la dirección.
+  - Si no aparece: el servidor tiene que estar encendido, con la versión 0.2.5 o posterior y en la misma red, y su cortafuegos tiene que dejar pasar el puerto 8899 (TCP y UDP). Por una VPN o en la nube no se encuentra solo: escriba la dirección.
   - Para mirarlo desde una terminal: `veodardental --buscar-servidor`.
 - [ ] El puesto también pide cerrar y volver a abrir el programa.
 - [ ] Si más adelante el servidor cambia de dirección, el puesto lo dirá al abrirse: pulse «🔍 Buscar el servidor en la red». Si no lo encuentra, escríbala en «El servidor tiene otra dirección u otra clave».

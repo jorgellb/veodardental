@@ -147,7 +147,7 @@ parte afectada, preparación terminada y prueba posterior) está en
   - B-04, Novaclinic: una copia de prueba autorizada.
   - B-05, Clinic Cloud y Dentalink: una exportación de ejemplo de cada programa.
 - **Clínica y gestoría:**
-  - B-06, AEAT: desde la 0.2.4 el programa no hace facturas (D-44). Queda la confirmación de un asesor fiscal.
+  - B-06, AEAT: desde la 0.2.5 el programa no hace facturas (D-44). Queda la confirmación de un asesor fiscal.
 - **Gestoría:**
   - B-01, exención de IVA: la pone la gestoría en sus facturas (D-44).
   - B-11, exportación contable: importar en su programa un fichero de prueba con datos ficticios.
@@ -174,7 +174,7 @@ parte afectada, preparación terminada y prueba posterior) está en
 - **Propietario del producto con el Consejo General de Dentistas y el CGCOM:**
   - B-09, receta electrónica privada: presentar el expediente de Configuración › Receta electrónica.
 - **Propietario del producto y clínica con domicilio fiscal foral:**
-  - B-12, facturación foral: no procede desde la 0.2.4, el programa no hace facturas (D-44).
+  - B-12, facturación foral: no procede desde la 0.2.5, el programa no hace facturas (D-44).
 - **Clínica piloto y propietario del producto:**
   - B-08, piloto de un mes: acordarlo, instalar con la lista de instalación y activar los instrumentos de medida.
 

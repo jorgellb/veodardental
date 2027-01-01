@@ -563,7 +563,7 @@ fn capture_options(a: &mut app::App, args: &[String]) {
     if args.iter().any(|x| x == "--recetas") {
         a.docs_mode = 1;
     }
-    // pantallas de la 0.2.4: ayuda, buscador, aceptados sin cita y primera entrada
+    // pantallas de la 0.2.5: ayuda, buscador, aceptados sin cita y primera entrada
     if let Some(n) = arg("--ayuda").and_then(|s| s.parse::<usize>().ok()) {
         a.help.show(screens::ayuda::Page::ALL[n.min(6)]);
     }

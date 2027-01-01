@@ -2513,9 +2513,9 @@ Revisión de seguridad automática de lo subido con la primera etiqueta `v0.2.2`
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
 | `cargo test --workspace --all-targets --locked` | 0 | 672 pasan (670 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas |
 
-## E-096 Mejoras de la 0.2.4
+## E-096 Mejoras de la 0.2.5
 
-Se hicieron con el número 0.2.3. Antes se publicó con ese número una corrección pequeña (E-101), y estas mejoras pasaron a ser la 0.2.4.
+Se hicieron con el número 0.2.3 y después con el 0.2.4. Antes se publicaron con esos números dos correcciones pequeñas (E-101 y E-105), y estas mejoras pasaron a ser la 0.2.5.
 
 Pedido: añadir más mejoras antes de publicar otra versión. **No está publicada:** falta el permiso expreso.
 
@@ -2537,7 +2537,7 @@ Pedido: añadir más mejoras antes de publicar otra versión. **No está publica
   - cerrar el programa a media copia dejaba la imagen fuera de la ficha (`ui_tests_mejoras::closing_waits_for_the_images`);
   - la lista de aceptados sin cita era lenta en una clínica grande (`sin_cita::tests::a_big_clinic_does_not_slow_it_down`).
 - **Sin probar:** nada de esto en Windows ni en macOS, ni las ventanas de elegir fichero del sistema; el envío, solo contra una AEAT simulada (B-06).
-- **Queda así:** un puesto con la 0.2.4 y un servidor con la 0.2.2 o la 0.2.3 no guardan el logo, el menú ni el aviso de versión. Se actualiza antes el servidor.
+- **Queda así:** un puesto con la 0.2.5 y un servidor con la 0.2.2 o la 0.2.3 no guardan el logo, el menú ni el aviso de versión. Se actualiza antes el servidor.
 - **Batería:**
 
 | Orden | Código de salida | Resultado |
@@ -2548,7 +2548,7 @@ Pedido: añadir más mejoras antes de publicar otra versión. **No está publica
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
 
-## E-097 Más mejoras de la 0.2.4: imágenes, papelera, letra y llegada
+## E-097 Más mejoras de la 0.2.5: imágenes, papelera, letra y llegada
 
 Pedido: implementar las cinco mejoras propuestas, en este ordenador. **No está publicada:** falta el permiso expreso.
 
@@ -2582,7 +2582,7 @@ Pedido: implementar las cinco mejoras propuestas, en este ordenador. **No está 
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
 
-## E-098 Seguridad de las mejoras de la 0.2.4
+## E-098 Seguridad de las mejoras de la 0.2.5
 
 Avisos de la revisión automática de seguridad sobre el código de E-097. Cada uno se comprobó en el código antes de corregirlo:
 
@@ -2590,7 +2590,7 @@ Avisos de la revisión automática de seguridad sobre el código de E-097. Cada 
 - **Compartir las imágenes de antes** podía mandar a los demás un fichero cualquiera cuya ruta hubiera escrito otro puesto. Ahora solo van imágenes y documentos de los de la galería, nunca la configuración, los datos ni las copias (`compartidas::tests::only_images_can_be_shared`), y la pantalla enseña antes de qué carpetas salen (`ui_tests_mejoras::before_sharing_old_images_the_folders_are_shown`). Queda un resto: un PDF o una foto en una carpeta que se liste y nadie mire.
 - **Recuperar de la segunda copia** aceptaba ficheros sin cifrar puestos en ella por otra persona. Ahora solo lo cifrado, y una imagen guardada por su huella tiene que ser la suya (`copia_imagenes::tests::what_someone_leaves_in_the_second_copy_is_not_restored`).
 - **El servidor abría la ruta escrita en una ficha**, que podía ser la dirección de otro equipo. Ya no la mira si no la añadió él (`compartidas::tests::neither_a_copy_nor_the_server_give_another_image`). Consecuencia: las imágenes de un NAS no van en la copia del servidor, y la guía lo dice.
-- **Encontrado al comprobarlo, de antes de la 0.2.4:** el servidor aceptaba de cualquier usuario con sesión un cambio en el programa que abre cada aparato, que después se abre en los demás ordenadores. Ahora hace falta el permiso clínico, como en la pantalla (`server::tests::reception_cannot_change_which_program_a_device_opens`).
+- **Encontrado al comprobarlo, de antes de la 0.2.5:** el servidor aceptaba de cualquier usuario con sesión un cambio en el programa que abre cada aparato, que después se abre en los demás ordenadores. Ahora hace falta el permiso clínico, como en la pantalla (`server::tests::reception_cannot_change_which_program_a_device_opens`).
 - Cinco de esas pruebas se pasaron también sin las correcciones, y fallaron las cinco.
 - **Sin probar:** en Windows, con un NAS o con dos ordenadores de verdad.
 - **Batería:**
@@ -2603,7 +2603,7 @@ Avisos de la revisión automática de seguridad sobre el código de E-097. Cada 
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
 
-## E-099 Seguridad de las mejoras de la 0.2.4: segunda vuelta
+## E-099 Seguridad de las mejoras de la 0.2.5: segunda vuelta
 
 Tres avisos de la revisión automática sobre las correcciones de E-098. Los tres eran ciertos:
 
@@ -2674,7 +2674,7 @@ Versión pequeña, sobre la 0.2.2 publicada y sin las mejoras de la rama `autono
 
 ## E-102 A quién llamar, encontrar el servidor solo y pedir ayuda a Veodar
 
-Tres mejoras de la 0.2.4, pedidas el 01/01/2027. Decisiones D-40 a D-42. Los datos no cambian de versión.
+Tres mejoras de la 0.2.5, pedidas el 01/01/2027. Decisiones D-40 a D-42. Los datos no cambian de versión.
 
 - **A quién llamar:** una lista con aceptados sin cita, presupuestos sin respuesta, faltas y revisiones vencidas, lo de más importe primero. Se apunta en qué queda cada llamada, se puede deshacer y se ve lo recuperado en el mes (`llamar::tests`, `ui_tests_mejoras`).
 - **Encontrar el servidor:** el puesto lo busca en la red, sin escribir la dirección, y si cambia de dirección lo sigue por su huella (`encontrar::tests`, `ui_tests_mejoras::a_station_follows_its_server_to_a_new_address_and_no_other`).
@@ -2716,7 +2716,7 @@ Decidido por el usuario el 01/01/2027 (D-44). Los datos no cambian de versión.
 - **El ajuste con la contraseña del certificado de la AEAT** se borra al abrir el programa (`verifactu::tests::the_saved_certificate_password_is_removed`).
 - **Visto en capturas** a 1280 × 720 y 1366 × 768, con datos ficticios: Gestoría, facturas anteriores, ficha e Inicio.
 - **Sin confirmar:** que el listado, los recibos y las liquidaciones no son documentos preparatorios de facturas, y cada cuánto hay que entregarlo. Lo decide un asesor fiscal (B-06).
-- **Sin probar:** en Windows ni en macOS, ni con una red de verdad en la que convivan un puesto con la 0.2.3 y un servidor con la 0.2.4.
+- **Sin probar:** en Windows ni en macOS, ni con una red de verdad en la que convivan un puesto con la 0.2.3 y un servidor con la 0.2.5.
 - **Batería:**
 
 | Orden | Código de salida | Resultado |
@@ -2739,7 +2739,7 @@ Pedido por el usuario el 01/01/2027 (D-45). Los datos no cambian de versión.
 - **Fallos encontrados al repasar el servidor, corregidos con su prueba, que falló antes:**
   - un puesto podía añadir al registro de cambios líneas a nombre de otro o con otra hora, y hacerse pasar por una restauración;
   - una línea que no se entendía se guardaba sin comprobar (`server::tests::what_is_noted_from_the_tax_agency_is_what_was_stored`, `server::tests::what_the_tax_agency_accepted_is_final`).
-- **Las opciones para hacer capturas** solo valen con `--screenshot`, que enseña datos de ejemplo y no guarda nada (`ui_tests_mejoras::the_options_for_screenshots_do_nothing_in_a_real_clinic`, que falló antes).
+- **Las opciones para hacer capturas** solo valen con `--screenshot`, que enseña datos de ejemplo y no guarda nada (E-105, ya publicado en la 0.2.4).
 - **Sin probar:** ningún fichero se ha importado dentro de esos programas. Tampoco en Windows ni en macOS, ni con una red de verdad.
 - **Batería:**
 
@@ -2748,5 +2748,24 @@ Pedido por el usuario el 01/01/2027 (D-45). Los datos no cambian de versión.
 | `cargo fmt --all -- --check` | 0 | — |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
 | `cargo test --workspace --all-targets --locked` | 0 | 836 pasan (834 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-105 Las opciones de las capturas solo valen en las capturas
+
+Versión pequeña, la 0.2.4, sobre la 0.2.3 publicada y sin las mejoras de la rama `autonomia/fases-0-6` (allí están E-102 a E-104, por eso el número).
+
+- **Qué pasaba:** unas opciones de arranque, pensadas para hacer capturas con datos de ejemplo, valían también al abrir el programa de verdad. Con una de ellas se entraba sin contraseña; otras ponían ejemplos en los datos. Estaban desde la 0.1.0.
+- **A quién afecta:** al ordenador que tiene los datos, solo o con carpeta compartida, y a quien ya pueda abrir programas en él. Un puesto en red no tiene los datos hasta que el servidor comprueba la contraseña (`app::login_shell`).
+- **Ahora:** solo valen con `--screenshot`, que enseña datos de ejemplo y no guarda nada. La prueba entraba como Dirección antes de corregirlo (`ui_tests::the_options_for_screenshots_do_nothing_in_a_real_clinic`).
+- **No cambia nada más:** ni el funcionamiento ni los datos.
+- **Sin probar:** en Windows ni en macOS, salvo las pruebas automáticas de GitHub.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 676 pasan (674 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
