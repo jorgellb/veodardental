@@ -246,6 +246,16 @@ fn aeat_answer_ok(current: &Value, after: &Value) -> bool {
         })
 }
 
+/// Líneas del registro de actividad tal como las manda un puesto: si no se
+/// entienden enteras, no se guarda nada.
+fn audit_lines(json: Option<&String>) -> Result<Vec<crate::bank::AuditEntry>, String> {
+    json.map_or(Ok(vec![]), |j| serde_json::from_str(j).map_err(|e| format!("El registro de actividad no se entiende: {e}")))
+}
+
+fn audit_key(e: &crate::bank::AuditEntry) -> (chrono::NaiveDateTime, String, String, String) {
+    (e.when, e.user.clone(), e.action.clone(), e.detail.clone())
+}
+
 /// Cómo queda apuntada en el registro de actividad una respuesta de la AEAT. Esta
 /// línea la pone solo el servidor: la que escriba un puesto no se guarda.
 pub const AEAT_ANSWER: &str = "Respuesta de la AEAT";
@@ -1213,23 +1223,27 @@ impl State {
                 (c.after.is_none() || after.is_some()) && crate::campanas::draft_only(current.as_ref(), after.as_ref())
             });
         }
-        // registro de actividad: las líneas nuevas que trae el puesto
-        let log = |j: Option<&String>| j.and_then(|j| serde_json::from_str::<Vec<crate::bank::AuditEntry>>(j).ok()).unwrap_or_default();
-        let known = if changes.iter().any(|c| matches!(c.field.as_str(), "audit_log" | "invoices" | "vf_records")) { log(self.snap.get("audit_log", None)) } else { vec![] };
-        let written = |changes: &[Change]| changes.iter().find(|c| c.field == "audit_log").map(|c| log(c.after.as_ref())).unwrap_or_default();
-        // restaurar: trae la línea «Restaurar copia», que aquí no estaba. La pone
-        // el puesto, pero no da a Dirección nada que no pueda hacer restaurando un fichero
-        let restoring = admin && written(&changes).iter().any(|e| e.action == crate::app::RESTORED && !known.contains(e));
-        // lo que solo apunta el servidor, no (una copia sí trae las suyas)
-        if !restoring {
-            for c in changes.iter_mut().filter(|c| c.field == "audit_log") {
-                let mut list = log(c.after.as_ref());
-                let all = list.len();
-                list.retain(|e| e.action != AEAT_ANSWER || known.contains(e));
-                if list.len() < all {
-                    c.after = Some(serde_json::to_string(&list).map_err(|e| e.to_string())?);
+        // registro de actividad: de lo que trae el puesto solo cuentan las líneas
+        // nuevas, las que no están aquí ni dice que ya estaban. Llevan el usuario de
+        // la sesión y una hora que no pasa de la del servidor; la respuesta de la
+        // AEAT solo la apunta él. Una copia que restaura Dirección trae las suyas
+        // como son, menos la que dice quién la restaura
+        let mut restoring = false;
+        for c in changes.iter_mut().filter(|c| c.field == "audit_log") {
+            let (known, was, list) = (audit_lines(self.snap.get("audit_log", None))?, audit_lines(c.before.as_ref())?, audit_lines(c.after.as_ref())?);
+            let old: std::collections::HashSet<_> = known.iter().chain(&was).map(audit_key).collect();
+            let mut new: Vec<crate::bank::AuditEntry> = list.into_iter().filter(|e| !old.contains(&audit_key(e))).collect();
+            restoring = admin && new.iter().any(|e| e.action == crate::app::RESTORED);
+            new.retain(|e| restoring || e.action != AEAT_ANSWER);
+            let (now, me) = (crate::model::now(), self.user(user).map(|u| u.name).unwrap_or_default());
+            for e in new.iter_mut() {
+                e.when = e.when.min(now);
+                if !restoring || e.action == crate::app::RESTORED {
+                    e.user = me.clone();
                 }
             }
+            c.before = self.snap.get("audit_log", None).cloned();
+            c.after = Some(serde_json::to_string(&known.into_iter().chain(new).collect::<Vec<_>>()).map_err(|e| e.to_string())?);
         }
         // facturas de versiones anteriores: nadie las añade, cambia ni borra,
         // salvo Dirección al restaurar una copia que las lleva
@@ -1263,7 +1277,7 @@ impl State {
                 c.before = snap.get(&c.field, c.key.as_deref()).cloned();
             }
             // lo que contestó la AEAT queda apuntado con quién lo trajo, según el servidor
-            if !restoring {
+            {
                 use crate::verifactu::AeatStatus;
                 let status = |j: Option<&String>| j.and_then(|j| serde_json::from_str::<Value>(j).ok()).and_then(|v| serde_json::from_value::<AeatStatus>(v["aeat"].clone()).ok()).unwrap_or_default();
                 let mut answers = vec![];
@@ -1280,21 +1294,18 @@ impl State {
                 }
                 if !answers.is_empty() {
                     let place = sync::partial_db(snap, &["stations"])?.stations.iter().find(|s| s.id == self.session_station(user).unwrap_or(station)).map(|s| s.name.clone()).unwrap_or_default();
-                    let entry = crate::bank::AuditEntry { when: crate::model::now(), user: self.user(user).map(|u| u.name).unwrap_or_default(), action: AEAT_ANSWER.into(), detail: format!("{} (puesto {place})", answers.join(", ")) };
+                    let entry = crate::bank::AuditEntry {
+                        when: crate::model::now(),
+                        user: self.user(user).map(|u| u.name).unwrap_or_default(),
+                        action: AEAT_ANSWER.into(),
+                        detail: format!("{} (puesto {place}{})", answers.join(", "), if restoring { ", al restaurar una copia" } else { "" }),
+                    };
                     // junto a lo que traiga el puesto en la misma tanda
-                    let json = |list: &[crate::bank::AuditEntry]| serde_json::to_string(list).map_err(|e| e.to_string());
-                    match changes.iter_mut().find(|c| c.field == "audit_log") {
-                        Some(c) => {
-                            let mut list = log(c.after.as_ref());
-                            list.push(entry);
-                            c.after = Some(json(&list)?);
-                        }
-                        None => {
-                            let mut list = known.clone();
-                            list.push(entry);
-                            changes.push(Change { field: "audit_log".into(), key: None, before: snap.get("audit_log", None).cloned(), after: Some(json(&list)?) });
-                        }
-                    }
+                    let current = snap.get("audit_log", None);
+                    let mut list = audit_lines(changes.iter().find(|c| c.field == "audit_log").map_or(current, |c| c.after.as_ref()))?;
+                    list.push(entry);
+                    changes.retain(|c| c.field != "audit_log");
+                    changes.push(Change { field: "audit_log".into(), key: None, before: current.cloned(), after: Some(serde_json::to_string(&list).map_err(|e| e.to_string())?) });
                 }
             }
         }
@@ -1414,6 +1425,25 @@ impl State {
                     c.after = Some(sync::canonical("patients", &v.to_string())?);
                 }
             }
+        }
+        // lo ya enviado a la gestoría lo apunta el servidor (`ChainOp::ToAdvisor`): un
+        // puesto no quita ni cambia la marca, ni la pone (salvo una copia de Dirección)
+        // ni lo borra otro perfil: la gestoría puede haber hecho ya la factura
+        let mark = |k: Option<&str>| k.and_then(|k| self.snap.get("entries", Some(k))).and_then(|j| serde_json::from_str::<Value>(j).ok()).map(|v| v["advisor"].clone()).unwrap_or(Value::Null);
+        changes.retain(|c| admin || c.field != "entries" || c.after.is_some() || mark(c.key.as_deref()).is_null());
+        for c in changes.iter_mut().filter(|c| c.field == "entries") {
+            let Some(mut v) = c.after.as_deref().and_then(|a| serde_json::from_str::<Value>(a).ok()) else { continue };
+            let current = mark(c.key.as_deref());
+            if v["advisor"] == current || (current.is_null() && restoring) {
+                continue;
+            }
+            match (v.as_object_mut(), current.is_null()) {
+                (Some(o), true) => {
+                    o.remove("advisor");
+                }
+                _ => v["advisor"] = current,
+            }
+            c.after = Some(sync::canonical("entries", &v.to_string())?);
         }
         // lo firmado (documentos, cuestionarios), las recetas emitidas y las
         // notas de evolución confirmadas no se cambian ni se borran ni pasan a
@@ -2088,6 +2118,10 @@ impl State {
         if view.centers().is_some() {
             if !center.is_some_and(|c| view.center_ok(c)) {
                 return error(403, "Este usuario no trabaja en ese centro.");
+            }
+            // el envío es de toda la clínica
+            if matches!(op, ChainOp::ToAdvisor { .. } | ChainOp::AdvisorTold { .. }) {
+                return error(403, "El envío a la gestoría es de toda la clínica: lo hace quien ve todos los centros.");
             }
             if let Some((list, id)) = op.center_record()
                 && self.snap.get(list, Some(&id.to_string())).is_some_and(|j| view.other_center(list, j))
@@ -4540,6 +4574,23 @@ mod tests {
         });
         assert_eq!(full.vf_records.len(), 2);
         assert!(full.verify_chain().is_ok());
+        // quién restaura lo dice el servidor, y no vale decir que la línea ya estaba
+        let boss = full.users.iter().find(|u| u.id == 1).unwrap().name.clone();
+        assert!(full.audit_log.iter().filter(|e| e.action == crate::app::RESTORED).all(|e| e.user == boss));
+        {
+            let d = crate::sync::on_disk(&path);
+            let r = signed_in(&addr, "CLAVE_AEAT", "Puesto", 1, "0000");
+            let extra = crate::facturas_antiguas::sample(today).invoices[0].clone();
+            let extra = crate::model::Invoice { id: 9_999_001, ..extra };
+            let mut list = d.audit_log.to_vec();
+            list.push(crate::bank::AuditEntry { when: crate::model::now(), user: "X".into(), action: crate::app::RESTORED.into(), detail: "oculta".into() });
+            let list = serde_json::to_string(&list).unwrap();
+            let changes =
+                [Change { field: "audit_log".into(), key: None, before: Some(list.clone()), after: Some(list) }, Change { field: "invoices".into(), key: Some(extra.id.to_string()), before: None, after: Some(serde_json::to_string(&extra).unwrap()) }];
+            let _ = r.post(&format!("/cambios?base={}", r.pull(0).unwrap().rev), &json!({ "cambios": changes }).to_string());
+            let d = crate::sync::on_disk(&path);
+            assert!(!d.invoices.iter().any(|i| i.id == extra.id) && !d.audit_log.iter().any(|e| e.detail == "oculta"));
+        }
         // y una de antes de enviarlas no las borra (tampoco la que está entre dos que
         // constan: rompería la cadena), ni las cambia, ni las deja pendientes
         let before = crate::sync::on_disk(&path);
@@ -4618,7 +4669,118 @@ mod tests {
         assert_eq!(noted(&d).len(), 3, "{:?}", noted(&d));
         assert!(!noted(&d).iter().any(|x| x.contains("inventada")));
         assert_eq!(noted(&a), noted(&d), "el puesto ve lo mismo");
+        // una línea escrita a mano: con la clave repetida no se guarda nada; la hora
+        // no pasa de la del servidor y el usuario es el de la sesión
+        let line = |action: &str| json!({ "when": "2090-01-01T00:00:00", "user": "Otra persona", "action": action, "detail": "a mano" });
+        let log = |before: Vec<Value>, new: String| {
+            let have = serde_json::to_string(&*crate::sync::on_disk(&path).audit_log).unwrap();
+            let add = |extra: &str| format!("{},{extra}]", have.trim_end_matches(']'));
+            let before = before.iter().fold(None, |_, v| Some(add(&v.to_string()))).unwrap_or_else(|| have.clone());
+            let change = Change { field: "audit_log".into(), key: None, before: Some(before), after: Some(add(&new)) };
+            let rev = r.pull(0).unwrap().rev;
+            let out = r.post(&format!("/cambios?base={rev}"), &json!({ "cambios": [change] }).to_string());
+            (out.is_ok(), crate::sync::on_disk(&path))
+        };
+        let twice = line("Nota").to_string().replacen('{', &format!("{{\"action\":\"Nota\",\"x\":1,\"action\":\"{AEAT_ANSWER}\","), 1);
+        let (ok, d) = log(vec![], twice);
+        assert!(!ok && noted(&d).len() == 3);
+        let (ok, d) = log(vec![], line("Nota a mano").to_string());
+        let e = d.audit_log.iter().find(|e| e.action == "Nota a mano").unwrap();
+        assert!(ok && e.when <= crate::model::now());
+        assert_eq!(e.user, d.users.iter().find(|u| u.id == 2).unwrap().name);
+        // la que dice que ya estaba no se guarda, y por eso tampoco cuenta
+        let (_, d) = log(vec![line("Ya estaba")], line("Ya estaba").to_string());
+        assert!(!d.audit_log.iter().any(|e| e.action == "Ya estaba"));
         r.stop().unwrap();
+        h.join().unwrap();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// El envío a la gestoría lo hace el servidor: dos puestos no mandan lo mismo, ni
+    /// un puesto quita la marca o se inventa una, tampoco uno con la 0.2.3, que no la conoce.
+    #[test]
+    fn what_goes_to_the_accountant_is_marked_once_by_the_server() {
+        let day = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
+        let mut initial = Db::sample(day);
+        initial.entries.clear();
+        for (pid, center) in [(101, 1), (102, 2)] {
+            let id = initial.add_entry(pid, "0101", vec![], vec![], crate::model::TxState::Realizado, 1, day);
+            let e = initial.entries.iter_mut().find(|e| e.id == id).unwrap();
+            (e.price, e.center_id) = (50.0, center);
+        }
+        let (addr, path, h) = start_with("CLAVE_GESTORIA", initial);
+        let op = ChainOp::ToAdvisor { month: crate::gestoria::Month::of(day) }.json();
+        let login = |user: u32| {
+            let r = signed_in(&addr, "CLAVE_GESTORIA", &format!("Puesto {user}"), user, "0000");
+            let (mut d, s) = r.load().unwrap();
+            d.station = r.station;
+            (r, d, s)
+        };
+        let (rb, mut b, mut sb) = login(1);
+        let (ra, mut a, mut sa) = login(2);
+        // un higienista no lo hace
+        let (rh, mut dh, mut sh) = login(4);
+        assert!(rh.chain_op(&mut dh, &mut sh, &op).unwrap_err().contains("no puede"));
+        assert_eq!(ra.chain_op(&mut a, &mut sa, &op), Ok(1));
+        assert!(a.entries.iter().all(|e| e.advisor.as_ref().is_some_and(|s| s.batch == 1)));
+        assert!(rb.chain_op(&mut b, &mut sb, &op).unwrap_err().contains("No queda nada"));
+        assert_eq!(b.entries.iter().filter(|e| e.advisor.is_some()).count(), 2, "y el otro puesto lo ve");
+        let disk = crate::sync::on_disk(&path);
+        assert_eq!((disk.config.advisor.last_note, disk.config.advisor.last_batch), (2, 1));
+        assert_eq!(disk.audit_log.last().unwrap().user, disk.users.iter().find(|u| u.id == 2).unwrap().name);
+        // ni Recepción ni Dirección cambian la marca desde un puesto
+        for (r, d, s) in [(&ra, &mut a, &mut sa), (&rb, &mut b, &mut sb)] {
+            d.entries[0].advisor = None;
+            d.entries[1].advisor.as_mut().unwrap().batch = 9;
+            d.entries[1].notes = "cambiado".into();
+            r.push(d, s).unwrap();
+            let now = crate::sync::on_disk(&path);
+            assert_eq!(now.entries.iter().map(|e| e.advisor.clone()).collect::<Vec<_>>(), disk.entries.iter().map(|e| e.advisor.clone()).collect::<Vec<_>>());
+        }
+        let new = a.add_entry(101, "0101", vec![], vec![], crate::model::TxState::Realizado, 1, day);
+        a.entries.iter_mut().find(|e| e.id == new).unwrap().advisor = disk.entries[0].advisor.clone();
+        ra.push(&mut a, &mut sa).unwrap();
+        assert!(crate::sync::on_disk(&path).entries.iter().find(|e| e.id == new).unwrap().advisor.is_none());
+        // la 0.2.3 manda el tratamiento sin la marca
+        let id = disk.entries[0].id.to_string();
+        let mut old = serde_json::to_value(&crate::sync::on_disk(&path).entries[0]).unwrap();
+        old.as_object_mut().unwrap().remove("advisor");
+        let mut after = old.clone();
+        after["price"] = json!(70.0);
+        let change = Change { field: "entries".into(), key: Some(id), before: Some(old.to_string()), after: Some(after.to_string()) };
+        rb.post(&format!("/cambios?base={}", rb.pull(0).unwrap().rev), &json!({ "cambios": [change] }).to_string()).unwrap();
+        let e = crate::sync::on_disk(&path).entries[0].clone();
+        assert_eq!((e.price, e.advisor), (70.0, disk.entries[0].advisor.clone()));
+        // ni la borra otro perfil desde un programa que no lo impide
+        let current = ra.pull(0).unwrap();
+        let now = crate::sync::on_disk(&path).entries[1].clone();
+        let sent = now.id;
+        let gone = Change { field: "entries".into(), key: Some(sent.to_string()), before: Some(crate::sync::canonical("entries", &serde_json::to_string(&now).unwrap()).unwrap()), after: None };
+        ra.post(&format!("/cambios?base={}", current.rev), &json!({ "cambios": [gone] }).to_string()).unwrap();
+        assert!(crate::sync::on_disk(&path).entries.iter().any(|e| e.id == sent), "lo enviado no se borra");
+        // el cambio de importe se avisa, también por el servidor
+        let news = ra.pull(a.rev).unwrap();
+        ra.receive(&mut a, &mut sa, news).unwrap();
+        let c = crate::albaranes::changed(&a);
+        assert_eq!(c.len(), 1);
+        ra.chain_op(&mut a, &mut sa, &ChainOp::AdvisorTold { entry: c[0].entry }.json()).unwrap();
+        assert!(crate::albaranes::changed(&crate::sync::on_disk(&path)).is_empty());
+        // los códigos de la gestoría los cambia Dirección
+        a.config.advisor.article = "X".into();
+        ra.push(&mut a, &mut sa).unwrap();
+        assert_eq!(crate::sync::on_disk(&path).config.advisor.article, "");
+        // quien solo ve un centro no lo hace: marcaría lo que no ve
+        let news = rb.pull(b.rev).unwrap();
+        rb.receive(&mut b, &mut sb, news).unwrap();
+        b.users.iter_mut().find(|u| u.id == 2).unwrap().centers = vec![1];
+        b.config.advisor.article = "0001".into();
+        rb.push(&mut b, &mut sb).unwrap();
+        assert_eq!(crate::sync::on_disk(&path).config.advisor.article, "0001");
+        let (ra, mut a, mut sa) = login(2);
+        let mut v = op.clone();
+        v["centro"] = json!(1);
+        assert!(ra.chain_op(&mut a, &mut sa, &v).unwrap_err().contains("toda la clínica"));
+        rb.stop().unwrap();
         h.join().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

@@ -10,7 +10,8 @@ Qué hacer cuando hay que volver a una copia de los datos o a la versión anteri
    - o, sin ella, por ejemplo en otro ordenador, use la clave de recuperación: elija el fichero y pulse «Abrir con la clave».
 4. El programa enseña qué lleva la copia y qué hay ahora. Al pulsar «Restaurar» guarda antes una copia de los datos actuales, como «antes de restaurar».
 5. Vuelva a entrar con su usuario. En red, los puestos recogen los datos al volver a entrar.
-6. Queda apuntado en el «Registro de cambios» y en las «Medidas del piloto».
+6. Lo que ya se envió a la gestoría sigue como enviado. Si algo de lo enviado no está en la copia, el programa dice cuánto es: avise a la gestoría, porque al apuntarlo otra vez saldrá en otro envío.
+7. Queda apuntado en el «Registro de cambios» y en las «Medidas del piloto».
 
 ## Si el programa dice que no puede abrir los datos
 Entonces enseña datos de ejemplo y no guarda nada, para no escribir encima de los de la clínica. No siga trabajando así.

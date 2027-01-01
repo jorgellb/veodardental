@@ -42,11 +42,13 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
   - «✉ Recordar el pago» deja escrito un mensaje con lo que debe. No se envía hasta que lo revise y pulse «Enviar».
 - **Cerrar la caja:** en «Caja», cuente el dinero, escríbalo y pulse «Cerrar caja con este arqueo». La diferencia sale en verde o en rojo; si no cuadra, el programa pregunta antes de cerrarla.
 - **Facturas:** las hace la gestoría, no el programa. El recibo del cobro no es una factura. Si un paciente la pide, avise a la gestoría.
-  1. En «Gestoría», «Listado del mes», elija el mes. Sirve también el que está en curso.
+  1. En «Gestoría», «Enviar a la gestoría», elija el mes. Sirve también el que está en curso.
   2. Si falta algún NIF, lo dice: pulse en el nombre y complételo en su ficha.
-  3. «⬇ Guardar en Excel» y mándelo a la gestoría por un medio seguro: lleva datos de los pacientes. Sin marcar «Con el nombre de cada tratamiento», pone «Servicios de odontología».
+  3. «⬇ Preparar el envío» y «📂 Abrir la carpeta». Mande a la gestoría la carpeta entera por un medio seguro: lleva datos de los pacientes y, en «LEEME.txt», cómo importarlo. Sin marcar «Con el nombre de cada tratamiento», pone «Servicios de odontología».
 
-  Si el mes cambia después de guardarlo, la pantalla lo avisa.
+  Cada tratamiento sale una sola vez: lo que se apunte después va en otro envío. Si se pierde el fichero, «Sacarlo otra vez». Si algo cambia después de enviarlo, la pantalla lo dice: avise a la gestoría y pulse «Ya lo he avisado».
+
+  Para ver el mes entero, con los cobros y las mutuas: «Listado del mes» y «⬇ Guardar en Excel».
 - **Recordatorios y mensajes** («Comunicaciones»):
   - Los recordatorios se preparan solos el día laborable anterior a la cita.
   - Si la cita se mueve o se anula, el recordatorio que esperaba se descarta y se prepara otro con la fecha nueva.
@@ -58,7 +60,7 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
 
 ## Profesionales
 - **Ficha del paciente:** alertas y alergias arriba; historia, odontograma, periodontograma, presupuestos, recetas, imágenes y documentos en sus pestañas.
-- **Lo hecho y lo pendiente:** se marca en el odontograma o en la historia. Lo que viene de otro programa (migración) se ve como historia: ni sale en el listado de la gestoría ni se liquida otra vez.
+- **Lo hecho y lo pendiente:** se marca en el odontograma o en la historia. Lo que viene de otro programa (migración) se ve como historia: ni se envía a la gestoría ni se liquida otra vez.
 - **Imágenes:** en la pestaña «Imágenes» de la ficha, arrástrelas desde una carpeta o búsquelas con «📂 Elegir…». Se copian a la carpeta del paciente, así que después puede retirar el USB. Con varios ordenadores, se ven en todos al poco rato, según los permisos de cada uno. Si una no aparece, el programa dice por qué.
 - **Consentimientos y cuestionarios:** se firman en el puesto o por enlace, y lo firmado no se puede cambiar.
 

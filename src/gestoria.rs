@@ -28,7 +28,7 @@ pub const STEP: &str = "gestoria";
 pub const AEAT_DONE: &str = "aeat_hablado";
 
 /// Lo que se pone en vez del nombre del tratamiento si la clínica no lo quiere dar.
-const GENERIC: &str = "Servicios de odontología";
+pub(crate) const GENERIC: &str = "Servicios de odontología";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Month {
@@ -297,7 +297,7 @@ const NOTES: [&str; 6] = [
 ];
 
 /// Una casilla: texto, texto en negrita, fecha, número o importe (en negrita, el total).
-enum V {
+pub(crate) enum V {
     T(String),
     B(String),
     D(NaiveDate),
@@ -320,9 +320,9 @@ fn total(at: usize, v: Cents) -> Vec<V> {
 }
 
 /// Estilos de la hoja: 0 normal, 1 fecha, 2 importe, 3 negrita, 4 importe en negrita.
-const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/></cellXfs></styleSheet>"#;
+pub(crate) const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/></cellXfs></styleSheet>"#;
 
-fn sheet(widths: &[u32], rows: &[Vec<V>]) -> String {
+pub(crate) fn sheet(widths: &[u32], rows: &[Vec<V>]) -> String {
     let mut x = String::from(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><cols>"#);
     for (i, w) in widths.iter().enumerate() {
         x += &format!(r#"<col min="{0}" max="{0}" width="{w}" customWidth="1"/>"#, i + 1);

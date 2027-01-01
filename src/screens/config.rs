@@ -512,11 +512,11 @@ fn billing_tab(app: &mut App, ui: &mut Ui) {
         ui.set_width(ui.available_width());
         section(ui, "Facturas a los pacientes");
         ui.horizontal(|ui| {
-            ui.label("Las hace su gestoría, con el listado de tratamientos y cobros de cada mes.");
+            ui.label("Las hace su gestoría. Cada mes se le prepara un fichero para su programa de facturación.");
             right_aligned(ui, |ui| {
-                if ui.button("Ver el listado del mes ›").clicked() {
+                if ui.button("Enviar a la gestoría ›").clicked() {
                     app.screen = crate::app::Screen::Gestoria;
-                    app.lists.fact_tab = 0;
+                    app.lists.fact_tab = 3;
                 }
             });
         });
@@ -846,7 +846,7 @@ fn integrations(app: &mut App, ui: &mut Ui) {
         ("Receta electrónica", "Certificado del dentista, colegiado y conexión con el repositorio de recetas", Screen::Config, "Configuración"),
         ("Trabajo en red", "Varios puestos de la clínica conectados al ordenador principal, que se busca solo en la red", Screen::Config, "Configuración"),
         ("Importar desde otros programas", "GESDEN, Novaclinic u otro programa con SQL Server, y Excel o CSV", Screen::Config, "Configuración"),
-        ("Gestoría", "Listado de tratamientos y cobros de cada mes, en Excel, para que ella haga las facturas", Screen::Gestoria, "Gestoría"),
+        ("Gestoría", "Los tratamientos de cada mes en un fichero para su programa (FactuSol, Sage 50, Holded…), para que ella haga las facturas", Screen::Gestoria, "Gestoría"),
         ("Remesas SEPA", "Cuotas domiciliadas y fichero para el banco", Screen::Cobros, "Cobros"),
         ("Bancos", "Extractos Norma 43 o Excel y conciliación automática", Screen::Bancos, "Bancos"),
         ("Laboratorio protésico", "Seguimiento de trabajos, pruebas y avisos en la agenda", Screen::Laboratorio, "Laboratorio"),
@@ -912,7 +912,7 @@ fn integrations(app: &mut App, ui: &mut Ui) {
             (crate::app::Screen::Config, Some(t)) => open(app, t),
             (crate::app::Screen::Gestoria, _) => {
                 app.screen = s;
-                app.lists.fact_tab = 0;
+                app.lists.fact_tab = 3;
             }
             _ => app.screen = s,
         }

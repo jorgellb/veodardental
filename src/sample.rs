@@ -200,6 +200,7 @@ impl Db {
                 backup_extra: String::new(),
                 board_initials: true,
                 vat_exemption: Default::default(),
+                advisor: Default::default(),
                 mig_profiles: vec![],
                 logo: String::new(),
                 hidden_screens: vec![],

@@ -41,7 +41,9 @@ queda marcado como pendiente.
   - en cambio, los documentos preparatorios de facturas (proformas, prefacturas, albaranes) tienen que quedar vinculados al sistema que las emite;
   - **clínicas:** el mismo plazo para todas, que la Agencia Tributaria sitúa antes del 6 de octubre de 2028.
 - **Efecto en el código (D-44):** el programa deja de hacer facturas. Da un listado por fechas de lo hecho y lo cobrado (`src/gestoria.rs`), sin numerar, sin totales por paciente y sin aspecto de factura, y lo dice dentro. Las facturas de versiones anteriores se conservan y se pueden consultar; el servidor no acepta nuevas ni cambios.
-- **Sin confirmar:** si el listado, los recibos o las liquidaciones a las mutuas pueden considerarse documentos preparatorios. No se ha encontrado una respuesta oficial para este caso: lo decide un asesor fiscal (B-06).
+- **Envío a la gestoría (D-45):** los tratamientos salen como albaranes sin número de factura, en el formato del programa con el que ella las hace (`src/albaranes.rs`). Cada uno sale una vez y queda guardado con su envío, su número, su importe y su fecha, y apuntado en el registro de cambios.
+  - Agencia Tributaria, preguntas frecuentes, conceptos y definiciones (10/12/2026): el sistema de facturación puede «importar […] los datos necesarios para expedir las facturas, cuando estos han sido capturados en otros sistemas» (https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/cuestiones-generales-conceptos-definiciones.html).
+- **Sin confirmar:** si el envío, el listado, los recibos o las liquidaciones a las mutuas pueden considerarse documentos preparatorios. No se ha encontrado una respuesta oficial para este caso: lo decide un asesor fiscal (B-06).
 
 ## Plazo para hacer la factura (Real Decreto 1619/2012)
 - **Fuente:** texto consolidado, https://www.boe.es/buscar/act.php?id=BOE-A-2012-14696, «Última actualización publicada el 31/03/2026». Consultado el 01/01/2027.

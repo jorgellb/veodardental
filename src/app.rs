@@ -985,7 +985,9 @@ impl App {
 
     /// Pone los datos de una copia de seguridad en lugar de los actuales. Si no
     /// se habían podido abrir, los ficheros que hay se apartan sin borrarlos.
-    pub fn restore(&mut self, mut db: Db, from: &str) -> Result<(), String> {
+    /// Devuelve cuántos tratamientos ya enviados a la gestoría no están en la copia.
+    pub fn restore(&mut self, mut db: Db, from: &str) -> Result<usize, String> {
+        let mut lost = 0;
         if self.unopened() {
             if crate::shared::shared() {
                 return Err("Los datos de la carpeta compartida no están abiertos: compruebe que se llega a ella y vuelva a abrir el programa.".into());
@@ -1002,6 +1004,7 @@ impl App {
         } else {
             crate::tools::create_backup(&self.db, "antes de restaurar").map_err(|e| format!("no se pudo guardar antes la copia de seguridad ({e})"))?;
             db.next_id = db.next_id.max(self.db.next_id);
+            lost = crate::albaranes::keep_sent(&self.db, &mut db);
             self.db = db;
         }
         // un número que usa algo de la papelera no se vuelve a dar: al recuperarlo
@@ -1013,7 +1016,12 @@ impl App {
         self.changed();
         self.patient = self.db.patients.first().map(|p| p.id);
         self.user_id = None; // volver a identificarse con los usuarios de la copia
-        Ok(())
+        Ok(lost)
+    }
+
+    /// ¿Este usuario trabaja solo en algunos de los centros de la clínica?
+    pub fn sees_some_centers(&self) -> bool {
+        self.db.multi_center() && self.user_id.and_then(|u| self.db.user(u)).is_some_and(|u| !u.centers.is_empty())
     }
 
     /// Una operación que no puede hacerse dos veces (ver [`ChainOp`]): en red la
@@ -1706,6 +1714,15 @@ pub enum ChainOp {
         fin: u32,
         bank_move: u32,
     },
+    /// Da por enviado a la gestoría lo que falta de un mes (ver `albaranes`).
+    /// Devuelve el número del envío.
+    ToAdvisor {
+        month: crate::gestoria::Month,
+    },
+    /// La gestoría ya sabe que un tratamiento enviado ha cambiado.
+    AdvisorTold {
+        entry: u32,
+    },
 }
 
 impl ChainOp {
@@ -1760,6 +1777,8 @@ impl ChainOp {
                 Ok(*claim)
             }
             ChainOp::ClaimCancel { claim, reason } => db.cancel_claim(*claim, reason, crate::model::today()).map(|_| *claim),
+            ChainOp::ToAdvisor { month } => crate::albaranes::assign(db, *month, crate::model::today()),
+            ChainOp::AdvisorTold { entry } => crate::albaranes::told(db, *entry).map(|_| *entry),
             ChainOp::ProposeOrders => Ok(db.propose_orders().first().copied().unwrap_or(0)),
             ChainOp::SubmitOrder { order } => db.order_submit(*order, crate::model::now()).map(|_| *order),
             ChainOp::ApproveOrder { order } => db.order_approve(*order, crate::model::now()).map(|_| *order),
@@ -1813,6 +1832,8 @@ impl ChainOp {
             ChainOp::ClaimAnswer { claim, rejected, raw } => json!({ "accion": "liquidacion_respuesta", "liquidacion": claim, "rechazos": rejected, "texto": raw }),
             ChainOp::ClaimPaid { claim, amount } => json!({ "accion": "liquidacion_cobrada", "liquidacion": claim, "importe": amount }),
             ChainOp::ClaimCancel { claim, reason } => json!({ "accion": "liquidacion_anulada", "liquidacion": claim, "motivo": reason }),
+            ChainOp::ToAdvisor { month } => json!({ "accion": "envio_gestoria", "mes": month.first() }),
+            ChainOp::AdvisorTold { entry } => json!({ "accion": "gestoria_avisada", "tratamiento": entry }),
             ChainOp::ProposeOrders => json!({ "accion": "pedidos_proponer" }),
             ChainOp::SubmitOrder { order } => json!({ "accion": "pedido_confirmar", "pedido": order }),
             ChainOp::ApproveOrder { order } => json!({ "accion": "pedido_aprobar", "pedido": order }),
@@ -1841,6 +1862,8 @@ impl ChainOp {
             "remesa_cobrada" => ChainOp::Collected { remittance: num("remesa")? },
             "recibo_devuelto" => ChainOp::Returned { remittance: num("remesa")?, item: num("recibo")? as usize, reason: text("motivo") },
             "liquidacion" => ChainOp::Claim { tariff: num("tarifa")?, from: date("desde")?, to: date("hasta")?, date: date("fecha")? },
+            "envio_gestoria" => ChainOp::ToAdvisor { month: crate::gestoria::Month::of(date("mes")?) },
+            "gestoria_avisada" => ChainOp::AdvisorTold { entry: num("tratamiento")? },
             "conciliar" => ChainOp::Reconcile,
             "importar_extracto" => ChainOp::ImportBank { account: num("cuenta")?, moves: bank_moves_json(&v["movimientos"])? },
             "conciliar_movimiento" => ChainOp::MatchBank { bank_move: num("movimiento")?, with: bank_match_json(&v["con"])? },
@@ -1942,6 +1965,7 @@ impl ChainOp {
         const MESSAGES: &[&str] = &["messages"];
         // lo que mira al pasar los mensajes a la cola y lo que lleva el texto
         const CAMPAIGNS: &[&str] = &["campaigns", "patients", "appointments", "messages", "collaborators", "config", "next_id"];
+        const ADVISOR: &[&str] = &["entries", "patients", "config", "audit_log", "next_id"];
         // autorizaciones: los actos, la compañía y lo que ya está pedido o liquidado
         const AUTH: &[&str] = &["auth_requests", "entries", "patients", "tariffs", "claims", "auths", "config", "audit_log", "next_id"];
         // pedidos: el almacén, los proveedores y el gasto
@@ -1997,6 +2021,7 @@ impl ChainOp {
         match self {
             ChainOp::Remit { .. } | ChainOp::Collected { .. } | ChainOp::Returned { .. } => (Some(Economia), REMIT),
             ChainOp::Claim { .. } => (Some(Facturacion), CLAIM),
+            ChainOp::ToAdvisor { .. } | ChainOp::AdvisorTold { .. } => (Some(Facturacion), ADVISOR),
             ChainOp::Reconcile | ChainOp::ImportBank { .. } | ChainOp::MatchBank { .. } | ChainOp::UnmatchBank { .. } | ChainOp::BankExpense { .. } => (Some(Gastos), BANK),
             ChainOp::Confirm { .. } | ChainOp::Reject { .. } => (None, BOOKING),
             // como generar los mensajes del día: cualquier usuario

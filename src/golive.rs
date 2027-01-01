@@ -569,7 +569,7 @@ pub fn checks(db: &Db, f: &Facts) -> Vec<Check> {
             Some(t) => (Listo, format!("Hablado el {}{}.", fmt_date(t.when), if t.user.is_empty() { String::new() } else { format!(" por {}", t.user) })),
             None => (
                 Pendiente,
-                "El programa no hace facturas: las hace su gestoría con el listado de cada mes (Gestoría). Acuerde con ella cada cuánto se lo envía (las facturas tienen plazo), qué datos necesita y cómo recibe el paciente su factura. Márquelo cuando esté hablado.".to_string(),
+                "El programa no hace facturas: las hace su gestoría con el fichero que se le prepara cada mes para su programa (Gestoría). Acuerde con ella qué programa usa, cada cuánto se lo envía (las facturas tienen plazo), qué datos necesita y cómo recibe el paciente su factura. Márquelo cuando esté hablado.".to_string(),
             ),
         };
         add(key, "Las facturas, con su gestoría", true, Goto::Marcar(key), st);

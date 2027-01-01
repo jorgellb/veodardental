@@ -102,7 +102,7 @@ Trabajar siempre con `tools/aislado.sh` y en la rama `autonomia/fases-0-6`. Cada
 ## Siguiente acción
 **Publicada la 0.2.3 el 01/01/2027 (E-101):** los botones de «Nuevo paciente» y del presupuesto, siempre a la vista.
 
-**La 0.2.4 está hecha y probada en local (E-096 a E-100, E-102 y E-103), sin publicar.** Ya incluye la 0.2.3 y no hace facturas (D-44). Antes de publicarla hacen falta el permiso expreso y que un asesor fiscal confirme lo de B-06. Después, en la web: quitar lo que anuncia de VERI*FACTU, rehacer las capturas, porque cambia la interfaz, y su `VD_VERSION`.
+**La 0.2.4 está hecha y probada en local (E-096 a E-100 y E-102 a E-104), sin publicar.** Ya incluye la 0.2.3, no hace facturas (D-44) y prepara el envío para el programa de la gestoría (D-45). Antes de publicarla hacen falta el permiso expreso y que un asesor fiscal confirme lo de B-06. Después, en la web: quitar lo que anuncia de VERI*FACTU, rehacer las capturas, porque cambia la interfaz, y su `VD_VERSION`.
 
 **Ingeniería disponible completada; validaciones o activaciones externas pendientes.** Las tareas de ingeniería de las fases 0 a 6, las transversales y las de cierre están hechas. El resumen de la entrega está en `ENTREGA.md`.
 

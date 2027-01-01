@@ -100,7 +100,7 @@ contratado en este trabajo.
 | Transcripción de dictados (servicio que elija la clínica, o uno local) | La grabación del dictado; el programa no la guarda | `src/evolucion.rs` |
 | IA para resumir dictados (desactivado de serie) | El texto del dictado sin el nombre del paciente ni los identificadores que se hayan dicho; el resumen es una propuesta que el profesional revisa | `src/evolucion.rs` |
 | Cloudflare Tunnel (si se publica la página de citas) | Las páginas de cita online y «Mi cita»: datos de esa cita y nombre de pila | `src/tunnel.rs`, `src/portal.rs` |
-| Gestoría de la clínica | El listado de cada mes: a nombre de quién, NIF, dirección, fecha, importe y, si la clínica quiere, el nombre de cada tratamiento. Lo guarda el programa y lo manda la clínica a mano | `src/gestoria.rs` |
+| Gestoría de la clínica | El envío para su programa y el listado de cada mes: a nombre de quién, NIF, dirección, número de historia, fecha, importe y, si la clínica quiere, el nombre de cada tratamiento. Los guarda el programa y los manda la clínica a mano | `src/albaranes.rs`, `src/gestoria.rs` |
 | TPV virtual del banco (Redsys) | El pedido, el importe y el concepto del pago; la tarjeta la pide la página del banco, no el programa | `src/pago.rs` |
 | Soporte | El informe de errores, minimizado; solo a mano, visto entero antes y con consentimiento | `src/registro.rs` |
 

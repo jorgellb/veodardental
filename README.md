@@ -2,7 +2,7 @@
 
 Programa de gestión de clínicas dentales escrito en Rust (interfaz con egui/eframe).
 Pacientes, agenda, odontograma y periodontograma, presupuestos, cobros y caja,
-listado mensual para la gestoría, mutuas y tarifas, recalls, almacén (con lote y
+envío a la gestoría para su programa de facturación, mutuas y tarifas, recalls, almacén (con lote y
 caducidad de implantes y demás productos sanitarios), laboratorio,
 comunicaciones (WhatsApp, SMS, email), telefonía, trabajo en red entre puestos,
 receta electrónica y más.

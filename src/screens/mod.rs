@@ -1,4 +1,5 @@
 pub mod agenda;
+pub mod albaranes;
 pub mod alertas;
 pub mod almacen;
 pub mod autorizaciones;
@@ -117,6 +118,8 @@ pub struct ListsState {
     pub gest_list: u8,
     pub gest_names: bool,
     pub gest_saved: Option<std::path::PathBuf>,
+    /// Se ven los códigos que da la gestoría (ver `albaranes`).
+    pub gest_codes: bool,
     /// Cuestionario de salud que se está escribiendo (sus avisos pasan a la
     /// ficha al terminar).
     pub health_edit: Option<crate::health::HealthForm>,
@@ -173,13 +176,14 @@ impl Default for ListsState {
             old_from: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap_or(t),
             old_to: t,
             inv_text: String::new(),
-            fact_tab: 0,
+            fact_tab: 3,
             claim_tariff: 2,
             // el último mes completo, que es el que se entrega
             gest_month: crate::gestoria::Month::of(t).prev(),
             gest_list: 0,
             gest_names: true,
             gest_saved: None,
+            gest_codes: false,
             health_edit: None,
             perio_sel: None,
             perio_tooth: None,

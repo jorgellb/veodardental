@@ -233,7 +233,7 @@ impl Db {
         // la elegida reutiliza los previstos iguales (de cualquier alternativa)
         self.accept_budget(bid, date);
         // los previstos que solo eran de las descartadas, fuera (no están facturados ni hechos)
-        let gone: Vec<u32> = self.entries.iter().filter(|e| released.contains(&e.id) && e.budget_id.is_none() && e.state == TxState::Previsto && e.invoice_id.is_none()).map(|e| e.id).collect();
+        let gone: Vec<u32> = self.entries.iter().filter(|e| released.contains(&e.id) && e.budget_id.is_none() && e.state == TxState::Previsto && e.invoice_id.is_none() && e.advisor.is_none()).map(|e| e.id).collect();
         self.entries.retain(|e| !gone.contains(&e.id));
         out.removed = gone.len();
         if let Some(x) = self.budgets.iter_mut().find(|x| x.id == bid) {

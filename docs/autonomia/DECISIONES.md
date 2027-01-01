@@ -447,3 +447,19 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 - El ajuste local con la ruta y la contraseña del certificado de la AEAT se borra al abrir el programa. El certificado no se toca.
 
 **Consecuencia:** en red, se actualiza antes el servidor. Quien tuviera el envío activado debe terminarlo antes de actualizar. Falta la confirmación de un asesor fiscal (B-06). Pruebas en `gestoria::tests`, `verifactu::tests`, `server::tests` y `ui_tests_mejoras`.
+
+## D-45 A la gestoría se le manda un fichero para su programa
+**Contexto.** El usuario pidió el 01/01/2027 que la parte de facturación deje todo preparado para la asesoría: se elige su programa, sale un fichero compatible y ella emite las facturas.
+
+**Decisión:**
+- Los tratamientos salen como albaranes sin número de factura, uno por paciente, día y centro. El número de la factura y la factura son de la gestoría.
+- Solo hay formato propio para los programas que lo tienen publicado: FactuSol, Sage 50, Holded, FacturaDirecta y FacturaScripts o Factura.city. Para los demás, un Excel con cada dato en su columna: no se inventan columnas.
+- Cada tratamiento sale una vez. El envío lo hace el servidor, que pone la marca en el propio tratamiento (envío, albarán, importe y fecha). Ningún puesto la pone, la cambia ni la quita, y solo Dirección puede borrar un tratamiento enviado (al vaciar la clínica o al restaurar).
+- Antes de marcar nada se ensaya el fichero: si no cabe en lo que admite ese programa, se dice y no se envía.
+- El mismo envío se puede sacar otra vez, también para otro programa, con los números y los importes de entonces.
+- Lo que cambia después de enviarlo se avisa hasta que alguien dice que se lo ha contado a la gestoría. No se rectifica nada desde aquí.
+- El programa de la gestoría y sus códigos los cambia Dirección. El envío lo hace quien ve todos los centros.
+- Lo que pagan las mutuas no va en el envío: sigue en el listado del mes, que se conserva.
+- Los datos no cambian de versión: son dos campos opcionales. Un puesto con la 0.2.3 no los conoce y el servidor los conserva.
+
+**Consecuencia:** los formatos siguen la guía de cada programa, pero falta importarlos dentro de ellos. Que un envío así no sea un documento preparatorio que tenga que registrar este programa lo confirma un asesor fiscal (B-06).

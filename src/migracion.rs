@@ -1053,6 +1053,7 @@ impl Db {
                         center_id: 0,
                         // lo hecho allí se facturó y se liquidó allí; lo pendiente se hará aquí
                         settled_elsewhere: !pending,
+                        advisor: None,
                     });
                     id
                 }
@@ -1266,6 +1267,7 @@ impl Db {
                         tariff_id: tariff,
                         center_id: 0,
                         settled_elsewhere: true,
+                        advisor: None,
                     });
                     run.rep.totals.adjusted += 1;
                     run.rep.totals.adjustments += diff;

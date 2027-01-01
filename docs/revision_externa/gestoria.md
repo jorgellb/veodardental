@@ -15,7 +15,7 @@ con fecha y versión, están en `docs/normativa.md`.
   - `server::tests::what_the_tax_agency_accepted_is_final`.
 - **Decide:**
   - si así el programa queda fuera del Reglamento de los sistemas de facturación;
-  - si el listado, los recibos o las liquidaciones pueden considerarse documentos preparatorios de facturas;
+  - si el envío (albaranes sin número de factura), el listado, los recibos o las liquidaciones pueden considerarse documentos preparatorios de facturas, y qué haría falta entonces;
   - qué exige a un programa de gestión el artículo 29.2.j de la Ley General Tributaria.
 
 ## 2. El listado del mes y las facturas anteriores
@@ -39,7 +39,36 @@ con fecha y versión, están en `docs/normativa.md`.
   - cómo se regularizan las facturas anteriores que no constan en la AEAT o hay que rectificar;
   - si la clínica tributa por la normativa foral, cómo las hace allí (B-12).
 
-## 3. Libros registro de IVA e IRPF (B-11)
+## 3. El envío al programa de la gestoría
+- **Hecho:** los tratamientos del mes, como albaranes sin número de factura, en el formato de su programa. Cada uno sale una vez y lleva dentro cómo importarlo.
+
+| Programa | Qué sale | De dónde es el formato |
+|---|---|---|
+| FactuSol | Clientes, albaranes y líneas, por posición (Excel) | [Guía de importación de 2021](http://www.sdelsol.es/2021EV/Documentos/FACTUSOL_Importacion_Excel_Calc.pdf) |
+| Sage 50 | Excel para su «Importador de documentos» y otro con los clientes | [Manual del importador](https://communityhub.sage.com/cfs-file/__key/communityserver-discussions-components-files/401/Manual-Addon-S50-Impdocexcel.pdf) |
+| Holded | Excel con las columnas de su plantilla de albaranes | [Su ayuda](https://help.holded.com/es/articles/6967257-importar-o-exportar-un-envio) |
+| FacturaDirecta | CSV de notas de entrega | [Su formato](https://www.facturadirecta.com/clasico/formato-de-importacion-de-notas-de-entrega-albaranes/) |
+| FacturaScripts o Factura.city | Excel con las fechas como las pide y otro con los clientes | [Su ayuda](https://factura.city/ayuda/primeros-pasos/como-importar-albaranes-de-venta-a-factura-city) |
+| Otro | Excel con cada dato en su columna | Propio |
+
+- **Sin probar:** ninguno se ha importado dentro de esos programas. De Holded, las columnas salen de su ayuda: la plantilla solo se descarga con una cuenta.
+- **No hay formato para:** a3factura, que solo importa clientes y artículos; Contasimple, Quipu, Billin, Anfix y Odoo, sin un formato oficial confirmado. Para ellos, el Excel.
+- **Dónde:** `src/albaranes.rs` y `src/screens/albaranes.rs`. La decisión es D-45.
+- **Pruebas:**
+  - `albaranes::tests::each_treatment_is_sent_once_and_numbers_are_never_reused`;
+  - `albaranes::tests::a_line_always_adds_up_to_what_was_charged`;
+  - `albaranes::tests::what_changes_after_sending_it_is_told`;
+  - `albaranes::tests::factusol_gets_its_three_files_by_position`;
+  - `albaranes::tests::sage_50_gets_its_columns_and_codes`;
+  - `albaranes::tests::holded_gets_the_columns_of_its_template`;
+  - `albaranes::tests::facturadirecta_gets_a_csv_like_its_sample`;
+  - `server::tests::what_goes_to_the_accountant_is_marked_once_by_the_server`.
+- **Decide:**
+  - qué programa usa y los códigos de artículo, cliente, serie, almacén y forma de pago que quiere;
+  - si un envío de prueba entra bien en su programa, en una empresa de prueba;
+  - si prefiere un albarán por día y paciente, como ahora, u otra agrupación.
+
+## 4. Libros registro de IVA e IRPF (B-11)
 - **Hecho:** exportación XLSX en el formato electrónico común de la AEAT
   (diseños actualizados a 01/01/2026 y plantilla de 09/09/2026):
   - libros unificados («T») para una persona física;
@@ -59,7 +88,7 @@ con fecha y versión, están en `docs/normativa.md`.
   pública de sus ficheros de importación, así que no se generan. Si la
   gestoría facilita la de su programa, se implementa y se prueba con ella.
 
-## 4. Lo que no se ha hecho y no debe darse por hecho
+## 5. Lo que no se ha hecho y no debe darse por hecho
 - No se ha presentado nada ante la AEAT ni ante ninguna hacienda foral.
 - No se ha emitido ninguna factura real con el programa.
 - La exportación contable no está aceptada hasta que la gestoría la importe

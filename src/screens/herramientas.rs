@@ -586,8 +586,11 @@ fn restore_dialog(app: &mut App, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     if danger(ui, "Restaurar").clicked() {
                         match app.restore(db.clone(), &path.display().to_string()) {
-                            Ok(()) => {
+                            Ok(lost) => {
                                 app.notify("Copia restaurada. Vuelva a entrar con su usuario. Si faltan radiografías o fotos, están los botones de recuperarlas en «Copias de seguridad».");
+                                if lost > 0 {
+                                    app.warn(format!("Copia restaurada. Ya había enviado a la gestoría tratamientos que no están en esta copia ({lost}). Dígaselo: si los vuelve a apuntar, saldrán en otro envío."));
+                                }
                                 close = true;
                             }
                             Err(e) => app.warn(format!("No se restauró: {e}")),

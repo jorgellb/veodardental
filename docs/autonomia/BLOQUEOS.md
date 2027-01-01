@@ -52,7 +52,7 @@ qué tareas la componen; el verificador comprueba que estén HECHA.
 - Prueba posterior: lectura con el perfil y simulacro sin errores.
 
 ## B-06 AEAT: entorno de pruebas con el certificado de la clínica
-- **Desde la 0.2.4 (D-44):** ya no hay envío que probar. Falta que un asesor fiscal confirme, antes de publicarla, que un programa que no hace facturas queda fuera del Reglamento y que el listado, los recibos y las liquidaciones no son documentos preparatorios. Lo de abajo es de antes.
+- **Desde la 0.2.4 (D-44):** ya no hay envío que probar. Falta que un asesor fiscal confirme, antes de publicarla, que un programa que no hace facturas queda fuera del Reglamento y que el envío para su programa (D-45), el listado, los recibos y las liquidaciones no son documentos preparatorios. Lo de abajo es de antes.
 - Falta: certificado electrónico de la clínica instalado en un puesto autorizado y permiso para usar el entorno de pruebas de VERI*FACTU.
 - Por qué: la AEAT solo responde con certificado válido; el encargo prohíbe acceder a los certificados de la clínica.
 - Parte afectada: prueba real de envío (T-F3-06X).

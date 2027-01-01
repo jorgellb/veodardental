@@ -88,6 +88,9 @@ cuenta todos los movimientos.
 - `server::tests::the_same_treatment_done_on_two_stations_spends_its_material_once`
 - `server::tests::material_spent_by_two_stations_at_once_is_all_taken_from_stock`
 - `server::tests::a_lab_work_received_on_two_stations_is_one_expense`
+- `server::tests::what_goes_to_the_accountant_is_marked_once_by_the_server`: lo
+  enviado a la gestoría no sale dos veces y ningún puesto quita la marca.
+- `albaranes::tests::an_older_copy_does_not_send_things_twice`
 - `server::tests::a_statement_imported_and_reconciled_by_two_stations_at_once_counts_once`
 - `server::tests::orders_are_proposed_and_received_once_and_approved_by_expenses`
 - `pago::tests::a_notice_is_charged_once_and_a_second_payment_is_flagged`

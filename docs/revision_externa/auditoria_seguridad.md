@@ -192,6 +192,12 @@ Cada uno tiene su corrección y su prueba en la evidencia indicada:
   para los puestos que ya traen la clave. En internet, esto lo frena un
   cortafuegos o un servicio contra ataques de denegación de servicio, delante
   del servidor.
+- **Registro de cambios:** guarda las 5.000 últimas líneas. Un usuario con
+  sesión podría llenarlo para que salgan las más viejas, pero lo que mande
+  queda a su nombre y con la hora del servidor.
+- **Respuesta de la AEAT a una factura de antes de la 0.2.4:** la trae un
+  puesto y el servidor no la puede comprobar con la AEAT. Solo la acepta
+  completa y de una clínica que enviaba, y apunta quién la trajo.
 - **Firma de código e instaladores:** sin certificado de firma de código
   (B-25) ni clave de versiones (B-27).
 - **Sin pruebas reales:** no se ha probado en Windows ni en macOS reales

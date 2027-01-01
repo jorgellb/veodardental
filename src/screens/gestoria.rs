@@ -21,7 +21,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         app.lists.fact_tab = 0;
     }
     ui.horizontal(|ui| {
-        for (k, label) in [(0, "Listado del mes"), (1, "Liquidaciones a mutuas"), (2, "Facturas anteriores")] {
+        for (k, label) in [(3, "Enviar a la gestoría"), (0, "Listado del mes"), (1, "Liquidaciones a mutuas"), (2, "Facturas anteriores")] {
             if (k != 2 || old) && ui.selectable_label(app.lists.fact_tab == k, label).clicked() {
                 app.lists.fact_tab = k;
             }
@@ -30,8 +30,44 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     match app.lists.fact_tab {
         1 => crate::screens::mutuas::show(app, ui),
         2 => crate::screens::facturas::show(app, ui),
+        3 => crate::screens::albaranes::show(app, ui),
         _ => listing(app, ui),
     }
+}
+
+/// El mes del que se habla, con sus flechas.
+pub(super) fn month_picker(app: &mut App, ui: &mut Ui) {
+    let month = app.lists.gest_month;
+    if arrow_button(ui, true, "Mes anterior").clicked() {
+        app.lists.gest_month = month.prev();
+    }
+    ui.add_sized([180.0, 34.0], egui::Label::new(RichText::new(capital(&month.label())).font(sbf(15.5)).color(HEADING)));
+    if ui.add_enabled_ui(month.next().first() <= app.today, |ui| arrow_button(ui, false, "Mes siguiente")).inner.clicked() {
+        app.lists.gest_month = month.next();
+    }
+}
+
+pub(super) fn warning(ui: &mut Ui, t: impl Into<String>) {
+    ui.label(RichText::new(t).font(mdf(13.5)).color(WARN));
+}
+
+/// A quién le falta el NIF, con el acceso a su ficha.
+pub(super) fn no_nif(app: &mut App, ui: &mut Ui, missing: &[(u32, String)]) {
+    let n = missing.len();
+    if n == 0 {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        warning(ui, if n == 1 { "⚠ A una persona le falta el NIF:".into() } else { format!("⚠ A {n} personas les falta el NIF:") });
+        for (id, name) in missing.iter().take(8) {
+            if ui.link(name).on_hover_text("Abrir su ficha").clicked() {
+                app.open_patient(*id, PatTab::Filiacion);
+            }
+        }
+        if n > 8 {
+            muted(ui, format!("y {} más", n - 8));
+        }
+    });
 }
 
 fn listing(app: &mut App, ui: &mut Ui) {
@@ -61,13 +97,7 @@ fn listing(app: &mut App, ui: &mut Ui) {
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            if arrow_button(ui, true, "Mes anterior").clicked() {
-                app.lists.gest_month = month.prev();
-            }
-            ui.add_sized([180.0, 34.0], egui::Label::new(RichText::new(capital(&month.label())).font(sbf(15.5)).color(HEADING)));
-            if ui.add_enabled_ui(month.next().first() <= app.today, |ui| arrow_button(ui, false, "Mes siguiente")).inner.clicked() {
-                app.lists.gest_month = month.next();
-            }
+            month_picker(app, ui);
             ui.separator();
             ui.checkbox(&mut app.lists.gest_names, "Con el nombre de cada tratamiento").on_hover_text("Es un dato de salud. Sin marcar, pone «Servicios de odontología». Pregunte a su gestoría si lo necesita");
         });
@@ -102,9 +132,8 @@ fn listing(app: &mut App, ui: &mut Ui) {
 
 /// Lo que hay que saber antes de entregarlo.
 fn notices(app: &mut App, ui: &mut Ui, l: &Listing) {
-    let warn = |ui: &mut Ui, t: String| ui.label(RichText::new(t).font(mdf(13.5)).color(WARN));
-    if app.db.multi_center() && app.user_id.and_then(|u| app.db.user(u)).is_some_and(|u| !u.centers.is_empty()) {
-        warn(ui, "⚠ Solo salen los centros que usted puede ver. El de toda la clínica lo saca Dirección.".into());
+    if app.sees_some_centers() {
+        warning(ui, "⚠ Solo salen los centros que usted puede ver. El de toda la clínica lo saca Dirección.");
     }
     if l.month.has(app.today) {
         muted(ui, "El mes no ha terminado, pero ya puede guardarlo, y otra vez cuando haya más. Pregunte a su gestoría cada cuánto lo necesita: las facturas tienen plazo.");
@@ -113,24 +142,10 @@ fn notices(app: &mut App, ui: &mut Ui, l: &Listing) {
         let who = if d.user.is_empty() { String::new() } else { format!(" por {}", d.user) };
         muted(ui, format!("Guardado el {}{who}.", d.when.format("%d/%m/%Y a las %H:%M")));
         if d.changed {
-            warn(ui, "⚠ El mes ha cambiado desde entonces: guárdelo otra vez y avise a su gestoría.".into());
+            warning(ui, "⚠ El mes ha cambiado desde entonces: guárdelo otra vez y avise a su gestoría.");
         }
     }
-    let missing = l.without_nif();
-    if !missing.is_empty() {
-        let n = missing.len();
-        ui.horizontal_wrapped(|ui| {
-            warn(ui, if n == 1 { "⚠ A una persona le falta el NIF:".into() } else { format!("⚠ A {n} personas les falta el NIF:") });
-            for (id, name) in missing.iter().take(8) {
-                if ui.link(name).on_hover_text("Abrir su ficha").clicked() {
-                    app.open_patient(*id, PatTab::Filiacion);
-                }
-            }
-            if n > 8 {
-                muted(ui, format!("y {} más", n - 8));
-            }
-        });
-    }
+    no_nif(app, ui, &l.without_nif());
 }
 
 fn acts(app: &mut App, ui: &mut Ui, l: &Listing) {
@@ -198,7 +213,7 @@ fn payments(app: &mut App, ui: &mut Ui, l: &Listing) {
 }
 
 /// «diciembre de 2026» al principio de una línea.
-fn capital(s: &str) -> String {
+pub(super) fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }

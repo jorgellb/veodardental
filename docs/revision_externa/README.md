@@ -5,7 +5,7 @@ Esta carpeta prepara las revisiones que una revisión propia no sustituye
 
 | Revisor | Documento | Qué decide |
 |---|---|---|
-| Gestoría o asesoría fiscal | [gestoria.md](gestoria.md) | Las facturas fuera del programa, el listado del mes, las facturas de versiones anteriores y los libros registro |
+| Gestoría o asesoría fiscal | [gestoria.md](gestoria.md) | Las facturas fuera del programa, el envío a su programa, el listado del mes, las facturas de versiones anteriores y los libros registro |
 | Responsable o delegado de protección de datos (DPO) | [dpo.md](dpo.md) | Plazos de conservación, supresión, derechos, encargados del tratamiento y medidas de seguridad |
 | Auditoría de seguridad externa | [auditoria_seguridad.md](auditoria_seguridad.md) | Alcance, pruebas de intrusión y revisión de la criptografía y de los permisos |
 | Traductores nativos (catalán, euskera, gallego e inglés) | [traducciones.md](traducciones.md) | Las traducciones del catálogo y cuándo un consentimiento traducido se puede usar |

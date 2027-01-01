@@ -2726,3 +2726,27 @@ Decidido por el usuario el 01/01/2027 (D-44). Los datos no cambian de versión.
 | `cargo test --workspace --all-targets --locked` | 0 | 820 pasan (818 + 2 del ensayo en la nube), 0 fallan, 11 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-104 Envío a la gestoría en el formato de su programa
+
+Pedido por el usuario el 01/01/2027 (D-45). Los datos no cambian de versión.
+
+- **Qué sale:** los tratamientos del mes, como albaranes sin número de factura, para FactuSol, Sage 50, Holded, FacturaDirecta, FacturaScripts o Factura.city, u otro programa (Excel). En la misma carpeta, «LEEME.txt» dice cómo importarlo y cuánto tiene que sumar.
+- **Columnas e importes:** se leen de los ficheros hechos y se comparan con la guía de cada programa; el CSV, con el ejemplo oficial de FacturaDirecta (`albaranes::tests`).
+- **Nada sale dos veces:** dos puestos a la vez, un puesto con la 0.2.3, otro perfil que quita la marca, la inventa o borra el tratamiento (`server::tests::what_goes_to_the_accountant_is_marked_once_by_the_server`), y una copia de antes del envío (`albaranes::tests::an_older_copy_does_not_send_things_twice`).
+- **Pantalla:** `ui_tests_mejoras::the_month_is_sent_in_the_format_of_the_accountants_program`. Vista en capturas a 1280 × 720 y 1600 × 1000, con datos ficticios.
+- **Otro programa los lee igual:** un envío de ejemplo de 571,00 € se ha hecho en los seis formatos. Los Excel se han abierto con LibreOffice y salen las mismas fechas, códigos e importes.
+- **Fallos encontrados al repasar el servidor, corregidos con su prueba, que falló antes:**
+  - un puesto podía añadir al registro de cambios líneas a nombre de otro o con otra hora, y hacerse pasar por una restauración;
+  - una línea que no se entendía se guardaba sin comprobar (`server::tests::what_is_noted_from_the_tax_agency_is_what_was_stored`, `server::tests::what_the_tax_agency_accepted_is_final`).
+- **Las opciones para hacer capturas** solo valen con `--screenshot`, que enseña datos de ejemplo y no guarda nada (`ui_tests_mejoras::the_options_for_screenshots_do_nothing_in_a_real_clinic`, que falló antes).
+- **Sin probar:** ningún fichero se ha importado dentro de esos programas. Tampoco en Windows ni en macOS, ni con una red de verdad.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 836 pasan (834 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

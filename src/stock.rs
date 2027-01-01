@@ -508,9 +508,20 @@ impl Db {
     }
 
     /// Por qué no se puede borrar un tratamiento del historial (`Ok` si se puede):
-    /// ni lo que está en una factura de una versión anterior ni lo liquidado a la
-    /// mutua (esto, anulando antes la liquidación).
+    /// lo de [`Db::can_undo_entry`] y lo enviado a la gestoría, mientras no conste
+    /// que se le ha avisado (si desapareciera, nadie se lo diría).
     pub fn can_delete_entry(&self, id: u32) -> Result<(), String> {
+        self.can_undo_entry(id)?;
+        match self.entries.iter().find(|e| e.id == id).and_then(|e| e.advisor.as_ref()) {
+            Some(s) => Err(format!("Ya se envió a la gestoría, en el albarán {}. Si es un error, «Volver a previsto»; después avise a la gestoría y dígalo en «Gestoría».", s.note)),
+            None => Ok(()),
+        }
+    }
+
+    /// Por qué un tratamiento hecho no puede dejar de estarlo: está en una factura
+    /// de una versión anterior o liquidado a la mutua (esto, anulando antes la
+    /// liquidación).
+    fn can_undo_entry(&self, id: u32) -> Result<(), String> {
         let e = self.entries.iter().find(|e| e.id == id).ok_or("El tratamiento ya no existe.")?;
         if let Some(inv) = e.invoice_id {
             let num = self.invoices.iter().find(|i| i.id == inv).map(|i| i.code()).unwrap_or_else(|| format!("#{inv}"));
@@ -541,7 +552,7 @@ impl Db {
     /// material que gastó vuelve a su lote y sigue en su presupuesto (que se
     /// reabre si se había cerrado con él). Facturado o liquidado a la mutua, no.
     pub fn unrealize_entry(&mut self, id: u32) -> Result<(), String> {
-        self.can_delete_entry(id)?;
+        self.can_undo_entry(id)?;
         let e = self.entries.iter().find(|e| e.id == id).cloned().ok_or("El tratamiento ya no existe.")?;
         if e.state != TxState::Realizado {
             return Err("Solo vuelve a previsto un tratamiento hecho.".into());

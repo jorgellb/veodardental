@@ -43,7 +43,7 @@ fn screen_words(s: Screen) -> &'static str {
         Screen::Pacientes => "fichas historias",
         Screen::Presupuestos => "aceptados planes",
         Screen::Cobros => "pagos recibos deudas anticipos",
-        Screen::Gestoria => "facturas listado mes asesor mutuas liquidaciones verifactu rectificativas aeat hacienda",
+        Screen::Gestoria => "facturas listado mes asesor asesoria albaranes enviar factusol sage holded facturadirecta facturascripts a3 mutuas liquidaciones verifactu rectificativas aeat hacienda",
         Screen::Caja => "arqueo efectivo cierre dinero",
         Screen::Recalls => "revisiones llamar recordar",
         Screen::Llamar => "llamadas telefono presupuestos faltas revisiones recuperado dinero",

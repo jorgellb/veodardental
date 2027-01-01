@@ -523,6 +523,27 @@ fn the_top_bar_does_not_overlap_when_narrow() {
     }
 }
 
+/// Las opciones de las capturas no valen al abrir el programa de verdad: «--user dir»
+/// entraría como Dirección sin contraseña, y otras cambian los datos.
+#[test]
+fn the_options_for_screenshots_do_nothing_in_a_real_clinic() {
+    let mut h = laptop();
+    steps(&mut h, 2);
+    let a = h.state_mut();
+    a.user_id = None;
+    let before = serde_json::to_string(&a.db).unwrap();
+    let args: Vec<String> =
+        ["veodardental", "--user", "dir", "--cita-online", "--huecos", "--horario", "--doble-factor", "entrar", "--fact-tab", "3", "--gestoria-programa", "FactuSol", "--recuperar", "codigo", "--sin-cita"].map(String::from).to_vec();
+    crate::capture_options(a, &args[..3]);
+    assert_eq!(a.user_id, None, "sin contraseña no se entra");
+    crate::capture_options(a, &args);
+    assert!(serde_json::to_string(&a.db).unwrap() == before, "los datos no cambian");
+    // en una captura, sí: son datos de ejemplo
+    a.screenshot = Some(crate::app::Screenshot { path: "x.png".into(), frames: 0, state: Default::default() });
+    crate::capture_options(a, &args[..3]);
+    assert!(a.user_id.is_some());
+}
+
 /// El programa no hace facturas: ni en la ficha ni en «Gestoría» hay con qué, y
 /// sin facturas de antes no se habla de ellas.
 #[test]
@@ -536,9 +557,15 @@ fn nowhere_can_an_invoice_be_made() {
     assert!(h.query_by_label("Facturas anteriores").is_none());
     h.state_mut().screen = Screen::Gestoria;
     steps(&mut h, 3);
-    h.get_by_label("Listado para la gestoría");
-    for gone in ["Emitir", "Rectificar", "VERI*FACTU", "Facturas anteriores"] {
-        assert!(h.query_all_by_label_contains(gone).next().is_none(), "gestoría: {gone}");
+    for (tab, title) in [(None, "Los tratamientos del mes en un fichero para su programa: ella los importa y hace las facturas"), (Some("Listado del mes"), "Listado para la gestoría")] {
+        if let Some(t) = tab {
+            h.get_by_label(t).click();
+            steps(&mut h, 3);
+        }
+        h.get_by_label(title);
+        for gone in ["Emitir", "Rectificar", "VERI*FACTU", "Facturas anteriores"] {
+            assert!(h.query_all_by_label_contains(gone).next().is_none(), "gestoría: {gone}");
+        }
     }
 }
 
@@ -569,6 +596,8 @@ fn the_month_is_handed_over_to_the_accountant() {
         first
     };
     steps(&mut h, 3);
+    h.get_by_label("Listado del mes").click();
+    steps(&mut h, 3);
     h.get_by_label("⚠ A una persona le falta el NIF:");
     h.get_by_label("⬇ Guardar en Excel").click();
     steps(&mut h, 3);
@@ -588,6 +617,63 @@ fn the_month_is_handed_over_to_the_accountant() {
     steps(&mut h, 3);
     assert_eq!((h.state().patient, h.state().screen), (Some(101), Screen::Pacientes));
     let _ = std::fs::remove_file(file);
+}
+
+/// «Enviar a la gestoría»: se elige su programa, salen sus ficheros en una carpeta y
+/// lo enviado no vuelve a salir; sin los códigos que hacen falta no se envía nada, y
+/// lo que cambia después se dice hasta que se avisa.
+#[test]
+fn the_month_is_sent_in_the_format_of_the_accountants_program() {
+    let mut h = laptop();
+    let (month, entry) = {
+        let a = h.state_mut();
+        let m = a.lists.gest_month;
+        a.db.entries.retain(|e| e.date < m.first() && !m.prev().has(e.date));
+        let e = a.db.add_entry(101, "0101", vec![], vec![], crate::model::TxState::Realizado, 1, m.first());
+        a.db.entries.iter_mut().find(|x| x.id == e).unwrap().price = 50.0;
+        a.db.config.advisor.program = "Sage50".into();
+        a.screen = Screen::Gestoria;
+        (m, e)
+    };
+    steps(&mut h, 3);
+    h.get_by_label("⚠ Pida a su gestoría: Código de artículo, Primer código de cliente.");
+    h.get_by_label("⬇ Preparar el envío").click();
+    steps(&mut h, 3);
+    assert!(h.state().db.entries.iter().all(|e| e.advisor.is_none()), "sin los códigos, no");
+    let a = &mut h.state_mut().db.config.advisor;
+    (a.article, a.first_client) = ("0001".into(), "43000000".into());
+    steps(&mut h, 3);
+    let dir = |program: &str| crate::screens::gestoria::folder().join(format!("{}_envio-001_{program}", month.key()));
+    h.get_by_label("⬇ Preparar el envío").click();
+    steps(&mut h, 3);
+    for f in ["albaranes.xlsx", "clientes.xlsx", "LEEME.txt"] {
+        assert!(dir("Sage50").join(f).exists(), "{f}");
+    }
+    h.get_by_label_contains("Envío 1 · ");
+    h.get_by_label("Todo lo de este mes está enviado.");
+    // el mismo envío, para otro programa
+    h.state_mut().db.config.advisor.program = "FactuSol".into();
+    steps(&mut h, 2);
+    h.get_by_label("Sacarlo otra vez").click();
+    steps(&mut h, 3);
+    assert!(!dir("FactuSol").exists(), "ese código de cliente no cabe en FactuSol");
+    h.state_mut().db.config.advisor.first_client.clear();
+    steps(&mut h, 2);
+    h.get_by_label("Sacarlo otra vez").click();
+    steps(&mut h, 3);
+    for f in ["CLI.xlsx", "ALB.xlsx", "LAL.xlsx", "LEEME.txt"] {
+        assert!(dir("FactuSol").join(f).exists(), "{f}");
+    }
+    assert_eq!(crate::albaranes::batches(&h.state().db, month).len(), 1);
+    h.state_mut().db.entries.iter_mut().find(|e| e.id == entry).unwrap().price = 40.0;
+    steps(&mut h, 3);
+    h.get_by_label_contains("50,00 € → 40,00 €");
+    h.get_by_label("Ya lo he avisado").click();
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Ya lo he avisado").is_none());
+    for p in ["Sage50", "FactuSol"] {
+        let _ = std::fs::remove_dir_all(dir(p));
+    }
 }
 
 /// Lo que se enviaba a la AEAT y no consta allí se dice en Inicio y lleva a las
@@ -828,7 +914,11 @@ fn a_restored_old_copy_does_not_reuse_the_numbers_of_the_bin() {
         later = a.db.new_id();
     }
     std::fs::create_dir_all(Db::path().parent().unwrap()).unwrap();
-    a.restore(old.clone(), "ensayo").unwrap();
+    // ni se envía otra vez a la gestoría lo que ya tiene
+    let sent = crate::albaranes::Sent { batch: 1, note: 1, cents: 100, on: crate::model::today() };
+    a.db.entries[0].advisor = Some(sent.clone());
+    assert_eq!(a.restore(old.clone(), "ensayo"), Ok(0));
+    assert_eq!(a.db.entries[0].advisor, Some(sent));
     assert!(old.next_id < later && a.db.new_id() > later);
     // y si los datos no se habían podido abrir, solo lo sabe la papelera
     let gone = crate::sync::Change { field: "appointments".into(), key: Some((later + 500).to_string()), before: Some(format!(r#"{{"id":{},"patient_id":{}}}"#, later + 500, later + 900)), after: None };

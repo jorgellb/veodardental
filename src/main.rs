@@ -3,6 +3,7 @@
 mod accesos;
 mod actualizar;
 mod agenda_extra;
+mod albaranes;
 mod alertas;
 mod app;
 mod aspecto;
@@ -310,8 +311,6 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     let login_flag = args.iter().any(|x| x == "--login");
-    let recetas_flag = args.iter().any(|x| x == "--recetas");
-    let dark_flag = args.iter().any(|x| x == "--radiografia");
     let screen = arg("--screen").and_then(|s| app::Screen::from_name(&s));
     let patient = arg("--patient").and_then(|s| s.parse().ok());
     let tab = arg("--tab").and_then(|s| {
@@ -351,268 +350,292 @@ fn main() -> eframe::Result<()> {
                 Some(Err(e)) => a.login.error = e,
                 None => {}
             }
-            if let Some(u) = arg("--user") {
-                a.user_id = a.db.users.iter().find(|x| model::fold(&x.name).starts_with(&model::fold(&u))).map(|x| x.id);
-                if let Some(n) = a.user_id.and_then(|id| a.db.user(id)).map(|x| x.name.clone()) {
-                    a.db.config.current_user = n;
-                }
-            }
-            if let Some(t) = arg("--fact-tab").and_then(|s| s.parse::<u8>().ok()) {
-                a.lists.fact_tab = t;
-                a.lists.inv_from = a.today - chrono::Duration::days(365);
-                // en los datos de ejemplo hay más movimiento en el mes en curso
-                a.lists.gest_month = gestoria::Month::of(a.today);
-            }
-            // pestaña del almacén («--almacen 1» = pedidos, con el que está en camino abierto)
-            if let Some(t) = arg("--almacen").and_then(|s| s.parse::<usize>().ok()) {
-                a.stock.tab = t;
-                a.stock.order = a.db.orders.iter().find(|o| o.state == stock::OrderState::Enviado).map(|o| o.id);
-            }
-            if let Some(t) = arg("--pieza").and_then(|s| s.parse::<u8>().ok()) {
-                a.lists.perio_tooth = Some(t);
-                a.odg.selected_tooth = Some(t);
-            }
-            if let Some(y) = arg("--bajar").and_then(|s| s.parse::<f32>().ok()) {
-                a.lists.scroll_to = Some(y);
-            }
-            if let Some(k) = arg("--imagen") {
-                let k = model::fold(&k);
-                a.img.selected = a.db.images.iter().find(|i| Some(i.patient_id) == a.patient && model::fold(i.kind.label()).starts_with(&k)).map(|i| i.id);
-            }
-            // Un estudio DICOM/CBCT (fichero o carpeta) o un modelo STL en la ficha del
-            // paciente, solo en las capturas (que no guardan nada): «--estudio ruta»,
-            // con «--pieza N» y «--vista sagital:0.3» (vista y corte, de 0 a 1).
-            if shot_mode
-                && let Some(path) = arg("--estudio")
-                && let Some(pid) = a.patient
-            {
-                let kind = if [".stl", ".ply", ".obj"].iter().any(|e| path.to_lowercase().ends_with(e)) { model::ImageKind::Escaneo3D } else { model::ImageKind::Tac };
-                let source = a.db.connectors.iter().find(|c| c.kind == kind).map(|c| c.name.clone()).unwrap_or_else(|| "Importada".into());
-                let teeth = arg("--pieza").and_then(|s| s.parse::<u8>().ok()).into_iter().collect();
-                let id = a.db.new_id();
-                a.db.images.push(model::PatientImage { id, patient_id: pid, kind, date: a.today, teeth, path, source, notes: String::new(), demo: false, sha: String::new() });
-                a.img.selected = Some(id);
-            }
-            // el enlace con un aparato abierto en «Imágenes y enlaces» («--enlace 3»)
-            if let Some(n) = arg("--enlace").and_then(|s| s.parse::<u32>().ok()) {
-                a.img.edit_connector = Some(n);
-            }
-            if let Some(v) = arg("--vista") {
-                let (name, at) = v.split_once(':').unwrap_or((&v, "0.5"));
-                let view = match model::fold(name).as_str() {
-                    "coronal" => Some(dicom::View::Coronal),
-                    "sagital" => Some(dicom::View::Sagital),
-                    "axial" => Some(dicom::View::Axial),
-                    _ => None,
-                };
-                a.img.v3d.start = view.map(|v| (v, at.parse().unwrap_or(0.5)));
-            }
-            // la imagen elegida al lado de otra del mismo tipo y del mismo paciente
-            if std::env::args().any(|x| x == "--comparar")
-                && let Some(sel) = a.img.selected.and_then(|s| a.db.images.iter().find(|i| i.id == s)).cloned()
-            {
-                a.img.compare = a.db.images.iter().find(|i| i.patient_id == sel.patient_id && i.id != sel.id && i.kind == sel.kind).map(|i| i.id);
-            }
-            if let Some(n) = arg("--agente").and_then(|s| s.parse::<u32>().ok()) {
-                a.ia.edit = Some(n);
-            }
-            if dark_flag {
-                a.odg.dark = true;
-            }
-            // agenda en un día concreto («--fecha 2026-11-10»; «--fecha online» = el de la primera cita pedida por internet)
-            if let Some(f) = arg("--fecha") {
-                let d = if f == "online" { a.db.booking_requests.iter().map(|r| r.date).min() } else { chrono::NaiveDate::parse_from_str(&f, "%Y-%m-%d").ok() };
-                if let Some(d) = d {
-                    a.agenda.date = d;
-                }
-            }
-            // cita online publicada desde este ordenador (para verla en Configuración)
-            if std::env::args().any(|x| x == "--cita-online") {
-                a.db.booking.enabled = true;
-                a.db.booking.station = shared::machine_name();
-            }
-            // dos huecos libres de ejemplo (uno sin ofrecer y otro ya ofrecido) para ver la lista de espera de la agenda
-            if std::env::args().any(|x| x == "--huecos") {
-                use chrono::Datelike;
-                let mut d = a.today + chrono::Duration::days(2);
-                while d.weekday().num_days_from_monday() >= 5 || a.db.holidays.iter().any(|h| h.date == d) {
-                    d += chrono::Duration::days(1);
-                }
-                let t = |h: u32, m: u32| chrono::NaiveTime::from_hms_opt(h, m, 0).unwrap();
-                for (doc, pid, start, mins) in [(1u32, 100u32, t(16, 30), 30u32), (4, 103, t(10, 0), 45)] {
-                    a.db.appointments.retain(|x| !(x.date == d && x.doctor_id == doc && x.start < start + chrono::Duration::minutes(mins as i64) && start < x.end()));
-                    let id = a.db.new_id();
-                    a.db.appointments.push(model::Appointment {
-                        id,
-                        date: d,
-                        start,
-                        minutes: mins,
-                        patient_id: Some(pid),
-                        free_name: String::new(),
-                        phone: String::new(),
-                        doctor_id: doc,
-                        box_id: doc,
-                        reason: "Revisión".into(),
-                        treatment_code: String::new(),
-                        state: model::ApptState::Anulada,
-                        notes: "Anulada por el paciente".into(),
-                        arrived_at: None,
-                        seen_at: None,
-                        finished_at: None,
-                        reminder_sent: false,
-                        first_visit: false,
-                        center_id: 1,
-                    });
-                    if doc == 4
-                        && let Ok(o) = a.db.create_offer(slot_offer::FreeSlot { doctor: doc, date: d, start, minutes: mins, center: 1 }, Some(id), model::now())
-                    {
-                        a.db.offer_messages(o);
-                    }
-                }
-                a.agenda.date = d;
-            }
-            // horario de ejemplo (para verlo en la agenda y en Configuración): jornada partida de
-            // lunes a jueves, viernes y sábado por la mañana, y el Dr. Navarro solo los miércoles por la tarde
-            if std::env::args().any(|x| x == "--horario") {
-                use horario::{Shift, Week};
-                let t = |h: u32| chrono::NaiveTime::from_hms_opt(h, 0, 0).unwrap();
-                let mut w = Week::default();
-                for d in 0..4 {
-                    w.0[d] = vec![Shift::new(t(9), t(14)), Shift::new(t(16), t(20))];
-                }
-                w.0[4] = vec![Shift::new(t(9), t(15))];
-                w.0[5] = vec![Shift::new(t(9), t(14))];
-                a.db.config.hours = Some(w);
-                let mut nav = Week::default();
-                nav.0[2] = vec![Shift::new(t(16), t(20))];
-                if let Some(c) = a.db.collaborators.iter_mut().find(|c| c.id == 2) {
-                    c.hours = Some(nav);
-                }
-                a.lists.collab_sel = Some(2);
-            }
-            // contraseña olvidada: «--recuperar» abre «¿Ha olvidado la contraseña?» de
-            // Dirección; «--recuperar inicial», sin haberla cambiado nunca;
-            // «--recuperar codigo», el código que se da al crearlo
-            if shot_mode
-                && let Some(i) = std::env::args().position(|x| x == "--recuperar")
-                && let Some(id) = a.db.users.iter().find(|u| u.profile == users::Profile::Direccion).map(|u| u.id)
-            {
-                let mode = std::env::args().nth(i + 1).unwrap_or_default();
-                if mode == "codigo" {
-                    a.user_id = Some(id);
-                    a.login.recovery_code = Some((a.user_id, "7K2M-9XQ4-PD3T-V8HB".into()));
-                } else {
-                    if mode != "inicial" {
-                        let _ = a.db.set_pin(id, "captura-4821");
-                        let _ = a.db.new_recovery_code(id);
-                    }
-                    a.user_id = None;
-                    a.login.selected = Some(id);
-                    a.login.forgot = true;
-                }
-            }
-            // código del móvil: «--doble-factor» abre su activación para la Dra. Ruiz;
-            // «--doble-factor entrar», el segundo paso de la pantalla de acceso
-            if std::env::args().any(|x| x == "--doble-factor")
-                && let Some(id) = a.db.users.iter().find(|u| u.name.starts_with("Dra. Ruiz")).map(|u| u.id)
-            {
-                let secret = totp::new_secret().unwrap_or_default();
-                if arg("--doble-factor").as_deref() == Some("entrar") {
-                    if let Some(u) = a.db.users.iter_mut().find(|u| u.id == id) {
-                        u.totp_secret = secret;
-                    }
-                    a.user_id = None;
-                    a.login.selected = Some(id);
-                    a.login.pending_code = Some(id);
-                } else {
-                    a.screen = app::Screen::Config;
-                    a.lists.cfg_tab = screens::config::CfgTab::Usuarios;
-                    a.login.edit_user = Some(id);
-                    a.login.enroll = Some((id, secret, String::new()));
-                }
-            }
-            if recetas_flag {
-                a.docs_mode = 1;
-            }
-            // pantallas de la 0.2.4: ayuda, buscador, aceptados sin cita y primera entrada
-            if let Some(n) = arg("--ayuda").and_then(|s| s.parse::<usize>().ok()) {
-                a.help.show(screens::ayuda::Page::ALL[n.min(6)]);
-            }
-            if let Some(q) = arg("--buscar") {
-                a.search = q;
-            }
-            if shot_mode && std::env::args().any(|x| x == "--sin-cita") {
-                // en los datos de ejemplo todos tienen cita
-                let today = a.today;
-                a.db.appointments.retain(|x| x.date <= today);
-                for b in a.db.budgets.iter().filter(|b| b.state == model::BudgetState::Pendiente).map(|b| b.id).collect::<Vec<_>>() {
-                    a.db.accept_budget(b, today - chrono::Duration::days(12));
-                }
-                buscador::open(&mut a, buscador::Target::Do(buscador::Cmd::SinCita));
-            }
-            if shot_mode && std::env::args().any(|x| x == "--bienvenida") {
-                a.login.welcome = Some(screens::login::Welcome::of(a.user_id));
-            }
-            // lo borrado, y el tamaño de letra (en %)
-            if shot_mode && std::env::args().any(|x| x == "--papelera") {
-                a.trash = screens::papelera::Trash::sample(&a.db);
-            }
-            if let Some(z) = arg("--letra").and_then(|s| s.parse::<u16>().ok()) {
-                a.display.zoom = z;
-            }
-            if let Some(r) = arg("--report").and_then(|s| s.parse::<usize>().ok()) {
-                a.lists.report_tab = r;
-                a.lists.report_from = a.today - chrono::Duration::days(3650);
-            }
-            if let Some(d) = arg("--dialog") {
-                a.open_dialog_by_name(&d);
-            }
-            // el ordenador principal, encontrado en la red, y el mensaje a Veodar
-            if shot_mode && std::env::args().any(|x| x == "--encontrado") {
-                let f = encontrar::Found { name: "RECEPCION".into(), address: "192.168.1.40:8899".into(), pin: "ab".repeat(32) };
-                a.tools.puesto.st.server = f.address.clone();
-                a.tools.puesto.search.found = Some(vec![f]);
-            }
-            if shot_mode && std::env::args().any(|x| x == "--pedir-ayuda") {
-                screens::pedir_ayuda::open(&mut a, screens::pedir_ayuda::Topic::Datos);
-            }
-            if arg("--scroll").as_deref() == Some("telefonia") {
-                a.phone.scroll_here = true;
-                a.lists.cfg_tab = screens::config::CfgTab::Telefonia;
-            }
-            if arg("--scroll").as_deref() == Some("whatsapp") {
-                a.wa.scroll_here = true;
-                a.lists.cfg_tab = screens::config::CfgTab::Whatsapp;
-            }
-            // abrir un apartado de Configuración por su nombre (p. ej. «--ajustes receta»)
-            if let Some(name) = arg("--ajustes") {
-                let f = model::fold(&name);
-                if let Some(t) = screens::config::CfgTab::GROUPS.iter().flat_map(|g| g.1.iter()).find(|t| model::fold(t.label()).contains(&f)) {
-                    screens::config::open(&mut a, *t);
-                }
-            }
-            // fichero ya leído en Configuración › Importar («--ajustes importar --importar pacientes.csv»)
-            if let Some(f) = arg("--importar")
-                && let Ok(s) = extra::read_table(&f)
-            {
-                a.imp.map = extra::guess_mapping(a.imp.kind, &s.headers);
-                a.imp.path = f;
-                a.imp.sheet = Some(s);
-            }
-            // migración: hojas de una carpeta («--ajustes importar --migracion carpeta [--simulacro]»)
-            if let Some(dir) = arg("--migracion") {
-                let _ = a.imp.mig.load_folder(&dir);
-                if std::env::args().any(|x| x == "--simulacro") {
-                    let rep = migracion::dry_run(&a.db, &a.imp.mig.src(), &a.imp.mig.options(a.today));
-                    a.imp.mig.status = format!("Simulacro: {}", rep.summary());
-                    a.imp.mig.report = Some((true, rep));
-                    a.imp.mig.fresh = true;
-                }
-            }
+            capture_options(&mut a, &args);
             if let Some(n) = call_arg {
                 screens::llamadas::incoming(&mut a, &n);
             }
             Ok(Box::new(a))
         }),
     )
+}
+
+/// Las opciones de las capturas («--user dir», «--huecos»…): entran como otro usuario
+/// y ponen ejemplos en los datos, así que solo valen con «--screenshot», que enseña
+/// los de ejemplo y no guarda nada.
+fn capture_options(a: &mut app::App, args: &[String]) {
+    if a.screenshot.is_none() {
+        return;
+    }
+    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    if let Some(u) = arg("--user") {
+        a.user_id = a.db.users.iter().find(|x| model::fold(&x.name).starts_with(&model::fold(&u))).map(|x| x.id);
+        if let Some(n) = a.user_id.and_then(|id| a.db.user(id)).map(|x| x.name.clone()) {
+            a.db.config.current_user = n;
+        }
+    }
+    if let Some(t) = arg("--fact-tab").and_then(|s| s.parse::<u8>().ok()) {
+        a.lists.fact_tab = t;
+        a.lists.inv_from = a.today - chrono::Duration::days(365);
+        // en los datos de ejemplo hay más movimiento en el mes en curso
+        a.lists.gest_month = gestoria::Month::of(a.today);
+        // «Enviar a la gestoría» con otro programa, con un envío hecho y uno cambiado
+        if let Some(p) = arg("--gestoria-programa") {
+            let c = &mut a.db.config.advisor;
+            (c.program, c.article, c.first_client) = (p, "0001".into(), "10000".into());
+            if albaranes::assign(&mut a.db, a.lists.gest_month, a.today).is_ok() {
+                let sent: Vec<u32> = a.db.entries.iter().filter(|e| e.advisor.is_some()).map(|e| e.id).collect();
+                for (e, i) in a.db.entries.iter_mut().filter(|e| sent.contains(&e.id)).zip(0..) {
+                    match i {
+                        0 => e.price += 10.0,
+                        1 => {}
+                        _ => e.advisor = None,
+                    }
+                }
+            }
+        }
+    }
+    // pestaña del almacén («--almacen 1» = pedidos, con el que está en camino abierto)
+    if let Some(t) = arg("--almacen").and_then(|s| s.parse::<usize>().ok()) {
+        a.stock.tab = t;
+        a.stock.order = a.db.orders.iter().find(|o| o.state == stock::OrderState::Enviado).map(|o| o.id);
+    }
+    if let Some(t) = arg("--pieza").and_then(|s| s.parse::<u8>().ok()) {
+        a.lists.perio_tooth = Some(t);
+        a.odg.selected_tooth = Some(t);
+    }
+    if let Some(y) = arg("--bajar").and_then(|s| s.parse::<f32>().ok()) {
+        a.lists.scroll_to = Some(y);
+    }
+    if let Some(k) = arg("--imagen") {
+        let k = model::fold(&k);
+        a.img.selected = a.db.images.iter().find(|i| Some(i.patient_id) == a.patient && model::fold(i.kind.label()).starts_with(&k)).map(|i| i.id);
+    }
+    // Un estudio DICOM/CBCT (fichero o carpeta) o un modelo STL en la ficha del
+    // paciente, solo en las capturas (que no guardan nada): «--estudio ruta»,
+    // con «--pieza N» y «--vista sagital:0.3» (vista y corte, de 0 a 1).
+    if let Some(path) = arg("--estudio")
+        && let Some(pid) = a.patient
+    {
+        let kind = if [".stl", ".ply", ".obj"].iter().any(|e| path.to_lowercase().ends_with(e)) { model::ImageKind::Escaneo3D } else { model::ImageKind::Tac };
+        let source = a.db.connectors.iter().find(|c| c.kind == kind).map(|c| c.name.clone()).unwrap_or_else(|| "Importada".into());
+        let teeth = arg("--pieza").and_then(|s| s.parse::<u8>().ok()).into_iter().collect();
+        let id = a.db.new_id();
+        a.db.images.push(model::PatientImage { id, patient_id: pid, kind, date: a.today, teeth, path, source, notes: String::new(), demo: false, sha: String::new() });
+        a.img.selected = Some(id);
+    }
+    // el enlace con un aparato abierto en «Imágenes y enlaces» («--enlace 3»)
+    if let Some(n) = arg("--enlace").and_then(|s| s.parse::<u32>().ok()) {
+        a.img.edit_connector = Some(n);
+    }
+    if let Some(v) = arg("--vista") {
+        let (name, at) = v.split_once(':').unwrap_or((&v, "0.5"));
+        let view = match model::fold(name).as_str() {
+            "coronal" => Some(dicom::View::Coronal),
+            "sagital" => Some(dicom::View::Sagital),
+            "axial" => Some(dicom::View::Axial),
+            _ => None,
+        };
+        a.img.v3d.start = view.map(|v| (v, at.parse().unwrap_or(0.5)));
+    }
+    // la imagen elegida al lado de otra del mismo tipo y del mismo paciente
+    if args.iter().any(|x| x == "--comparar")
+        && let Some(sel) = a.img.selected.and_then(|s| a.db.images.iter().find(|i| i.id == s)).cloned()
+    {
+        a.img.compare = a.db.images.iter().find(|i| i.patient_id == sel.patient_id && i.id != sel.id && i.kind == sel.kind).map(|i| i.id);
+    }
+    if let Some(n) = arg("--agente").and_then(|s| s.parse::<u32>().ok()) {
+        a.ia.edit = Some(n);
+    }
+    if args.iter().any(|x| x == "--radiografia") {
+        a.odg.dark = true;
+    }
+    // agenda en un día concreto («--fecha 2026-11-10»; «--fecha online» = el de la primera cita pedida por internet)
+    if let Some(f) = arg("--fecha") {
+        let d = if f == "online" { a.db.booking_requests.iter().map(|r| r.date).min() } else { chrono::NaiveDate::parse_from_str(&f, "%Y-%m-%d").ok() };
+        if let Some(d) = d {
+            a.agenda.date = d;
+        }
+    }
+    // cita online publicada desde este ordenador (para verla en Configuración)
+    if args.iter().any(|x| x == "--cita-online") {
+        a.db.booking.enabled = true;
+        a.db.booking.station = shared::machine_name();
+    }
+    // dos huecos libres de ejemplo (uno sin ofrecer y otro ya ofrecido) para ver la lista de espera de la agenda
+    if args.iter().any(|x| x == "--huecos") {
+        use chrono::Datelike;
+        let mut d = a.today + chrono::Duration::days(2);
+        while d.weekday().num_days_from_monday() >= 5 || a.db.holidays.iter().any(|h| h.date == d) {
+            d += chrono::Duration::days(1);
+        }
+        let t = |h: u32, m: u32| chrono::NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        for (doc, pid, start, mins) in [(1u32, 100u32, t(16, 30), 30u32), (4, 103, t(10, 0), 45)] {
+            a.db.appointments.retain(|x| !(x.date == d && x.doctor_id == doc && x.start < start + chrono::Duration::minutes(mins as i64) && start < x.end()));
+            let id = a.db.new_id();
+            a.db.appointments.push(model::Appointment {
+                id,
+                date: d,
+                start,
+                minutes: mins,
+                patient_id: Some(pid),
+                free_name: String::new(),
+                phone: String::new(),
+                doctor_id: doc,
+                box_id: doc,
+                reason: "Revisión".into(),
+                treatment_code: String::new(),
+                state: model::ApptState::Anulada,
+                notes: "Anulada por el paciente".into(),
+                arrived_at: None,
+                seen_at: None,
+                finished_at: None,
+                reminder_sent: false,
+                first_visit: false,
+                center_id: 1,
+            });
+            if doc == 4
+                && let Ok(o) = a.db.create_offer(slot_offer::FreeSlot { doctor: doc, date: d, start, minutes: mins, center: 1 }, Some(id), model::now())
+            {
+                a.db.offer_messages(o);
+            }
+        }
+        a.agenda.date = d;
+    }
+    // horario de ejemplo (para verlo en la agenda y en Configuración): jornada partida de
+    // lunes a jueves, viernes y sábado por la mañana, y el Dr. Navarro solo los miércoles por la tarde
+    if args.iter().any(|x| x == "--horario") {
+        use horario::{Shift, Week};
+        let t = |h: u32| chrono::NaiveTime::from_hms_opt(h, 0, 0).unwrap();
+        let mut w = Week::default();
+        for d in 0..4 {
+            w.0[d] = vec![Shift::new(t(9), t(14)), Shift::new(t(16), t(20))];
+        }
+        w.0[4] = vec![Shift::new(t(9), t(15))];
+        w.0[5] = vec![Shift::new(t(9), t(14))];
+        a.db.config.hours = Some(w);
+        let mut nav = Week::default();
+        nav.0[2] = vec![Shift::new(t(16), t(20))];
+        if let Some(c) = a.db.collaborators.iter_mut().find(|c| c.id == 2) {
+            c.hours = Some(nav);
+        }
+        a.lists.collab_sel = Some(2);
+    }
+    // contraseña olvidada: «--recuperar» abre «¿Ha olvidado la contraseña?» de
+    // Dirección; «--recuperar inicial», sin haberla cambiado nunca;
+    // «--recuperar codigo», el código que se da al crearlo
+    if let Some(i) = args.iter().position(|x| x == "--recuperar")
+        && let Some(id) = a.db.users.iter().find(|u| u.profile == users::Profile::Direccion).map(|u| u.id)
+    {
+        let mode = args.get(i + 1).cloned().unwrap_or_default();
+        if mode == "codigo" {
+            a.user_id = Some(id);
+            a.login.recovery_code = Some((a.user_id, "7K2M-9XQ4-PD3T-V8HB".into()));
+        } else {
+            if mode != "inicial" {
+                let _ = a.db.set_pin(id, "captura-4821");
+                let _ = a.db.new_recovery_code(id);
+            }
+            a.user_id = None;
+            a.login.selected = Some(id);
+            a.login.forgot = true;
+        }
+    }
+    // código del móvil: «--doble-factor» abre su activación para la Dra. Ruiz;
+    // «--doble-factor entrar», el segundo paso de la pantalla de acceso
+    if args.iter().any(|x| x == "--doble-factor")
+        && let Some(id) = a.db.users.iter().find(|u| u.name.starts_with("Dra. Ruiz")).map(|u| u.id)
+    {
+        let secret = totp::new_secret().unwrap_or_default();
+        if arg("--doble-factor").as_deref() == Some("entrar") {
+            if let Some(u) = a.db.users.iter_mut().find(|u| u.id == id) {
+                u.totp_secret = secret;
+            }
+            a.user_id = None;
+            a.login.selected = Some(id);
+            a.login.pending_code = Some(id);
+        } else {
+            a.screen = app::Screen::Config;
+            a.lists.cfg_tab = screens::config::CfgTab::Usuarios;
+            a.login.edit_user = Some(id);
+            a.login.enroll = Some((id, secret, String::new()));
+        }
+    }
+    if args.iter().any(|x| x == "--recetas") {
+        a.docs_mode = 1;
+    }
+    // pantallas de la 0.2.4: ayuda, buscador, aceptados sin cita y primera entrada
+    if let Some(n) = arg("--ayuda").and_then(|s| s.parse::<usize>().ok()) {
+        a.help.show(screens::ayuda::Page::ALL[n.min(6)]);
+    }
+    if let Some(q) = arg("--buscar") {
+        a.search = q;
+    }
+    if args.iter().any(|x| x == "--sin-cita") {
+        // en los datos de ejemplo todos tienen cita
+        let today = a.today;
+        a.db.appointments.retain(|x| x.date <= today);
+        for b in a.db.budgets.iter().filter(|b| b.state == model::BudgetState::Pendiente).map(|b| b.id).collect::<Vec<_>>() {
+            a.db.accept_budget(b, today - chrono::Duration::days(12));
+        }
+        buscador::open(a, buscador::Target::Do(buscador::Cmd::SinCita));
+    }
+    if args.iter().any(|x| x == "--bienvenida") {
+        a.login.welcome = Some(screens::login::Welcome::of(a.user_id));
+    }
+    // lo borrado, y el tamaño de letra (en %)
+    if args.iter().any(|x| x == "--papelera") {
+        a.trash = screens::papelera::Trash::sample(&a.db);
+    }
+    if let Some(z) = arg("--letra").and_then(|s| s.parse::<u16>().ok()) {
+        a.display.zoom = z;
+    }
+    if let Some(r) = arg("--report").and_then(|s| s.parse::<usize>().ok()) {
+        a.lists.report_tab = r;
+        a.lists.report_from = a.today - chrono::Duration::days(3650);
+    }
+    if let Some(d) = arg("--dialog") {
+        a.open_dialog_by_name(&d);
+    }
+    // el ordenador principal, encontrado en la red, y el mensaje a Veodar
+    if args.iter().any(|x| x == "--encontrado") {
+        let f = encontrar::Found { name: "RECEPCION".into(), address: "192.168.1.40:8899".into(), pin: "ab".repeat(32) };
+        a.tools.puesto.st.server = f.address.clone();
+        a.tools.puesto.search.found = Some(vec![f]);
+    }
+    if args.iter().any(|x| x == "--pedir-ayuda") {
+        screens::pedir_ayuda::open(a, screens::pedir_ayuda::Topic::Datos);
+    }
+    if arg("--scroll").as_deref() == Some("telefonia") {
+        a.phone.scroll_here = true;
+        a.lists.cfg_tab = screens::config::CfgTab::Telefonia;
+    }
+    if arg("--scroll").as_deref() == Some("whatsapp") {
+        a.wa.scroll_here = true;
+        a.lists.cfg_tab = screens::config::CfgTab::Whatsapp;
+    }
+    // abrir un apartado de Configuración por su nombre (p. ej. «--ajustes receta»)
+    if let Some(name) = arg("--ajustes") {
+        let f = model::fold(&name);
+        if let Some(t) = screens::config::CfgTab::GROUPS.iter().flat_map(|g| g.1.iter()).find(|t| model::fold(t.label()).contains(&f)) {
+            screens::config::open(a, *t);
+        }
+    }
+    // fichero ya leído en Configuración › Importar («--ajustes importar --importar pacientes.csv»)
+    if let Some(f) = arg("--importar")
+        && let Ok(s) = extra::read_table(&f)
+    {
+        a.imp.map = extra::guess_mapping(a.imp.kind, &s.headers);
+        a.imp.path = f;
+        a.imp.sheet = Some(s);
+    }
+    // migración: hojas de una carpeta («--ajustes importar --migracion carpeta [--simulacro]»)
+    if let Some(dir) = arg("--migracion") {
+        let _ = a.imp.mig.load_folder(&dir);
+        if args.iter().any(|x| x == "--simulacro") {
+            let rep = migracion::dry_run(&a.db, &a.imp.mig.src(), &a.imp.mig.options(a.today));
+            a.imp.mig.status = format!("Simulacro: {}", rep.summary());
+            a.imp.mig.report = Some((true, rep));
+            a.imp.mig.fresh = true;
+        }
+    }
 }

@@ -322,6 +322,9 @@ pub struct MedEntry {
     /// calculan como siempre para no cambiar lo ya cobrado o facturado.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exact: bool,
+    /// Ya enviado a la gestoría: en qué envío y en qué albarán (ver `albaranes`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advisor: Option<crate::albaranes::Sent>,
 }
 
 /// Importe de una línea: exacto (D-29) o como antes (los datos de antes).
@@ -763,6 +766,9 @@ pub struct ClinicConfig {
     /// Avisar cuando se publique una versión nueva (ver `novedades`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub update_notice: bool,
+    /// El programa de la gestoría y sus códigos (ver `albaranes`).
+    #[serde(default, skip_serializing_if = "crate::albaranes::Settings::is_default")]
+    pub advisor: crate::albaranes::Settings,
 }
 
 // Listas que empiezan con contenido (para los datos guardados por versiones que no las tenían).
@@ -2037,6 +2043,7 @@ impl Db {
             tariff_id: tariff,
             center_id: self.config.current_center,
             settled_elsewhere: false,
+            advisor: None,
         });
         if state == TxState::Realizado {
             self.after_realized(id);
@@ -2272,6 +2279,7 @@ impl Db {
                 tariff_id: b.tariff_id,
                 center_id: self.config.current_center,
                 settled_elsewhere: false,
+                advisor: None,
             });
         }
         // Recall de seguimiento cancelado al aceptar.
