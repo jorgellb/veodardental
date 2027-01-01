@@ -155,171 +155,174 @@ pub fn edit_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
     let locked = app.db.plan_locked(id);
     crate::theme::modal("budget_dlg").show(ctx, |ui| {
         ui.set_width(980.0);
+        let top = ui.cursor().top();
         ui.horizontal(|ui| {
             title(ui, &format!("Presupuesto #{} · {}", b.id, app.db.patient_name(b.patient_id)), &format!("Creado el {} · válido hasta {}", fmt_date(b.date), fmt_date(b.expires())));
             right_aligned(ui, |ui| {
                 pill(ui, b.state.label(), state_color(b.state));
             });
         });
-        card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add_enabled_ui(editable, |ui| {
-                ui.horizontal(|ui| {
-                    field(ui, "Título", &mut b.title, 320.0);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Doctor").size(13.5).color(MUTED()));
-                        crate::theme::combo("b_doc").width(130.0).selected_text(app.db.doctor_alias(b.doctor_id)).show_ui(ui, |ui| {
-                            for c in &app.db.collaborators {
-                                ui.selectable_value(&mut b.doctor_id, c.id, &c.alias);
-                            }
-                        });
-                    });
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Tarifa").size(13.5).color(MUTED()));
-                        let before = b.tariff_id;
-                        crate::theme::combo("b_tar").width(190.0).selected_text(app.db.tariff_name(b.tariff_id)).show_ui(ui, |ui| {
-                            for t in &app.db.tariffs {
-                                ui.selectable_value(&mut b.tariff_id, t.id, &t.name);
-                            }
-                        });
-                        if before != b.tariff_id {
-                            for l in b.lines.iter_mut() {
-                                l.price = app.db.price_for(&l.code, b.tariff_id);
-                            }
-                        }
-                    });
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Validez (días)").size(13.5).color(MUTED()));
-                        ui.add(crate::theme::number(&mut b.valid_days).range(1..=730));
-                    });
-                });
-            });
-        });
-        ui.add_space(6.0);
-        card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            section(ui, "Líneas");
-            let tbl = Table::new("blines", vec![("Código", 64.0), ("Tratamiento", 250.0), ("Piezas", 110.0), ("Fase", 60.0), ("Uds.", 70.0), ("Precio", 100.0), ("Dto. %", 80.0), ("Importe", 110.0), ("", 40.0)]);
-            tbl.header(ui);
-            let mut remove = None;
-            for (i, l) in b.lines.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    lab(ui, 60.0, &l.code);
-                    lab(ui, 246.0, &l.description);
-                    let teeth: Vec<String> = l.teeth.iter().map(|t| t.to_string()).collect();
-                    lab(ui, 106.0, teeth.join("-"));
-                    ui.add_enabled_ui(editable, |ui| {
-                        let mut ph = l.phase as u32 + 1;
-                        if ui.add_sized([56.0, 32.0], crate::theme::number(&mut ph).range(1..=9)).on_hover_text("Fase del plan de tratamiento").changed() {
-                            l.phase = (ph - 1) as u8;
-                        }
-                        ui.add_sized([66.0, 32.0], crate::theme::number(&mut l.units).range(1..=99));
-                        ui.add_sized([96.0, 32.0], crate::theme::number(&mut l.price).range(0.0..=100000.0).speed(1.0).min_decimals(2).suffix(" €"));
-                        ui.add_sized([76.0, 32.0], crate::theme::quantity(&mut l.discount_pct).range(0.0..=100.0).speed(0.5).suffix(" %"));
-                    });
-                    lab(ui, 106.0, RichText::new(money(l.amount())).family(crate::theme::sb()));
-                    if editable && crate::theme::small(ui, "✖").clicked() {
-                        remove = Some(i);
-                    }
-                });
-            }
-            if let Some(i) = remove {
-                b.lines.remove(i);
-            }
-            if editable {
-                add_line(app, ui, &mut b);
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
+        let (_, body) = modal_body(ui, "budget_body", top, |ui| {
+            card(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.add_enabled_ui(editable, |ui| {
-                    ui.label("Descuento global:");
-                    let key = egui::Id::unique(("gdisc", b.id));
-                    let mut g: f64 = ui.data_mut(|d| d.get_temp(key)).unwrap_or(0.0);
-                    ui.add(crate::theme::quantity(&mut g).range(0.0..=100.0).suffix(" %"));
-                    if ui.button("Aplicar a todas las líneas").clicked() {
-                        for l in b.lines.iter_mut() {
-                            l.discount_pct = g;
-                        }
-                    }
-                    ui.data_mut(|d| d.insert_temp(key, g));
-                });
-                right_aligned(ui, |ui| {
-                    ui.label(RichText::new(format!("TOTAL {}", money(b.total()))).size(22.5).family(crate::theme::sb()).color(ACCENT));
-                    let gross: f64 = b.lines.iter().map(|l| l.price * l.units as f64).sum();
-                    if gross > b.total() + 0.005 {
-                        muted(ui, format!("Bruto {} · ahorro {}", money(gross), money(gross - b.total())));
-                    }
-                });
-            });
-        });
-        ui.add_space(6.0);
-        ui.columns(2, |cols| {
-            card(&mut cols[0], |ui| {
-                ui.set_width(ui.available_width());
-                section(ui, "Financiación");
-                let mut has = b.plan.is_some();
-                if let Some(why) = &locked {
-                    ui.label(RichText::new(format!("🔒 El plan ya no se puede cambiar: {why}.")).color(WARN).size(13.0));
-                }
-                ui.add_enabled_ui(b.state != BudgetState::Cerrado && locked.is_none(), |ui| {
-                    if ui.checkbox(&mut has, "Pagar a plazos").changed() {
-                        b.plan = if has { Some(FinancePlan { down_payment: 0.0, installments: 6, first_date: add_months(app.today, 1), every_months: 1, paid: vec![false; 6], exact: true }) } else { None };
-                    }
-                    let total = b.total();
-                    if let Some(pl) = &mut b.plan {
-                        ui.horizontal(|ui| {
-                            ui.label("Entrada");
-                            ui.add(crate::theme::number(&mut pl.down_payment).range(0.0..=total).speed(10.0).min_decimals(2).suffix(" €"));
-                            ui.label("Cuotas");
-                            if ui.add(crate::theme::number(&mut pl.installments).range(1..=60)).changed() {
-                                pl.paid.resize(pl.installments as usize, false);
-                            }
-                            ui.label("cada");
-                            ui.add(crate::theme::number(&mut pl.every_months).range(1..=12).suffix(" mes"));
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Primera cuota:");
-                            crate::screens::date_picker(ui, &format!("plan_first{}", b.id), &mut pl.first_date);
-                        });
-                        ui.label(RichText::new(pl.installments_text(total)).family(crate::theme::sb()));
-                        muted(ui, format!("Última cuota: {}", fmt_date(pl.due_date(pl.installments.saturating_sub(1)))));
-                    }
-                });
-            });
-            card(&mut cols[1], |ui| {
-                ui.set_width(ui.available_width());
-                section(ui, "Notas y seguimiento");
-                ui.add(egui::TextEdit::multiline(&mut b.notes).desired_rows(3).desired_width(f32::INFINITY).hint_text("Observaciones para el paciente"));
-                if let Some(d) = b.accepted_on {
-                    ui.label(RichText::new(format!("Aceptado el {}", fmt_date(d))).color(OK));
-                }
-                if let Some(d) = b.rejected_on {
-                    ui.label(RichText::new(format!("Rechazado el {}: {}", fmt_date(d), b.reject_reason)).color(DANGER));
-                }
-                if b.state == BudgetState::Pendiente {
                     ui.horizontal(|ui| {
-                        ui.add_sized([220.0, 32.0], egui::TextEdit::singleline(&mut app.lists.reject_reason).hint_text("Motivo de rechazo"));
-                        if ui.button("Rechazar").clicked() {
-                            reject = true;
+                        field(ui, "Título", &mut b.title, 320.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Doctor").size(13.5).color(MUTED()));
+                            crate::theme::combo("b_doc").width(130.0).selected_text(app.db.doctor_alias(b.doctor_id)).show_ui(ui, |ui| {
+                                for c in &app.db.collaborators {
+                                    ui.selectable_value(&mut b.doctor_id, c.id, &c.alias);
+                                }
+                            });
+                        });
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Tarifa").size(13.5).color(MUTED()));
+                            let before = b.tariff_id;
+                            crate::theme::combo("b_tar").width(190.0).selected_text(app.db.tariff_name(b.tariff_id)).show_ui(ui, |ui| {
+                                for t in &app.db.tariffs {
+                                    ui.selectable_value(&mut b.tariff_id, t.id, &t.name);
+                                }
+                            });
+                            if before != b.tariff_id {
+                                for l in b.lines.iter_mut() {
+                                    l.price = app.db.price_for(&l.code, b.tariff_id);
+                                }
+                            }
+                        });
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Validez (días)").size(13.5).color(MUTED()));
+                            ui.add(crate::theme::number(&mut b.valid_days).range(1..=730));
+                        });
+                    });
+                });
+            });
+            ui.add_space(6.0);
+            card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                section(ui, "Líneas");
+                let tbl = Table::new("blines", vec![("Código", 64.0), ("Tratamiento", 250.0), ("Piezas", 110.0), ("Fase", 60.0), ("Uds.", 70.0), ("Precio", 100.0), ("Dto. %", 80.0), ("Importe", 110.0), ("", 40.0)]);
+                tbl.header(ui);
+                let mut remove = None;
+                for (i, l) in b.lines.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        lab(ui, 60.0, &l.code);
+                        lab(ui, 246.0, &l.description);
+                        let teeth: Vec<String> = l.teeth.iter().map(|t| t.to_string()).collect();
+                        lab(ui, 106.0, teeth.join("-"));
+                        ui.add_enabled_ui(editable, |ui| {
+                            let mut ph = l.phase as u32 + 1;
+                            if ui.add_sized([56.0, 32.0], crate::theme::number(&mut ph).range(1..=9)).on_hover_text("Fase del plan de tratamiento").changed() {
+                                l.phase = (ph - 1) as u8;
+                            }
+                            ui.add_sized([66.0, 32.0], crate::theme::number(&mut l.units).range(1..=99));
+                            ui.add_sized([96.0, 32.0], crate::theme::number(&mut l.price).range(0.0..=100000.0).speed(1.0).min_decimals(2).suffix(" €"));
+                            ui.add_sized([76.0, 32.0], crate::theme::quantity(&mut l.discount_pct).range(0.0..=100.0).speed(0.5).suffix(" %"));
+                        });
+                        lab(ui, 106.0, RichText::new(money(l.amount())).family(crate::theme::sb()));
+                        if editable && crate::theme::small(ui, "✖").clicked() {
+                            remove = Some(i);
                         }
                     });
                 }
+                if let Some(i) = remove {
+                    b.lines.remove(i);
+                }
+                if editable {
+                    add_line(app, ui, &mut b);
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(editable, |ui| {
+                        ui.label("Descuento global:");
+                        let key = egui::Id::unique(("gdisc", b.id));
+                        let mut g: f64 = ui.data_mut(|d| d.get_temp(key)).unwrap_or(0.0);
+                        ui.add(crate::theme::quantity(&mut g).range(0.0..=100.0).suffix(" %"));
+                        if ui.button("Aplicar a todas las líneas").clicked() {
+                            for l in b.lines.iter_mut() {
+                                l.discount_pct = g;
+                            }
+                        }
+                        ui.data_mut(|d| d.insert_temp(key, g));
+                    });
+                    right_aligned(ui, |ui| {
+                        ui.label(RichText::new(format!("TOTAL {}", money(b.total()))).size(22.5).family(crate::theme::sb()).color(ACCENT));
+                        let gross: f64 = b.lines.iter().map(|l| l.price * l.units as f64).sum();
+                        if gross > b.total() + 0.005 {
+                            muted(ui, format!("Bruto {} · ahorro {}", money(gross), money(gross - b.total())));
+                        }
+                    });
+                });
             });
-        });
-        ui.add_space(6.0);
-        plan_card(app, ui, &mut b, editable, &mut plan_act, &mut open_other);
-        // enviarlo para firmar por internet (con la página de cita online activada)
-        if app.db.booking.enabled && app.db.booking.budgets && (b.state == BudgetState::Pendiente || app.db.budget_link(b.id).is_some()) {
             ui.add_space(6.0);
-            crate::screens::cita_online::budget_link_row(app, ui, b.id);
-        }
-        // pago por internet del presupuesto y de la próxima cuota sin pagar
-        if !matches!(b.state, BudgetState::Rechazado | BudgetState::Cerrado) {
-            crate::screens::pagos::pay_row(app, ui, crate::pago::PayFor::Budget(b.id), "Pago por internet");
-            if let Some(i) = b.plan.as_ref().and_then(|pl| (0..pl.installments).find(|i| !pl.paid.get(*i as usize).copied().unwrap_or(false))) {
-                crate::screens::pagos::pay_row(app, ui, crate::pago::PayFor::Installment(b.id, i), &format!("Cuota {} por internet", i + 1));
+            ui.columns(2, |cols| {
+                card(&mut cols[0], |ui| {
+                    ui.set_width(ui.available_width());
+                    section(ui, "Financiación");
+                    let mut has = b.plan.is_some();
+                    if let Some(why) = &locked {
+                        ui.label(RichText::new(format!("🔒 El plan ya no se puede cambiar: {why}.")).color(WARN).size(13.0));
+                    }
+                    ui.add_enabled_ui(b.state != BudgetState::Cerrado && locked.is_none(), |ui| {
+                        if ui.checkbox(&mut has, "Pagar a plazos").changed() {
+                            b.plan = if has { Some(FinancePlan { down_payment: 0.0, installments: 6, first_date: add_months(app.today, 1), every_months: 1, paid: vec![false; 6], exact: true }) } else { None };
+                        }
+                        let total = b.total();
+                        if let Some(pl) = &mut b.plan {
+                            ui.horizontal(|ui| {
+                                ui.label("Entrada");
+                                ui.add(crate::theme::number(&mut pl.down_payment).range(0.0..=total).speed(10.0).min_decimals(2).suffix(" €"));
+                                ui.label("Cuotas");
+                                if ui.add(crate::theme::number(&mut pl.installments).range(1..=60)).changed() {
+                                    pl.paid.resize(pl.installments as usize, false);
+                                }
+                                ui.label("cada");
+                                ui.add(crate::theme::number(&mut pl.every_months).range(1..=12).suffix(" mes"));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Primera cuota:");
+                                crate::screens::date_picker(ui, &format!("plan_first{}", b.id), &mut pl.first_date);
+                            });
+                            ui.label(RichText::new(pl.installments_text(total)).family(crate::theme::sb()));
+                            muted(ui, format!("Última cuota: {}", fmt_date(pl.due_date(pl.installments.saturating_sub(1)))));
+                        }
+                    });
+                });
+                card(&mut cols[1], |ui| {
+                    ui.set_width(ui.available_width());
+                    section(ui, "Notas y seguimiento");
+                    ui.add(egui::TextEdit::multiline(&mut b.notes).desired_rows(3).desired_width(f32::INFINITY).hint_text("Observaciones para el paciente"));
+                    if let Some(d) = b.accepted_on {
+                        ui.label(RichText::new(format!("Aceptado el {}", fmt_date(d))).color(OK));
+                    }
+                    if let Some(d) = b.rejected_on {
+                        ui.label(RichText::new(format!("Rechazado el {}: {}", fmt_date(d), b.reject_reason)).color(DANGER));
+                    }
+                    if b.state == BudgetState::Pendiente {
+                        ui.horizontal(|ui| {
+                            ui.add_sized([220.0, 32.0], egui::TextEdit::singleline(&mut app.lists.reject_reason).hint_text("Motivo de rechazo"));
+                            if ui.button("Rechazar").clicked() {
+                                reject = true;
+                            }
+                        });
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            plan_card(app, ui, &mut b, editable, &mut plan_act, &mut open_other);
+            // enviarlo para firmar por internet (con la página de cita online activada)
+            if app.db.booking.enabled && app.db.booking.budgets && (b.state == BudgetState::Pendiente || app.db.budget_link(b.id).is_some()) {
+                ui.add_space(6.0);
+                crate::screens::cita_online::budget_link_row(app, ui, b.id);
             }
-        }
+            // pago por internet del presupuesto y de la próxima cuota sin pagar
+            if !matches!(b.state, BudgetState::Rechazado | BudgetState::Cerrado) {
+                crate::screens::pagos::pay_row(app, ui, crate::pago::PayFor::Budget(b.id), "Pago por internet");
+                if let Some(i) = b.plan.as_ref().and_then(|pl| (0..pl.installments).find(|i| !pl.paid.get(*i as usize).copied().unwrap_or(false))) {
+                    crate::screens::pagos::pay_row(app, ui, crate::pago::PayFor::Installment(b.id, i), &format!("Cuota {} por internet", i + 1));
+                }
+            }
+        });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if b.state == BudgetState::Pendiente {
@@ -358,6 +361,7 @@ pub fn edit_dialog(app: &mut App, ctx: &egui::Context, id: u32) -> Dialog {
                 }
             });
         });
+        body.end(ui);
     });
     if serde_json::to_string(&b).unwrap_or_default() != original {
         let was = app.db.budgets.iter().find(|x| x.id == id).and_then(|x| x.plan.clone());

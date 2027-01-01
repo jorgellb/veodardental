@@ -2513,7 +2513,7 @@ Revisión de seguridad automática de lo subido con la primera etiqueta `v0.2.2`
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
 | `cargo test --workspace --all-targets --locked` | 0 | 672 pasan (670 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas |
 
-## E-101 «Guardar paciente» siempre a la vista
+## E-101 Los botones del paciente y del presupuesto, siempre a la vista
 
 Versión pequeña, sobre la 0.2.2 publicada y sin las mejoras de la rama `autonomia/fases-0-6` (allí están E-096 a E-100, por eso el número).
 
@@ -2521,7 +2521,8 @@ Versión pequeña, sobre la 0.2.2 publicada y sin las mejoras de la rama `autono
 - **Ahora:** los datos se desplazan y el título, el aviso de posible duplicado y los botones no se mueven. La prueba da de alta a un paciente en ocho tamaños de pantalla (`ui_tests::a_new_patient_can_be_saved_on_any_screen`), y falló antes de corregirlo.
 - **Datos de ejemplo:** a fin de año ponían una petición de cita en Año Nuevo, que no se puede confirmar, y con ella fallaba una prueba de la 0.2.2 (`booking::tests::the_sample_requests_can_be_confirmed_any_day`). No afecta a los datos de una clínica.
 - **Una prueba que fallaba a veces:** `local::tests::the_director_is_reset_only_with_the_program_closed`, porque los programas que lanzan otras pruebas a la vez heredan un instante el bloqueo de los datos (comprobado: 0 de 1000 sin ellos y 908 de 1000 con ellos). Ahora espera. El programa no cambia.
-- **Queda igual que en la 0.2.2:** en portátiles, «Aceptar presupuesto» y «Guardar y cerrar» del presupuesto también quedan fuera.
+- **Presupuesto:** en portátiles, «Aceptar presupuesto» y «Guardar y cerrar» también quedaban fuera (a 1100 × 680, en el píxel 912). Lleva el mismo arreglo. La prueba acepta y cierra un presupuesto de doce líneas a plazos en los ocho tamaños (`ui_tests::a_budget_can_be_accepted_on_any_screen`), y falló antes de corregirlo. Visto también en el programa a 1100 × 680, 1366 × 705 y 1920 × 1017.
+- **Cambio de año:** `server::tests::a_group_of_two_clinics_adds_up_their_summaries` tenía escrito 2026 y falló el 01/01/2027. Ahora mira los últimos 365 días. El programa no cambia. Con el reloj del proceso adelantado 2, 90 y 364 días pasan todas menos `entrada::tests::a_device_folder_is_read_without_waiting_for_files_still_being_written`, que compara con la hora real de los ficheros y no admite ese truco.
 - **Sin probar:** en Windows ni en macOS.
 - **Batería:**
 
@@ -2529,6 +2530,6 @@ Versión pequeña, sobre la 0.2.2 publicada y sin las mejoras de la rama `autono
 |---|---|---|
 | `cargo fmt --all -- --check` | 0 | — |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
-| `cargo test --workspace --all-targets --locked` | 0 | 674 pasan (672 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test --workspace --all-targets --locked` | 0 | 675 pasan (673 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
