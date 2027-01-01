@@ -655,6 +655,80 @@ fn the_month_is_sent_in_the_format_of_the_accountants_program() {
     }
 }
 
+/// Con un programa que no está en la lista: se carga su plantilla, se ve qué va en
+/// cada columna y el envío sale con ellas. Un fichero que no lo es no cambia nada.
+#[test]
+fn the_month_is_sent_with_the_template_of_any_other_program() {
+    use crate::plantilla::{Field, tests as plantilla};
+    let mut h = laptop();
+    let month = {
+        let a = h.state_mut();
+        let m = a.lists.gest_month;
+        a.db.entries.retain(|e| e.date < m.first() && !m.prev().has(e.date));
+        let e = a.db.add_entry(101, "0101", vec![], vec![], crate::model::TxState::Realizado, 1, m.first());
+        a.db.entries.iter_mut().find(|x| x.id == e).unwrap().price = 50.0;
+        a.db.config.advisor.program = "Plantilla".into();
+        a.screen = Screen::Gestoria;
+        m
+    };
+    steps(&mut h, 3);
+    h.get_by_label_contains("⚠ Pida a su gestoría la plantilla de su programa");
+    let choose = |h: &mut Harness<'static, App>, name: &str, text: &str| {
+        elegir::tests::will_choose(Some(plantilla::file(name, text.as_bytes())));
+        h.get_by_label("📂 Elegir…").click();
+        steps(h, 4);
+    };
+    choose(&mut h, "mia.csv", "Fecha*;Cliente*;Descripción;Importe;Almacén*;Nº factura\n");
+    assert_eq!(elegir::tests::asked(), [What::File(elegir::TABLES)]);
+    h.get_by_label("Plantilla «mia.csv», con 6 columnas");
+    h.get_by_label("⚠ La plantilla las marca como obligatorias y van vacías: Almacén*.");
+    h.get_by_label_contains("El número de la factura lo pone su gestoría");
+    // lo que va a salir en cada una
+    let name = h.state().db.patient_name(101);
+    for want in ["Descripción", "50,00", &name] {
+        assert!(h.query_all_by_label(want).next().is_some(), "{want}");
+    }
+    assert!(crate::ui_tests::offscreen(&h, 1366.0).is_empty(), "{:?}", crate::ui_tests::offscreen(&h, 1366.0));
+    // se dice qué va en el almacén
+    let t = h.state_mut().db.config.advisor.template.as_mut().unwrap();
+    t.columns[4].set(Field::Text);
+    t.columns[4].text = "GEN".into();
+    steps(&mut h, 3);
+    assert!(h.query_by_label_contains("obligatorias").is_none());
+    h.get_by_label("Ocultar las columnas").click();
+    steps(&mut h, 3);
+    h.get_by_label("Ver las columnas ›");
+    // un fichero que no es una plantilla: se dice, y sigue la de antes
+    let before = h.state().db.config.advisor.template.clone();
+    choose(&mut h, "carta.txt", "Hola, buenos días\n");
+    assert_eq!(h.state().db.config.advisor.template, before);
+    h.get_by_label("⬇ Preparar el envío").click();
+    steps(&mut h, 3);
+    let dir = crate::screens::gestoria::folder().join(format!("{}_envio-001_Plantilla", month.key()));
+    let text = std::fs::read_to_string(dir.join("albaranes.csv")).unwrap();
+    assert!(text.starts_with("Fecha*;Cliente*;Descripción;Importe;Almacén*;Nº factura\r\n") && text.contains(&format!(";{name};")) && text.ends_with(";50,00;GEN;\r\n"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// El programa y su plantilla los cambia Dirección: los demás ven cuál es.
+#[test]
+fn only_management_changes_the_template() {
+    let mut h = laptop();
+    {
+        let a = h.state_mut();
+        (a.db.config.advisor.program, a.db.config.advisor.template) = ("Plantilla".into(), Some(crate::plantilla::tests::simple()));
+        a.screen = Screen::Gestoria;
+        a.lists.gest_codes = true;
+    }
+    steps(&mut h, 3);
+    h.get_by_label("📂 Elegir…");
+    let id = h.state().db.users.iter().find(|u| u.profile == crate::users::Profile::Recepcion).map(|u| u.id).unwrap();
+    h.state_mut().user_id = Some(id);
+    steps(&mut h, 3);
+    h.get_by_label("Plantilla «Plantilla de ejemplo.xlsx», con 9 columnas");
+    assert!(h.query_by_label("📂 Elegir…").is_none() && h.query_by_label("Ocultar las columnas").is_none());
+}
+
 /// Lo que se enviaba a la AEAT y no consta allí se dice en Inicio y lleva a las
 /// facturas anteriores, hasta que Dirección dice que lo ha hablado.
 #[test]

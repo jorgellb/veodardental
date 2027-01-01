@@ -4,20 +4,22 @@
 use super::gestoria::{capital, folder, month_picker, no_nif, warning};
 use crate::albaranes::{self, Program};
 use crate::app::{App, ChainOp, PatTab};
+use crate::elegir;
 use crate::model::*;
+use crate::plantilla;
 use crate::theme::*;
 use crate::users::Perm;
 use egui::Ui;
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let month = app.lists.gest_month;
-    let (waiting, done, missing) = (albaranes::pending(&app.db, month, app.lists.gest_names), albaranes::batches(&app.db, month), albaranes::missing(&app.db.config.advisor));
+    let (waiting, done, missing) = (albaranes::pending(&app.db, month, app.lists.gest_names), albaranes::batches(&app.db, month), albaranes::not_ready(&app.db.config.advisor));
     let all_centers = !app.sees_some_centers();
     let (mut send, mut again) = (false, None);
     ui.horizontal(|ui| {
         title(ui, "Enviar a la gestoría", "Los tratamientos del mes en un fichero para su programa: ella los importa y hace las facturas");
         right_aligned(ui, |ui| {
-            send = ui.add_enabled_ui(!waiting.is_empty() && missing.is_empty() && all_centers, |ui| primary(ui, "⬇ Preparar el envío")).inner.clicked();
+            send = ui.add_enabled_ui(!waiting.is_empty() && missing.is_none() && all_centers, |ui| primary(ui, "⬇ Preparar el envío")).inner.clicked();
             if !done.is_empty()
                 && ui.button("📂 Abrir la carpeta").clicked()
                 && let Err(e) = crate::screens::imagenes::open_folder(&folder())
@@ -37,8 +39,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             ui.checkbox(&mut app.lists.gest_names, "Con el nombre de cada tratamiento").on_hover_text("Es un dato de salud. Sin marcar, pone «Servicios de odontología». Pregunte a su gestoría si lo necesita");
         });
         codes(app, ui);
-        if !missing.is_empty() {
-            warning(ui, format!("⚠ Pida a su gestoría: {}.", missing.join(", ")));
+        if app.db.config.advisor.program() == Program::Plantilla {
+            template(app, ui, waiting.first());
+        }
+        if let Some(why) = &missing {
+            warning(ui, format!("⚠ {why}"));
         }
         if !all_centers {
             warning(ui, "⚠ El envío es de toda la clínica: lo hace quien ve todos los centros.");
@@ -126,7 +131,7 @@ fn codes(app: &mut App, ui: &mut Ui) {
         return;
     }
     // con lo que hace falta ya puesto, se recogen: no cambian de un mes a otro
-    let lacking = !albaranes::missing(&app.db.config.advisor).is_empty();
+    let lacking = albaranes::not_ready(&app.db.config.advisor).is_some();
     app.lists.gest_codes |= lacking;
     if !app.lists.gest_codes || !lacking {
         let text = if app.lists.gest_codes { "Ocultar los códigos" } else { "Códigos que le da su gestoría ›" };
@@ -146,6 +151,90 @@ fn codes(app: &mut App, ui: &mut Ui) {
     if app.db.config.advisor != before {
         app.changed();
     }
+}
+
+/// La plantilla de su programa: cargarla y decir qué va en cada columna. Los ejemplos
+/// son del primer albarán que falta por enviar.
+fn template(app: &mut App, ui: &mut Ui, sample: Option<&albaranes::Note>) {
+    let can = app.can(Perm::Configuracion);
+    let now = app.db.config.advisor.template.clone();
+    let ready = albaranes::not_ready(&app.db.config.advisor).is_none();
+    app.lists.gest_codes |= now.is_some() && !ready;
+    let open = now.is_some() && can && app.lists.gest_codes;
+    ui.horizontal_wrapped(|ui| {
+        if let Some(t) = &now {
+            let sheet = if t.sheet.is_empty() { String::new() } else { format!(", hoja «{}»", t.sheet) };
+            ui.label(format!("Plantilla «{}», con {} columnas", t.file, t.columns.len())).on_hover_text(format!("{}{sheet}", t.file));
+        }
+        if can && elegir::button(ui, "gest_template", &mut app.lists.gest_template, elegir::What::File(elegir::TABLES)) {
+            match plantilla::read(&app.lists.gest_template) {
+                Ok(t) => {
+                    app.db.config.advisor.template = Some(t);
+                    app.lists.gest_codes = true;
+                    app.changed();
+                }
+                Err(e) => app.warn(e),
+            }
+        }
+        if now.is_some() && can && ready && ui.link(if open { "Ocultar las columnas" } else { "Ver las columnas ›" }).clicked() {
+            app.lists.gest_codes = !open;
+        }
+    });
+    let Some(mut t) = now else { return };
+    let empty = t.empty_required();
+    if !empty.is_empty() {
+        warning(ui, format!("⚠ La plantilla las marca como obligatorias y van vacías: {}.", empty.join(", ")));
+    }
+    if !open {
+        return;
+    }
+    if t.for_invoices() {
+        muted(ui, "Parece una plantilla de facturas. El número de la factura lo pone su gestoría: deje esa columna vacía.");
+    }
+    muted(ui, if sample.is_some() { "Revise qué va en cada columna. A la derecha, lo que saldrá en la primera fila." } else { "Revise qué va en cada columna." });
+    let exempt = app.db.config.vat_exemption.legend();
+    let before = t.clone();
+    // que debajo siga cabiendo lo enviado, también en un portátil
+    let height = (ui.available_height() * 0.5).clamp(110.0, 260.0);
+    egui::ScrollArea::vertical().id_salt("gest_columns").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+        egui::Grid::new("gest_columns_g").num_columns(4).spacing([14.0, 6.0]).show(ui, |ui| {
+            for i in 0..t.columns.len() {
+                let c = &mut t.columns[i];
+                let title = if c.title.is_empty() { format!("Columna {}", crate::libros::col_name(i)) } else { c.title.clone() };
+                cut(ui, &title, 240.0);
+                let field = c.field();
+                combo(("gest_column", i)).selected_text(plantilla::label(field)).width(250.0).show_ui(ui, |ui| {
+                    for (f, _, label) in plantilla::FIELDS {
+                        if c.admits(f) && ui.selectable_label(f == field, label).clicked() {
+                            c.set(f);
+                        }
+                    }
+                });
+                if field == plantilla::Field::Text {
+                    ui.add(egui::TextEdit::singleline(&mut c.text).desired_width(150.0).char_limit(200).hint_text("Qué se escribe"));
+                } else {
+                    ui.label("");
+                }
+                if let Some((n, l)) = sample.and_then(|n| n.lines.first().map(|l| (n, l))) {
+                    cut(ui, &t.example(i, n, l, &exempt), 300.0);
+                }
+                ui.end_row();
+            }
+        });
+    });
+    // si en este dibujo se ha cargado otra, la que vale es la nueva
+    if t != before && app.db.config.advisor.template.as_ref() == Some(&before) {
+        app.db.config.advisor.template = Some(t);
+        app.changed();
+    }
+}
+
+/// Un texto en una línea, cortado si no cabe (entero, al pasar el ratón).
+fn cut(ui: &mut Ui, text: &str, width: f32) {
+    ui.scope(|ui| {
+        ui.set_max_width(width);
+        ui.add(egui::Label::new(text).truncate()).on_hover_text(text);
+    });
 }
 
 /// Lo que ha cambiado después de enviarlo.

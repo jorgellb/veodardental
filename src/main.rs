@@ -76,6 +76,7 @@ mod paths;
 mod perio_voz;
 mod phone;
 mod plan;
+mod plantilla;
 mod portal;
 mod portal_paciente;
 #[cfg(test)]
@@ -376,12 +377,15 @@ fn capture_options(a: &mut app::App, args: &[String]) {
     if let Some(t) = arg("--fact-tab").and_then(|s| s.parse::<u8>().ok()) {
         a.lists.fact_tab = t;
         a.lists.inv_from = a.today - chrono::Duration::days(365);
-        // en los datos de ejemplo hay más movimiento en el mes en curso
-        a.lists.gest_month = gestoria::Month::of(a.today);
+        // en los datos de ejemplo hay más movimiento en el mes en curso, menos el día 1
+        let month = gestoria::Month::of(a.today);
+        a.lists.gest_month = if albaranes::pending(&a.db, month, true).is_empty() { month.prev() } else { month };
         // «Enviar a la gestoría» con otro programa, con un envío hecho y uno cambiado
         if let Some(p) = arg("--gestoria-programa") {
             let c = &mut a.db.config.advisor;
             (c.program, c.article, c.first_client) = (p, "0001".into(), "10000".into());
+            c.template = arg("--gestoria-plantilla").and_then(|f| plantilla::read(&f).ok());
+            a.lists.gest_codes = c.template.is_some();
             if albaranes::assign(&mut a.db, a.lists.gest_month, a.today).is_ok() {
                 let sent: Vec<u32> = a.db.entries.iter().filter(|e| e.advisor.is_some()).map(|e| e.id).collect();
                 for (e, i) in a.db.entries.iter_mut().filter(|e| sent.contains(&e.id)).zip(0..) {

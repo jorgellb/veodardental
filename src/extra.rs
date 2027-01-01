@@ -47,7 +47,7 @@ pub fn read_table(path: &str) -> Result<Sheet, String> {
 
 /// Texto de un fichero CSV: UTF-8 (con o sin BOM), UTF-16 (el «Texto
 /// Unicode» de Excel) o Windows-1252 (el CSV de Excel en español).
-fn decode_text(bytes: &[u8]) -> String {
+pub(crate) fn decode_text(bytes: &[u8]) -> String {
     let utf16 = |b: &[u8], le: bool| {
         let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|&c| if le { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) }).collect();
         String::from_utf16_lossy(&units)
@@ -66,7 +66,7 @@ fn decode_text(bytes: &[u8]) -> String {
 }
 
 /// Carácter de Windows-1252 (de 0x80 a 0x9F no es Latin-1: «€», comillas…).
-fn cp1252(b: u8) -> char {
+pub(crate) fn cp1252(b: u8) -> char {
     const HIGH: [char; 32] = ['€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ'];
     match b {
         0x80..=0x9F => HIGH[(b - 0x80) as usize],
@@ -76,7 +76,7 @@ fn cp1252(b: u8) -> char {
 
 /// Filas de un CSV: un campo entre comillas puede llevar el separador,
 /// saltos de línea (una nota de varias líneas) y comillas dobladas («""»).
-fn parse_csv(text: &str, sep: char) -> Vec<Vec<String>> {
+pub(crate) fn parse_csv(text: &str, sep: char) -> Vec<Vec<String>> {
     let mut rows = vec![];
     let mut row = vec![];
     let mut cur = String::new();

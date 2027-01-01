@@ -463,3 +463,16 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 - Los datos no cambian de versión: son dos campos opcionales. Un puesto con la 0.2.3 no los conoce y el servidor los conserva.
 
 **Consecuencia:** los formatos siguen la guía de cada programa, pero falta importarlos dentro de ellos. Que un envío así no sea un documento preparatorio que tenga que registrar este programa lo confirma un asesor fiscal (B-06).
+
+## D-46 Para cualquier otro programa, su propia plantilla
+**Contexto.** El usuario dijo el 01/01/2027 que las gestorías pueden usar varios programas. Con formato propio hay cinco. El Excel general solo sirve a los que dejan decir qué es cada columna al importar; muchos piden su plantilla.
+
+**Decisión:**
+- Se carga una vez la plantilla que da ese programa (Excel o CSV) y los envíos salen con sus títulos, su orden y lo que tenga encima. En un CSV se respetan también el separador, los decimales, las fechas y los acentos. Así no se inventan columnas de programas sin especificación pública (B-11).
+- Qué va en cada columna se propone por su título y lo revisa Dirección, con el ejemplo al lado. Ante la duda, queda vacía. Las que la plantilla marca con un asterisco y van vacías se avisan.
+- Sin la fecha, de quién es, el concepto y el importe, no se envía.
+- El número de la factura sigue siendo de la gestoría: en una columna que se llame así no se puede poner el del albarán. Si la plantilla es de facturas y dice solo «Número», no se propone nada.
+- De la plantilla se guardan los títulos y las filas de encima, no las de ejemplo ni el fichero. El Excel que sale no conserva sus colores ni sus otras hojas.
+- Los datos no cambian de versión: es un campo opcional de los ajustes de la gestoría.
+
+**Consecuencia:** sirve con los programas que importan albaranes desde un Excel o un CSV de una sola hoja, con una fila por línea. No sirve con los que piden la cabecera y las líneas en hojas distintas ni con los formatos contables (SUENLACE.DAT de A3).

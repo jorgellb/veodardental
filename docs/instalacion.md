@@ -61,7 +61,12 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 ## 5. Las facturas, con la gestoría
 VeodarDental no hace facturas: las hace la gestoría de la clínica.
 - [ ] Hable con ella antes de empezar: cada cuánto lo necesita (las facturas tienen plazo), cómo se lo manda y si quiere el nombre de cada tratamiento, que es un dato de salud.
-- [ ] Pregúntele qué programa usa y elíjalo en «Gestoría», «Enviar a la gestoría». Hay formato para FactuSol, Sage 50, Holded, FacturaDirecta y FacturaScripts o Factura.city; con cualquier otro, «Otro programa (Excel)».
+- [ ] Pregúntele qué programa usa y elíjalo en «Gestoría», «Enviar a la gestoría». Hay formato para FactuSol, Sage 50, Holded, FacturaDirecta y FacturaScripts o Factura.city.
+- [ ] Si usa otro programa:
+  1. Pídale la plantilla, en Excel o CSV, con la que ese programa importa albaranes.
+  2. Elija «Otro programa, con su plantilla» y cárguela con «📂 Elegir…». Se hace una vez.
+  3. Revise qué va en cada columna: al lado sale el dato de la primera fila. Para un código que es siempre el mismo (una serie, un artículo), elija «Siempre lo mismo…» y escríbalo. El número de la factura déjelo vacío: lo pone la gestoría.
+  4. Si ese programa no tiene plantilla, «Otro programa (Excel)» da un Excel con cada dato en su columna.
 - [ ] Si la pantalla pide códigos («Pida a su gestoría»), los da ella: tienen que existir en su programa.
 - [ ] Antes del primer envío de verdad, que importe uno **en una empresa de prueba** y compruebe el número de albaranes y el total, que están en «LEEME.txt». Estos formatos siguen la guía publicada de cada programa, pero no se han probado dentro de ellos.
 - [ ] Marque el paso «Las facturas, con su gestoría» en «Puesta en marcha».

@@ -108,7 +108,7 @@ queda marcado como pendiente.
   - facturas exentas E1 con concepto I01;
   - gastos con su concepto G (propuesta por categoría) y la cuota soportada no deducible;
   - se comprueban las validaciones 2, 4, 5, 11, 32, 33 y 37 antes de entregarlo.
-- **A3, ContaSol y Sage:** no se ha encontrado una especificación oficial pública de sus ficheros de importación (SUENLACE.DAT de A3 y otros), solo descripciones de terceros. No se implementan sin especificación: queda en B-11.
+- **A3, ContaSol y Sage:** no se ha encontrado una especificación oficial pública de sus ficheros de importación (SUENLACE.DAT de A3 y otros), solo descripciones de terceros. No se implementan sin especificación: queda en B-11. Si el programa importa albaranes con una plantilla de Excel o CSV, se puede cargar esa plantilla (D-46).
 
 ## TicketBAI (territorios forales del País Vasco)
 - **Fuente:** Diputación Foral de Gipuzkoa, «Normas Forales que regulan la Obligación TicketBAI» (Norma Foral 3/2020) y Decreto Foral 32/2020, con sus preguntas frecuentes (actualizadas el 20/06/2025). Álava: Decreto Foral 48/2021 (BOTHA). Bizkaia: Batuz. Especificaciones técnicas: «Especificaciones funcionales y técnicas del sistema TicketBAI 1.0» (euskadi.eus).

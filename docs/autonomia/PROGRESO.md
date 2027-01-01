@@ -104,7 +104,7 @@ Trabajar siempre con `tools/aislado.sh` y en la rama `autonomia/fases-0-6`. Cada
 
 **Publicada la 0.2.4 el 01/01/2027 (E-105):** las opciones de las capturas ya no dejan entrar sin contraseña.
 
-**La 0.2.5 está hecha y probada en local (E-096 a E-100 y E-102 a E-104), sin publicar.** Ya incluye la 0.2.4 publicada, no hace facturas (D-44) y prepara el envío para el programa de la gestoría (D-45). Antes de publicarla hacen falta el permiso expreso y que un asesor fiscal confirme lo de B-06. Después, en la web: quitar lo que anuncia de VERI*FACTU, rehacer las capturas, porque cambia la interfaz, y su `VD_VERSION`.
+**La 0.2.5 está hecha y probada en local (E-096 a E-100, E-102 a E-104 y E-106), sin publicar.** Ya incluye la 0.2.4 publicada, no hace facturas (D-44) y prepara el envío para el programa de la gestoría (D-45), también con la plantilla de cualquier otro (D-46). Antes de publicarla hacen falta el permiso expreso y que un asesor fiscal confirme lo de B-06. Después, en la web: quitar lo que anuncia de VERI*FACTU, rehacer las capturas, porque cambia la interfaz, y su `VD_VERSION`.
 
 **Ingeniería disponible completada; validaciones o activaciones externas pendientes.** Las tareas de ingeniería de las fases 0 a 6, las transversales y las de cierre están hechas. El resumen de la entrega está en `ENTREGA.md`.
 

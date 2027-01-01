@@ -2769,3 +2769,23 @@ Versión pequeña, la 0.2.4, sobre la 0.2.3 publicada y sin las mejoras de la ra
 | `cargo test --workspace --all-targets --locked` | 0 | 676 pasan (674 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-106 Envío a la gestoría con la plantilla de cualquier programa
+
+Dicho por el usuario el 01/01/2027: las gestorías pueden usar varios programas (D-46). Los datos no cambian de versión.
+
+- **Qué hace:** se carga la plantilla con la que ese programa importa albaranes (Excel o CSV), se propone qué va en cada columna y el envío sale con esos títulos y ese orden. Lo cambia Dirección.
+- **Títulos y datos:** `plantilla::tests`, con títulos en castellano, catalán e inglés; en otra hoja y en otra fila; el número de la factura, siempre vacío; separador, decimales, fechas y acentos del CSV, como los de la plantilla.
+- **Pantalla:** `ui_tests_mejoras::the_month_is_sent_with_the_template_of_any_other_program` y `ui_tests_mejoras::only_management_changes_the_template`. Vista en capturas a 1280 × 720 y 1600 × 1000, con datos ficticios.
+- **Fallo encontrado por esa prueba, corregido:** un fichero que no era una plantilla sustituía a la buena. Ahora hay que reconocer al menos un título.
+- **Con ficheros hechos por otro programa:** la misma plantilla inventada, guardada con LibreOffice como CSV, xlsx, xls y ods. El envío de ejemplo de 571,00 € sale igual con las cuatro y LibreOffice lo lee bien. Se repite con `VEODARDENTAL_EJEMPLOS` y `VEODARDENTAL_PLANTILLA` (`albaranes::tests::write_the_samples`).
+- **Sin probar:** con la plantilla real de ningún programa ni dentro de ellos. Tampoco en Windows ni en macOS.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 848 pasan (846 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

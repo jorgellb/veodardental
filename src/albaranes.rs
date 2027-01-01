@@ -7,7 +7,8 @@
 //!   cabecera), Sage 50 («Importador documentos Excel», 50.7840.3.4, albaranes de
 //!   venta), FacturaDirecta (su CSV de ejemplo de albaranes) y Holded («Importar un
 //!   envío»). Los que dejan asignar las columnas al importar (FacturaScripts,
-//!   Factura.city, a3asesor…) reciben un Excel con cada dato en la suya.
+//!   Factura.city, a3asesor…) reciben un Excel con cada dato en la suya. Con los demás
+//!   se carga la plantilla de ese programa (ver [`crate::plantilla`]).
 //! - **Un albarán** por paciente, día y centro, a nombre de quien paga, con líneas
 //!   exentas de IVA. Lo que se cobra a las mutuas va aparte, en sus liquidaciones.
 //! - **Nada va dos veces:** cada tratamiento enviado guarda su envío, su albarán y su
@@ -59,6 +60,9 @@ pub struct Settings {
     pub first_client: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub tax: String,
+    /// La plantilla de su programa, si no tiene formato propio aquí.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<crate::plantilla::Template>,
     /// Últimos números usados: no se repiten aunque se borre algo.
     #[serde(skip_serializing_if = "zero")]
     pub last_note: u32,
@@ -120,11 +124,12 @@ pub enum Program {
     Holded,
     FacturaDirecta,
     FacturaScripts,
+    Plantilla,
     Otro,
 }
 
 impl Program {
-    pub const ALL: [Program; 6] = [Program::FactuSol, Program::Sage50, Program::Holded, Program::FacturaDirecta, Program::FacturaScripts, Program::Otro];
+    pub const ALL: [Program; 7] = [Program::FactuSol, Program::Sage50, Program::Holded, Program::FacturaDirecta, Program::FacturaScripts, Program::Plantilla, Program::Otro];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -133,6 +138,7 @@ impl Program {
             Program::Holded => "Holded",
             Program::FacturaDirecta => "FacturaDirecta",
             Program::FacturaScripts => "FacturaScripts",
+            Program::Plantilla => "Plantilla",
             Program::Otro => "Excel",
         }
     }
@@ -143,6 +149,7 @@ impl Program {
             Program::Holded => "Holded",
             Program::FacturaDirecta => "FacturaDirecta",
             Program::FacturaScripts => "FacturaScripts / Factura.city",
+            Program::Plantilla => "Otro programa, con su plantilla",
             Program::Otro => "Otro programa (Excel)",
         }
     }
@@ -162,7 +169,7 @@ impl Program {
             ],
             Program::Holded => &[(Code::Article, "SKU del producto", true), (Code::Tax, "Clave del IVA exento", true), (Code::Series, "Serie", false), (Code::Payment, "ID de la forma de pago", false)],
             Program::FacturaDirecta => &[(Code::Series, "Serie", false), (Code::Article, "Código del concepto", false)],
-            Program::FacturaScripts | Program::Otro => &[],
+            Program::FacturaScripts | Program::Plantilla | Program::Otro => &[],
         }
     }
     /// Qué sale, en una frase.
@@ -173,6 +180,7 @@ impl Program {
             Program::Holded => "Un Excel con las columnas de su plantilla de albaranes. La clave del IVA está en Holded, en Configuración › Facturación › Impuestos.",
             Program::FacturaDirecta => "Un CSV como su ejemplo de carga de albaranes. Los clientes que no existan, los crea al importar.",
             Program::FacturaScripts => "Un Excel con una fila por tratamiento. Al importarlo se dice qué es cada columna. Los clientes tienen que existir: van en otro fichero.",
+            Program::Plantilla => "Un fichero con las mismas columnas que la plantilla de su programa para importar albaranes, y otro con los clientes. La plantilla se carga una vez.",
             Program::Otro => "Un Excel con una fila por tratamiento y cada dato en su columna, para los programas que dejan elegirlas al importar (a3asesor, por ejemplo) o para copiarlo.",
         }
     }
@@ -199,6 +207,11 @@ impl Program {
                 "Con el plugin CSVimport, en Ventas › Albaranes › Importar, elija «Nueva plantilla» y diga qué es cada columna. Para encontrar al cliente, asigne el NIF y el nombre.",
                 "No asigne «Importe» a los totales del albarán: es el de cada línea.",
             ],
+            Program::Plantilla => &[
+                "Impórtelo donde su programa importa albaranes con esa plantilla. Si solo admite su propio fichero, copie en él las filas.",
+                "Cada fila es un tratamiento. Las que tienen el mismo número de albarán van juntas.",
+                "Si su programa no crea los clientes al importar, dé de alta antes los de clientes.xlsx.",
+            ],
             Program::Otro => &["Cada fila es un tratamiento. Las que tienen el mismo número de albarán van juntas.", "Si su programa no importa albaranes, el fichero sirve para copiar los datos."],
         }
     }
@@ -210,13 +223,13 @@ pub struct Party {
     pub history: u32,
     pub name: String,
     /// Nombre y apellidos, si es una persona.
-    first: String,
-    last: String,
+    pub first: String,
+    pub last: String,
     pub nif: String,
-    street: String,
-    zip: String,
-    city: String,
-    province: String,
+    pub street: String,
+    pub zip: String,
+    pub city: String,
+    pub province: String,
     /// El paciente, si no es él quien paga.
     pub patient: String,
 }
@@ -459,8 +472,17 @@ pub fn late(db: &Db, month: Month) -> Vec<(Month, usize)> {
 }
 
 /// Lo que falta por rellenar para ese programa.
-pub fn missing(s: &Settings) -> Vec<&'static str> {
+fn missing(s: &Settings) -> Vec<&'static str> {
     s.program().codes().iter().filter(|(c, _, needed)| *needed && s.code(*c).is_empty()).map(|(_, label, _)| *label).collect()
+}
+
+/// Por qué no se puede enviar todavía.
+pub fn not_ready(s: &Settings) -> Option<String> {
+    if s.program() == Program::Plantilla {
+        return s.template.clone().unwrap_or_default().problem();
+    }
+    let lacking = missing(s);
+    if lacking.is_empty() { None } else { Some(format!("Pida a su gestoría: {}.", lacking.join(", "))) }
 }
 
 /// Lo que ha escrito una persona, como texto y sin pasar de lo que admite el
@@ -469,7 +491,7 @@ fn cut(s: &str, max: usize) -> String {
     sheet_cell(s.trim(), '\t').chars().take(max).collect::<String>().trim_end().to_string()
 }
 
-fn tx(s: &str) -> V {
+pub(crate) fn tx(s: &str) -> V {
     V::T(cut(s, 1000))
 }
 
@@ -491,7 +513,7 @@ fn at(cells: Vec<(&str, V)>) -> Vec<V> {
     row
 }
 
-fn workbook(name: &str, widths: &[u32], rows: &[Vec<V>]) -> Result<Vec<u8>, String> {
+pub(crate) fn workbook(name: &str, widths: &[u32], rows: &[Vec<V>]) -> Result<Vec<u8>, String> {
     book(&[(name, sheet(widths, rows))], Some(STYLES))
 }
 
@@ -509,9 +531,8 @@ type Files = Vec<(String, Vec<u8>)>;
 pub fn files(db: &Db, notes: &[Note]) -> Result<Files, String> {
     let s = &db.config.advisor;
     let program = s.program();
-    let lacking = missing(s);
-    if !lacking.is_empty() {
-        return Err(format!("Falta por rellenar: {}. Pídaselo a su gestoría.", lacking.join(", ")));
+    if let Some(why) = not_ready(s) {
+        return Err(why);
     }
     let exempt = db.config.vat_exemption.legend();
     match program {
@@ -519,6 +540,10 @@ pub fn files(db: &Db, notes: &[Note]) -> Result<Files, String> {
         Program::Sage50 => sage50(s, notes),
         Program::Holded => holded(s, notes),
         Program::FacturaDirecta => Ok(vec![("albaranes.csv".into(), facturadirecta(s, notes, &exempt).into_bytes())]),
+        Program::Plantilla => {
+            let t = s.template.as_ref().ok_or("Falta la plantilla.")?;
+            Ok(vec![t.file(notes, &exempt)?, client_list(notes, |h| Ok(h.to_string()), "N.º de historia")?])
+        }
         Program::FacturaScripts | Program::Otro => general(notes, &exempt, db.multi_center(), program == Program::FacturaScripts),
     }
 }
@@ -860,6 +885,14 @@ fn readme(db: &Db, batch: u32, notes: &[Note]) -> String {
         "número de albaranes y el total son los de arriba.".into(),
         String::new(),
     ];
+    if let Some(x) = db.config.advisor.template.as_ref().filter(|_| program == Program::Plantilla) {
+        t.push(format!("Lleva las columnas de la plantilla «{}», en el mismo orden.", x.file));
+        let empty = x.empty();
+        if !empty.is_empty() {
+            t.push(format!("Van vacías: {}.", empty.join(", ")));
+        }
+        t.push(String::new());
+    }
     t.extend(program.steps().iter().zip(1..).map(|(s, i)| format!("{i}. {s}")));
     t.extend([
         String::new(),
@@ -1170,6 +1203,7 @@ mod tests {
         for p in Program::ALL {
             let s = &mut db.config.advisor;
             (s.program, s.article, s.first_client, s.tax) = (p.key().into(), "0001".into(), "4300".into(), "s_iva_ex".into());
+            s.template = Some(crate::plantilla::tests::simple());
             let out = save(&db, n, true, &dir).unwrap();
             assert_eq!(out.file_name().unwrap().to_str().unwrap(), format!("2026-12_envio-001_{}", p.key()));
             let text = std::fs::read_to_string(out.join("LEEME.txt")).unwrap();
@@ -1197,6 +1231,7 @@ mod tests {
 
     /// Un envío de ejemplo, con datos inventados, en todos los formatos: para que la
     /// gestoría lo pruebe. `VEODARDENTAL_EJEMPLOS=carpeta`, con `--ignored`.
+    /// Con `VEODARDENTAL_PLANTILLA=fichero`, el de la plantilla sale con esa.
     #[test]
     #[ignore = "escribe los ejemplos en la carpeta que se le diga"]
     fn write_the_samples() {
@@ -1212,11 +1247,13 @@ mod tests {
         for (pid, d, what, price, units) in [(101, 3, "Endodoncia unirradicular", 180.0, 1), (101, 3, "Radiografía periapical", 15.5, 2), (102, 10, "Obturación composite", 100.0, 3), (103, 14, "Higiene / tartrectomía", 60.0, 1)] {
             act(&mut db, pid, day(12, d), what, price, units);
         }
+        let template = std::env::var("VEODARDENTAL_PLANTILLA").map_or_else(|_| crate::plantilla::tests::simple(), |f| crate::plantilla::read(&f).unwrap());
         let n = assign(&mut db, DEC, day(12, 31)).unwrap();
         for p in Program::ALL {
             let first = if p == Program::Sage50 { "43000000" } else { "" };
             let s = &mut db.config.advisor;
             (s.program, s.article, s.first_client, s.tax) = (p.key().into(), "ODO".into(), first.into(), "CLAVE_IVA_EXENTO".into());
+            s.template = Some(template.clone());
             save(&db, n, true, &dir).unwrap();
         }
     }

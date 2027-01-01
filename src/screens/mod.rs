@@ -118,8 +118,10 @@ pub struct ListsState {
     pub gest_list: u8,
     pub gest_names: bool,
     pub gest_saved: Option<std::path::PathBuf>,
-    /// Se ven los códigos que da la gestoría (ver `albaranes`).
+    /// Se ven los códigos que da la gestoría (ver `albaranes`) o las columnas de su
+    /// plantilla, y el fichero de la que se acaba de elegir.
     pub gest_codes: bool,
+    pub gest_template: String,
     /// Cuestionario de salud que se está escribiendo (sus avisos pasan a la
     /// ficha al terminar).
     pub health_edit: Option<crate::health::HealthForm>,
@@ -184,6 +186,7 @@ impl Default for ListsState {
             gest_names: true,
             gest_saved: None,
             gest_codes: false,
+            gest_template: String::new(),
             health_edit: None,
             perio_sel: None,
             perio_tooth: None,

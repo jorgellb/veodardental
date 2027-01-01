@@ -2988,7 +2988,7 @@ fn the_dashboard_shows_each_indicator_with_its_formula() {
 
 /// Lo que se sale a la derecha de la ventana (o empieza fuera por la
 /// izquierda) en la pantalla que se ve: (nombre del elemento, su borde derecho).
-fn offscreen(h: &Harness<'static, App>, width: f32) -> Vec<(String, f32)> {
+pub fn offscreen(h: &Harness<'static, App>, width: f32) -> Vec<(String, f32)> {
     use egui_kittest::kittest::NodeT;
     let mut out: Vec<(String, f32)> = h
         .query_all_by(|_| true)
