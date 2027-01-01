@@ -2780,7 +2780,8 @@ Dicho por el usuario el 01/01/2027: las gestorías pueden usar varios programas 
 - **Fallo encontrado por esa prueba, corregido:** un fichero que no era una plantilla sustituía a la buena. Ahora hay que reconocer al menos un título.
 - **Con ficheros hechos por otro programa:** la misma plantilla inventada, guardada con LibreOffice como CSV, xlsx y xls. El envío de ejemplo de 571,00 € sale igual con las tres y LibreOffice lo lee bien. Se repite con `VEODARDENTAL_EJEMPLOS` y `VEODARDENTAL_PLANTILLA` (`albaranes::tests::write_the_samples`).
 - **Revisión de seguridad del código, corregido con su prueba, que falló antes:**
-  - un dato suelto en la última casilla de un Excel, o un fichero que se hincha al abrirlo, se llevaba la memoria y cerraba el programa. Pasaba también al importar datos (`plantilla::tests::a_huge_sheet_does_not_take_the_memory`, `extra::tests::an_excel_with_a_stray_cell_is_imported`);
+  - un dato suelto en la última casilla de un Excel, o un fichero que se hincha al abrirlo, se llevaba la memoria y cerraba el programa. Pasaba también al importar datos (`plantilla::tests::a_huge_sheet_does_not_take_the_memory`, `extra::tests::an_excel_with_a_stray_cell_is_imported`). Lo mismo con un texto enorme repetido en muchas casillas;
+  - el tipo de fichero se decidía por el nombre. Ahora, por el contenido: un Excel nuevo guardado como .xls, que antes no se podía importar, se importa (`extra::tests::the_kind_of_file_is_told_by_its_content`);
   - un texto como «Ana;=1+1» en un CSV podía empezar una fórmula al abrirlo con otro separador. Pasaba en todas las exportaciones a CSV (`plantilla::tests::nothing_starts_a_formula`, `medidas::tests::measures_carry_no_patient_data`).
 - **Lo que queda:** las plantillas ODS y XLSB no se admiten. Un .xls, o un ODS al importar datos, manipulado a propósito todavía podría agotar la memoria, porque la biblioteca lo lee entero al abrirlo; no da acceso a nada.
 - **Sin probar:** con la plantilla real de ningún programa ni dentro de ellos. Tampoco en Windows ni en macOS.
@@ -2790,6 +2791,6 @@ Dicho por el usuario el 01/01/2027: las gestorías pueden usar varios programas 
 |---|---|---|
 | `cargo fmt --all -- --check` | 0 | — |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
-| `cargo test --workspace --all-targets --locked` | 0 | 851 pasan (849 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test --workspace --all-targets --locked` | 0 | 852 pasan (850 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

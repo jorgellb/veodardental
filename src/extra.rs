@@ -21,11 +21,14 @@ pub(crate) struct Limits {
     pub rows: u32,
     pub cols: u32,
     pub cells: usize,
+    /// Lo que suman los textos: uno solo se puede repetir en miles de casillas.
+    pub text: usize,
+    /// Lo que ocupa descomprimido.
     pub bytes: u64,
 }
 
 /// Al importar datos: lo que cabe en una hoja de Excel.
-const IMPORT: Limits = Limits { rows: 1 << 20, cols: 1 << 14, cells: 30_000_000, bytes: 1 << 30 };
+const IMPORT: Limits = Limits { rows: 1 << 20, cols: 1 << 14, cells: 30_000_000, text: 1 << 29, bytes: 1 << 30 };
 
 /// Lo que ocupa un libro una vez descomprimido (los de Excel y ODS son un zip), medido
 /// de verdad: lo que diga el propio fichero puede no ser cierto.
@@ -42,6 +45,28 @@ fn fits_unpacked(path: &str, max: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Qué clase de libro es, por su contenido: el nombre puede engañar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Xlsx,
+    Xls,
+    /// ODS, XLSB o lo que sea.
+    Other,
+}
+
+pub(crate) fn kind(path: &str) -> Kind {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else { return Kind::Other };
+    let mut start = [0; 8];
+    if f.read_exact(&mut start).is_ok() && start == [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1] {
+        return Kind::Xls;
+    }
+    match zip::ZipArchive::new(f) {
+        Ok(z) if z.file_names().flatten().any(|n| n.starts_with("xl/workbook") && n.ends_with(".xml")) => Kind::Xlsx,
+        _ => Kind::Other,
+    }
+}
+
 /// Las filas de un libro de Excel, desde A1 y cada una hasta su última casilla con algo:
 /// de la primera hoja o, con `all`, de todas las que se ven. Las hojas de Excel se leen
 /// casilla a casilla, porque la biblioteca reserva sitio para todo el rectángulo y un
@@ -49,12 +74,17 @@ fn fits_unpacked(path: &str, max: u64) -> Result<(), String> {
 pub(crate) fn excel(path: &str, max: &Limits, all: bool) -> Result<Vec<(String, Rows)>, String> {
     use calamine::{Data, DataRef, Reader, SheetVisible, Sheets};
     fits_unpacked(path, max.bytes)?;
-    let mut wb = calamine::open_workbook_auto(path).map_err(|e| format!("No se puede abrir el Excel: {e}"))?;
+    let wb = match kind(path) {
+        Kind::Xlsx => calamine::open_workbook(path).map(Sheets::Xlsx).map_err(|e| e.to_string()),
+        Kind::Xls => calamine::open_workbook(path).map(Sheets::Xls).map_err(|e| e.to_string()),
+        Kind::Other => calamine::open_workbook_auto(path).map_err(|e| e.to_string()),
+    };
+    let mut wb = wb.map_err(|e| format!("No se puede abrir el Excel: {e}"))?;
     let names: Vec<String> = match all {
         true => wb.sheets_metadata().iter().filter(|s| s.visible == SheetVisible::Visible).map(|s| s.name.clone()).collect(),
         false => vec![wb.sheet_names().first().cloned().ok_or("El libro no tiene hojas")?],
     };
-    let (mut out, mut cells) = (vec![], 0);
+    let (mut out, mut cells, mut chars) = (vec![], 0, 0);
     for name in names {
         let mut rows: Rows = vec![];
         let mut put = |(i, j): (u32, u32), v: String| {
@@ -75,7 +105,17 @@ pub(crate) fn excel(path: &str, max: &Limits, all: bool) -> Result<Vec<(String, 
             rows[i][j] = v.to_string();
             Ok(())
         };
-        let text = |v: &DataRef| Data::from(v.clone()).to_string();
+        // un texto está una vez en el fichero y se repite en las casillas que lo usan: se
+        // mira lo que suman antes de copiarlo (en una no caben más de 32.767 letras)
+        let mut text = |v: &DataRef| {
+            let n = match v {
+                DataRef::SharedString(s) => s.len(),
+                DataRef::String(s) => s.len(),
+                _ => 0,
+            };
+            chars += n;
+            if n > 4 * 32_767 || chars > max.text { Err("El fichero tiene demasiado texto.".to_string()) } else { Ok(Data::from(v.clone()).to_string()) }
+        };
         let broken = |e: String| format!("No se puede leer la hoja: {e}");
         // una hoja que no se lee (un gráfico), entre varias, no es la que se busca
         macro_rules! each_cell {
@@ -83,7 +123,7 @@ pub(crate) fn excel(path: &str, max: &Limits, all: bool) -> Result<Vec<(String, 
                 match $book.worksheet_cells_reader(&name) {
                     Ok(mut r) => {
                         while let Some(c) = r.next_cell().map_err(|e| broken(e.to_string()))? {
-                            put(c.get_position(), text(c.get_value()))?;
+                            put(c.get_position(), text(c.get_value())?)?;
                         }
                     }
                     Err(_) if all => continue,
@@ -1492,6 +1532,42 @@ pub(crate) mod tests {
         assert!(excel(p.to_str().unwrap(), &max, false).unwrap_err().contains("demasiado grande"));
         std::fs::write(&p, far_cell(&[&["a", "b", "c"], &["d", "e"]])).unwrap();
         assert!(excel(p.to_str().unwrap(), &Limits { cells: 4, ..IMPORT }, false).unwrap_err().contains("demasiadas"));
+        // un texto largo, repetido en muchas casillas, o uno que no cabe en una
+        let long = "x".repeat(1000);
+        std::fs::write(&p, far_cell(&[&[&long, &long, &long]])).unwrap();
+        assert!(excel(p.to_str().unwrap(), &IMPORT, false).is_ok());
+        assert!(excel(p.to_str().unwrap(), &Limits { text: 2500, ..IMPORT }, false).unwrap_err().contains("demasiado texto"));
+        std::fs::write(&p, far_cell(&[&["a", &"x".repeat(200_000)]])).unwrap();
+        assert!(excel(p.to_str().unwrap(), &IMPORT, false).unwrap_err().contains("demasiado texto"));
+    }
+
+    /// Un ODS mínimo, con una fila.
+    pub(crate) fn ods(cells: &[&str]) -> Vec<u8> {
+        use std::io::Write;
+        const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>"#;
+        let row: String = cells.iter().map(|c| format!(r#"<table:table-cell office:value-type="string"><text:p>{c}</text:p></table:table-cell>"#)).collect();
+        let content = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Hoja1"><table:table-row>{row}</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
+        );
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        for (name, text) in [("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), ("META-INF/manifest.xml", MANIFEST), ("content.xml", &content)] {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(text.as_bytes()).unwrap();
+        }
+        z.finish().unwrap().into_inner()
+    }
+
+    /// Qué es un fichero lo dice su contenido: un Excel nuevo con nombre de antiguo, que
+    /// es como lo guardan algunos programas, también se importa.
+    #[test]
+    fn the_kind_of_file_is_told_by_its_content() {
+        let dir = std::env::temp_dir().join("ds_import_clase_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, bytes) in [("a.xls", far_cell(&[&["Apellidos", "Nombre"]])), ("a.XLSX", far_cell(&[&["Apellidos", "Nombre"]])), ("a.ods", ods(&["Apellidos", "Nombre"]))] {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            assert_eq!(read_table(p.to_str().unwrap()).unwrap_or_else(|e| panic!("{name}: {e}")).headers[..2], ["Apellidos", "Nombre"], "{name}");
+        }
     }
 
     #[test]

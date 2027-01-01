@@ -10,7 +10,7 @@
 
 use crate::albaranes::{Line, Note, tx, workbook};
 use crate::cents::Cents;
-use crate::extra::{Limits, Rows, cp1252, decode_text, excel, parse_csv};
+use crate::extra::{Kind, Limits, Rows, cp1252, decode_text, excel, kind, parse_csv};
 use crate::gestoria::V;
 use crate::model::{defuse, fold};
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ use std::path::Path;
 const COLUMNS: usize = 300;
 const ROWS: usize = 30;
 const BYTES: u64 = 10 << 20;
+const TEXT: usize = 64 << 10;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -275,10 +276,11 @@ fn score(r: &[String]) -> (usize, usize) {
 /// Las filas de cada hoja que se ve, desde A1; de un CSV, las suyas.
 fn sheets(path: &Path, csv: &mut Option<Csv>) -> Result<Vec<(String, Rows)>, String> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let excel_file = path.to_string_lossy();
     match ext.as_str() {
+        "xlsx" | "xlsm" | "xls" | "xlsb" | "ods" if kind(&excel_file) == Kind::Other => return Err("No se puede leer. Ábrala y guárdela como Excel (.xlsx) o CSV.".into()),
         // después de los títulos bastan unas filas de ejemplo
-        "xlsx" | "xlsm" | "xls" => return excel(&path.to_string_lossy(), &Limits { rows: 2 * ROWS as u32, cols: COLUMNS as u32 + 1, cells: 2 * ROWS * COLUMNS * 2, bytes: 100 << 20 }, true),
-        "ods" | "xlsb" => return Err("Ábrala y guárdela como Excel (.xlsx) o CSV: así, la plantilla no se puede leer.".into()),
+        "xlsx" | "xlsm" | "xls" | "xlsb" | "ods" => return excel(&excel_file, &Limits { rows: 2 * ROWS as u32, cols: COLUMNS as u32 + 1, cells: 4 * ROWS * COLUMNS, text: 4 << 20, bytes: 100 << 20 }, true),
         _ => {}
     }
     let bytes = std::fs::read(path).map_err(|e| format!("No se puede leer el fichero: {e}"))?;
@@ -325,6 +327,10 @@ pub fn read(path: &str) -> Result<Template, String> {
     let titles = trim(&rows[at]);
     if titles.len() > COLUMNS {
         return Err(format!("Tiene más de {COLUMNS} columnas: no parece una plantilla."));
+    }
+    // se guardan en los ajustes, que van a todos los puestos
+    if rows[..=at].iter().flatten().map(String::len).sum::<usize>() > TEXT {
+        return Err("Lleva demasiado texto antes de los títulos: no parece una plantilla.".into());
     }
     if let Some(c) = &mut csv {
         learn(c, &rows[at + 1..]);
@@ -765,9 +771,14 @@ pub(crate) mod tests {
         let p = file("bomba.xlsx", &crate::extra::tests::swollen(110 << 20));
         assert!(std::fs::metadata(&p).unwrap().len() < 1 << 20);
         assert!(read(p.to_str().unwrap()).unwrap_err().contains("demasiado grande"));
-        for name in ["t.ods", "t.xlsb"] {
-            assert!(read(file(name, b"x").to_str().unwrap()).unwrap_err().contains(".xlsx"), "{name}");
+        // lo que no se puede medir antes de abrirlo no se admite, se llame como se llame
+        for name in ["t.ods", "t.xlsb", "t.xls", "t.XLS", "t.xlsx"] {
+            let bytes = crate::extra::tests::ods(&["Fecha", "Cliente", "Concepto", "Importe"]);
+            assert!(read(file(name, &bytes).to_str().unwrap()).unwrap_err().contains(".xlsx"), "{name}");
         }
+        // y lo que se guarda en los ajustes, que van a todos los puestos, es pequeño
+        let long = format!("{}\nFecha;Cliente;Concepto;Importe\n", "Instrucciones ".repeat(6000));
+        assert!(read(file("larga.csv", long.as_bytes()).to_str().unwrap()).unwrap_err().contains("plantilla"));
     }
 
     /// Lo que se ve al elegir una columna es lo que va a salir en ella.
