@@ -560,6 +560,14 @@ pub fn check_keys(changes: &[Change]) -> Result<(), String> {
     Ok(())
 }
 
+/// Un solo cambio de cada cosa, el último. Un puesto no repite ninguno; con dos,
+/// se podría comprobar uno y guardar el otro.
+pub fn last_of_each(changes: &mut Vec<Change>) {
+    let mut seen = std::collections::HashSet::new();
+    let mut keep: Vec<bool> = changes.iter().rev().map(|c| seen.insert((c.field.clone(), c.key.clone()))).collect();
+    changes.retain(|_| keep.pop().unwrap_or(true));
+}
+
 /// Aplica en el servidor los cambios de un puesto sobre los datos actuales,
 /// combinándolos con lo que otros puestos hayan cambiado mientras (como
 /// [`crate::shared::merge`], registro a registro). Si algún registro no es

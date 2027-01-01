@@ -239,14 +239,15 @@ fn invoice_change_ok(current: Option<&String>, after: Option<&String>, emptied: 
 /// una y otra vez. Queda apuntado quién la trajo.
 fn aeat_answer_ok(current: &Value, after: &Value) -> bool {
     matches!(current["state"].as_str(), None | Some("" | "ErrorConexion" | "EnvioRechazado"))
-        && match after["state"].as_str() {
-            Some("ErrorConexion" | "EnvioRechazado") => true,
-            Some("Correcto" | "AceptadoConErrores" | "Incorrecto") => !after["sent_at"].is_null(),
+        && serde_json::from_value::<crate::verifactu::AeatStatus>(after.clone()).is_ok_and(|a| match a.state.as_str() {
+            "ErrorConexion" | "EnvioRechazado" => true,
+            "Correcto" | "AceptadoConErrores" | "Incorrecto" => a.sent_at.is_some(),
             _ => false,
-        }
+        })
 }
 
-/// Cómo queda apuntada en el registro de actividad una respuesta de la AEAT.
+/// Cómo queda apuntada en el registro de actividad una respuesta de la AEAT. Esta
+/// línea la pone solo el servidor: la que escriba un puesto no se guarda.
 pub const AEAT_ANSWER: &str = "Respuesta de la AEAT";
 
 /// ¿Se acepta este cambio de los ajustes de VERI*FACTU? Esta versión no los
@@ -1157,6 +1158,8 @@ impl State {
         // cada registro con su propia clave: así la protección de los usuarios
         // mira al usuario de verdad
         sync::check_keys(&changes)?;
+        // y una sola vez: lo que se comprueba y se apunta es lo que se guarda
+        sync::last_of_each(&mut changes);
         let sent: Vec<(String, Option<String>)> = changes.iter().map(|c| (c.field.clone(), c.key.clone())).collect();
         // los puestos (y la revisión) los lleva el servidor; los usuarios y las
         // claves de grupo solo los cambia Dirección, y nunca las contraseñas ni
@@ -1210,6 +1213,24 @@ impl State {
                 (c.after.is_none() || after.is_some()) && crate::campanas::draft_only(current.as_ref(), after.as_ref())
             });
         }
+        // registro de actividad: las líneas nuevas que trae el puesto
+        let log = |j: Option<&String>| j.and_then(|j| serde_json::from_str::<Vec<crate::bank::AuditEntry>>(j).ok()).unwrap_or_default();
+        let known = if changes.iter().any(|c| matches!(c.field.as_str(), "audit_log" | "invoices" | "vf_records")) { log(self.snap.get("audit_log", None)) } else { vec![] };
+        let written = |changes: &[Change]| changes.iter().find(|c| c.field == "audit_log").map(|c| log(c.after.as_ref())).unwrap_or_default();
+        // restaurar: trae la línea «Restaurar copia», que aquí no estaba. La pone
+        // el puesto, pero no da a Dirección nada que no pueda hacer restaurando un fichero
+        let restoring = admin && written(&changes).iter().any(|e| e.action == crate::app::RESTORED && !known.contains(e));
+        // lo que solo apunta el servidor, no (una copia sí trae las suyas)
+        if !restoring {
+            for c in changes.iter_mut().filter(|c| c.field == "audit_log") {
+                let mut list = log(c.after.as_ref());
+                let all = list.len();
+                list.retain(|e| e.action != AEAT_ANSWER || known.contains(e));
+                if list.len() < all {
+                    c.after = Some(serde_json::to_string(&list).map_err(|e| e.to_string())?);
+                }
+            }
+        }
         // facturas de versiones anteriores: nadie las añade, cambia ni borra,
         // salvo Dirección al restaurar una copia que las lleva
         if changes.iter().any(|c| matches!(c.field.as_str(), "invoices" | "vf_records" | "verifactu")) {
@@ -1219,11 +1240,6 @@ impl State {
             // ninguna manera (quitar una de en medio rompería la cadena)
             let sent = crate::golive::sent_to_aeat(&old) > 0;
             let gone: std::collections::HashSet<String> = changes.iter().filter(|c| c.field == "patients" && c.after.is_none()).filter_map(|c| c.key.clone()).collect();
-            // restaurar: trae la línea «Restaurar copia», que aquí no estaba. La pone
-            // el puesto, pero no da a Dirección nada que no pueda hacer restaurando un fichero
-            let log = |j: Option<&String>| j.and_then(|j| serde_json::from_str::<Vec<crate::bank::AuditEntry>>(j).ok()).unwrap_or_default();
-            let known = log(snap.get("audit_log", None));
-            let restoring = admin && changes.iter().filter(|c| c.field == "audit_log").any(|c| log(c.after.as_ref()).iter().any(|e| e.action == crate::app::RESTORED && !known.contains(e)));
             // vaciar la clínica se lleva también al paciente
             let emptied = |list: &str, k: &str| {
                 let id = if list == "invoices" { k.parse().ok() } else { old.vf_records.iter().find(|r| r.id.to_string() == k).map(|r| r.invoice_id) };
@@ -1241,6 +1257,11 @@ impl State {
                 }
                 _ => true,
             });
+            // se guarda lo que se ha comprobado, no lo que salga de combinarlo con lo
+            // que el puesto diga que había
+            for c in changes.iter_mut().filter(|c| matches!(c.field.as_str(), "invoices" | "vf_records")) {
+                c.before = snap.get(&c.field, c.key.as_deref()).cloned();
+            }
             // lo que contestó la AEAT queda apuntado con quién lo trajo, según el servidor
             if !restoring {
                 use crate::verifactu::AeatStatus;
@@ -1259,10 +1280,21 @@ impl State {
                 }
                 if !answers.is_empty() {
                     let place = sync::partial_db(snap, &["stations"])?.stations.iter().find(|s| s.id == self.session_station(user).unwrap_or(station)).map(|s| s.name.clone()).unwrap_or_default();
-                    let mut list = known;
-                    list.push(crate::bank::AuditEntry { when: crate::model::now(), user: self.user(user).map(|u| u.name).unwrap_or_default(), action: AEAT_ANSWER.into(), detail: format!("{} (puesto {place})", answers.join(", ")) });
-                    let after = serde_json::to_string(&list).map_err(|e| e.to_string())?;
-                    changes.push(Change { field: "audit_log".into(), key: None, before: snap.get("audit_log", None).cloned(), after: Some(after) });
+                    let entry = crate::bank::AuditEntry { when: crate::model::now(), user: self.user(user).map(|u| u.name).unwrap_or_default(), action: AEAT_ANSWER.into(), detail: format!("{} (puesto {place})", answers.join(", ")) };
+                    // junto a lo que traiga el puesto en la misma tanda
+                    let json = |list: &[crate::bank::AuditEntry]| serde_json::to_string(list).map_err(|e| e.to_string());
+                    match changes.iter_mut().find(|c| c.field == "audit_log") {
+                        Some(c) => {
+                            let mut list = log(c.after.as_ref());
+                            list.push(entry);
+                            c.after = Some(json(&list)?);
+                        }
+                        None => {
+                            let mut list = known.clone();
+                            list.push(entry);
+                            changes.push(Change { field: "audit_log".into(), key: None, before: snap.get("audit_log", None).cloned(), after: Some(json(&list)?) });
+                        }
+                    }
                 }
             }
         }
@@ -4533,6 +4565,60 @@ mod tests {
             assert!(d.verify_chain().is_ok());
         }
         signed_in(&addr, "CLAVE_AEAT", "Puesto", 1, "0000").stop().unwrap();
+        h.join().unwrap();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Lo apuntado de la AEAT es lo que ha quedado guardado: ni repetir el registro
+    /// en la misma tanda, ni mentir en cómo estaba, ni una hora ilegible, ni una
+    /// línea escrita por el puesto lo cambian; y lo demás que apunte no se pierde.
+    #[test]
+    fn what_is_noted_from_the_tax_agency_is_what_was_stored() {
+        let mut initial = crate::facturas_antiguas::sample(NaiveDate::from_ymd_opt(2026, 11, 6).unwrap());
+        (initial.verifactu.enabled, initial.verifactu.env) = (true, crate::verifactu::Env::Produccion);
+        let (addr, path, h) = start_with("CLAVE_APUNTE", initial);
+        let r = signed_in(&addr, "CLAVE_APUNTE", "Puesto", 2, "0000");
+        let noted = |d: &Db| d.audit_log.iter().filter(|e| e.action == AEAT_ANSWER).map(|e| e.detail.clone()).collect::<Vec<_>>();
+        // el registro `n` con esa respuesta, tal como lo escribiría un programa manipulado
+        let invoice = |n: usize, state: &str, at: Value| {
+            let d = crate::sync::on_disk(&path);
+            let was = serde_json::to_value(&d.invoices[n]).unwrap();
+            let mut v = was.clone();
+            (v["aeat"]["state"], v["aeat"]["sent_at"]) = (state.into(), at);
+            (d.invoices[n].id.to_string(), was, v)
+        };
+        let send = |list: &[(String, Value, Value)]| {
+            let rev = r.pull(0).unwrap().rev;
+            let changes: Vec<Change> = list.iter().map(|(k, b, a)| Change { field: "invoices".into(), key: Some(k.clone()), before: Some(b.to_string()), after: Some(a.to_string()) }).collect();
+            let _ = r.post(&format!("/cambios?base={rev}"), &json!({ "cambios": changes }).to_string());
+            crate::sync::on_disk(&path)
+        };
+        let at = json!(crate::model::now());
+        // la hora no se entiende: no es una respuesta
+        let d = send(&[invoice(0, "Correcto", "ayer".into())]);
+        assert_eq!((d.invoices[0].aeat.state.as_str(), noted(&d).len()), ("", 0));
+        // dos veces el mismo registro: se guarda y se apunta uno solo, el último
+        let d = send(&[invoice(0, "Correcto", at.clone()), invoice(0, "Incorrecto", at.clone())]);
+        assert_eq!((d.invoices[0].aeat.state.as_str(), noted(&d)), ("Incorrecto", vec![format!("{}: Rechazada por la AEAT (puesto Puesto)", d.invoices[0].code())]));
+        // dice que ya estaba así: se guarda lo mismo que se apunta
+        let (k, _, after) = invoice(1, "Correcto", at);
+        let d = send(&[(k, after.clone(), after)]);
+        assert_eq!((d.invoices[1].aeat.state.as_str(), noted(&d).len()), ("Correcto", 2));
+        // lo que apunta el puesto en la misma tanda se queda, menos las líneas que solo pone el servidor
+        let (mut a, mut sa) = r.load().unwrap();
+        a.station = r.station;
+        (a.invoices[2].aeat.state, a.invoices[2].aeat.sent_at) = ("Correcto".into(), Some(crate::model::now()));
+        a.audit("Nota del puesto", "con la respuesta");
+        a.audit(AEAT_ANSWER, "inventada");
+        r.push(&mut a, &mut sa).unwrap();
+        a.audit(AEAT_ANSWER, "inventada sin nada más");
+        r.push(&mut a, &mut sa).unwrap();
+        let d = crate::sync::on_disk(&path);
+        assert_eq!(d.audit_log.iter().filter(|e| e.action == "Nota del puesto").count(), 1);
+        assert_eq!(noted(&d).len(), 3, "{:?}", noted(&d));
+        assert!(!noted(&d).iter().any(|x| x.contains("inventada")));
+        assert_eq!(noted(&a), noted(&d), "el puesto ve lo mismo");
+        r.stop().unwrap();
         h.join().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
