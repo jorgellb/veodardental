@@ -20,7 +20,7 @@ use std::path::Path;
 const COLUMNS: usize = 300;
 const ROWS: usize = 30;
 const BYTES: u64 = 10 << 20;
-const TEXT: usize = 64 << 10;
+const SAVED: usize = 64 << 10;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -328,16 +328,16 @@ pub fn read(path: &str) -> Result<Template, String> {
     if titles.len() > COLUMNS {
         return Err(format!("Tiene más de {COLUMNS} columnas: no parece una plantilla."));
     }
-    // se guardan en los ajustes, que van a todos los puestos
-    if rows[..=at].iter().flatten().map(String::len).sum::<usize>() > TEXT {
-        return Err("Lleva demasiado texto antes de los títulos: no parece una plantilla.".into());
-    }
     if let Some(c) = &mut csv {
         learn(c, &rows[at + 1..]);
     }
     let file = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let mut t = Template { file, sheet: sheet.clone(), csv, above: rows[..at].iter().map(|r| trim(r)).collect(), columns: titles.into_iter().map(|title| Column { title, ..Default::default() }).collect() };
     t.propose();
+    // se guarda en los ajustes, que van a todos los puestos: se mide entera, como se guarda
+    if serde_json::to_string(&t).map_or(0, |x| x.len()) > SAVED {
+        return Err("Ocupa demasiado: no parece una plantilla.".into());
+    }
     Ok(t)
 }
 
@@ -778,7 +778,12 @@ pub(crate) mod tests {
         }
         // y lo que se guarda en los ajustes, que van a todos los puestos, es pequeño
         let long = format!("{}\nFecha;Cliente;Concepto;Importe\n", "Instrucciones ".repeat(6000));
-        assert!(read(file("larga.csv", long.as_bytes()).to_str().unwrap()).unwrap_err().contains("plantilla"));
+        let blanks = format!("{}x\nFecha;Cliente;Concepto;Importe\n", ";".repeat(100_000));
+        for (name, text) in [("larga.csv", &long), ("huecos.csv", &blanks)] {
+            assert!(read(file(name, text.as_bytes()).to_str().unwrap()).is_err_and(|e| e.contains("plantilla")), "{name}");
+        }
+        let named = xlsx(&[(&"Hoja".repeat(20_000), &[&["Fecha", "Cliente", "Concepto", "Importe"]])]);
+        assert!(read(file("hoja.xlsx", &named).to_str().unwrap()).is_err_and(|e| e.contains("plantilla")), "el nombre de la hoja");
     }
 
     /// Lo que se ve al elegir una columna es lo que va a salir en ella.
