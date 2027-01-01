@@ -11,7 +11,8 @@ con fecha y versión, están en `docs/normativa.md`.
 - **Dónde:** `src/app.rs` y `src/server.rs`. La decisión es D-44.
 - **Pruebas:**
   - `server::tests::a_station_with_an_older_version_cannot_make_invoices_here`;
-  - `server::tests::no_station_adds_changes_or_deletes_an_invoice`.
+  - `server::tests::no_station_adds_changes_or_deletes_an_invoice`;
+  - `server::tests::what_the_tax_agency_accepted_is_final`.
 - **Decide:**
   - si así el programa queda fuera del Reglamento de los sistemas de facturación;
   - si el listado, los recibos o las liquidaciones pueden considerarse documentos preparatorios de facturas;

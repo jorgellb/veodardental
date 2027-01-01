@@ -436,7 +436,8 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 
 **Decisión:**
 - Se quita de verdad, no con un botón para apagarlo: un programa que puede hacer facturas sigue siendo un sistema de facturación. Fuera también la rectificación, VERI*FACTU, TicketBAI y la declaración.
-- El servidor rechaza las que pida un puesto con una versión anterior, y que se cambien o se borren las que hay. Solo se borran al vaciar la clínica o al restaurar una copia, y nunca las aceptadas por la AEAT en real. Restaurar las devuelve: es cosa de Dirección y queda apuntado.
+- El servidor rechaza las que pida un puesto con una versión anterior, y que se cambien o se borren las que hay. Solo se borran al vaciar la clínica o al restaurar una copia. Si la AEAT ya tiene alguna en real (la factura o su anulación), ninguna se borra ni se cambia, y restaurar solo añade las que falten. Restaurar es cosa de Dirección y queda apuntado.
+- La respuesta de la AEAT a lo pendiente se acepta de cualquier perfil, porque la 0.2.3 envía con quien haya entrado, y es definitiva: nadie la devuelve a pendiente. Los ajustes de VERI*FACTU solo los cambia Dirección, sin salir del envío real si ya consta alguna; otro perfil solo apunta qué ordenador envía, si no hay ninguno.
 - Las facturas hechas se conservan: se ven, se exportan, se saca una copia marcada como tal y se comprueba su cadena. Los datos no cambian de versión.
 - Para la gestoría, un listado por fechas: sin número, sin totales por paciente y sin la palabra «prefactura». Dice que no es una factura ni un borrador.
 - Lo que ya estaba en una factura de antes va señalado, para no hacerla dos veces. Lo que una mutua rechaza solo cuenta al liquidarlo otra vez.

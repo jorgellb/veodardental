@@ -2710,7 +2710,8 @@ Decidido por el usuario el 01/01/2027 (D-44). Los datos no cambian de versión.
 - **Facturas de versiones anteriores:** se consultan en «Gestoría» y en la ficha. Las que no constan en la AEAT se avisan en Inicio (`ui_tests_mejoras::invoices_missing_at_the_aeat_are_told_until_handled`, `verifactu::tests`).
 - **Fallos encontrados al repasarlo, corregidos con su prueba, que falló antes:**
   - al restaurar una copia en el ordenador servidor, las facturas que llevaba se perdían;
-  - lo que una mutua rechaza y se vuelve a liquidar contaba dos veces (`gestoria::tests::what_an_insurer_rejects_counts_only_when_claimed_again`).
+  - lo que una mutua rechaza y se vuelve a liquidar contaba dos veces (`gestoria::tests::what_an_insurer_rejects_counts_only_when_claimed_again`);
+  - un puesto podía devolver a pendiente una factura aceptada por la AEAT o sacar los ajustes del envío real, y así poder borrarla; restaurar una copia podía pisarla; y una anulación aceptada no protegía su factura (`server::tests::what_the_tax_agency_accepted_is_final`, `golive::tests::invoices_accepted_by_the_tax_agency_are_never_deleted`). Lo encontró una revisión automática de seguridad.
 - **El ajuste con la contraseña del certificado de la AEAT** se borra al abrir el programa (`verifactu::tests::the_saved_certificate_password_is_removed`).
 - **Visto en capturas** a 1280 × 720 y 1366 × 768, con datos ficticios: Gestoría, facturas anteriores, ficha e Inicio.
 - **Sin confirmar:** que el listado, los recibos y las liquidaciones no son documentos preparatorios de facturas, y cada cuánto hay que entregarlo. Lo decide un asesor fiscal (B-06).
@@ -2721,6 +2722,6 @@ Decidido por el usuario el 01/01/2027 (D-44). Los datos no cambian de versión.
 |---|---|---|
 | `cargo fmt --all -- --check` | 0 | — |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
-| `cargo test --workspace --all-targets --locked` | 0 | 818 pasan (816 + 2 del ensayo en la nube), 0 fallan, 11 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test --workspace --all-targets --locked` | 0 | 819 pasan (817 + 2 del ensayo en la nube), 0 fallan, 11 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

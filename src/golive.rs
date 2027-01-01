@@ -165,12 +165,13 @@ pub fn demo_patients(db: &Db) -> usize {
     db.patients.iter().filter(|p| is_demo_patient(p)).count()
 }
 
-/// Facturas ya aceptadas por la AEAT en el envío real: no se pueden borrar.
+/// Facturas que constan en la AEAT en el envío real, porque aceptó la factura o
+/// cualquiera de sus registros (su anulación, una subsanación): no se pueden borrar.
 pub fn sent_to_aeat(db: &Db) -> usize {
     if db.verifactu.env != crate::verifactu::Env::Produccion {
         return 0;
     }
-    db.invoices.iter().filter(|i| matches!(i.aeat.state.as_str(), "Correcto" | "AceptadoConErrores")).count()
+    crate::verifactu::chain(db).iter().filter(|i| i.aeat().sent_ok()).map(|i| i.invoice_id()).collect::<std::collections::HashSet<_>>().len()
 }
 
 impl Db {
@@ -835,6 +836,14 @@ mod tests {
         assert_eq!((db.patients.len(), db.invoices.len()), before);
         let v = checks(&db, &Facts::default());
         assert_eq!(get(&v, "ejemplo").goto, Goto::Nada);
+        // también si lo que aceptó fue su anulación
+        db.invoices[0].aeat.state.clear();
+        let id = db.invoices[0].id;
+        crate::facturas_antiguas::cancellation(&mut db, id, "Duplicada");
+        assert_eq!(sent_to_aeat(&db), 0);
+        db.vf_records[0].aeat.state = "Correcto".into();
+        assert_eq!(sent_to_aeat(&db), 1);
+        assert!(db.start_empty().is_err());
         // en el entorno de pruebas no cuenta
         db.verifactu.env = crate::verifactu::Env::Pruebas;
         assert!(db.start_empty().is_ok());

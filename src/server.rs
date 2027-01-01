@@ -214,19 +214,36 @@ fn payment_change_ok(current: Option<&String>, after: Option<&String>, caja: boo
 
 /// ¿Se acepta este cambio de una factura o de un registro de VERI*FACTU? El
 /// programa ya no hace facturas (D-44) y las de versiones anteriores se conservan
-/// como están: ni una más ni un cambio, salvo lo que contestó la AEAT a lo que ya
-/// se había enviado. Se borran solo al vaciar la clínica o al restaurar una copia
-/// (`emptied`).
+/// como están: ni una más ni un cambio, salvo lo que contesta la AEAT a lo que
+/// estaba pendiente. Su respuesta es definitiva. La acepta de cualquier perfil
+/// porque la 0.2.3 envía con quien haya entrado: si se perdiera, aquel puesto
+/// enviaría lo mismo una y otra vez. Se borran solo al vaciar la clínica o al
+/// restaurar una copia (`emptied`).
 fn invoice_change_ok(current: Option<&String>, after: Option<&String>, emptied: bool) -> bool {
     let parse = |j: Option<&String>| j.and_then(|j| serde_json::from_str::<Value>(j).ok());
     match (parse(current), after, parse(after)) {
         (Some(_), None, _) => emptied,
         (Some(mut c), _, Some(mut a)) => {
-            (c["aeat"], a["aeat"]) = (Value::Null, Value::Null);
+            let pending = matches!(c["aeat"]["state"].as_str(), None | Some("" | "ErrorConexion" | "EnvioRechazado"));
+            if pending {
+                (c["aeat"], a["aeat"]) = (Value::Null, Value::Null);
+            }
             c == a
         }
         _ => false,
     }
+}
+
+/// ¿Se acepta este cambio de los ajustes de VERI*FACTU? Esta versión no los
+/// cambia. De una anterior: Dirección, sin salir del envío real si ya hay facturas
+/// que constan en la AEAT (dejarían de estar protegidas); los demás, solo apuntar
+/// qué ordenador envía cuando aún no hay ninguno.
+fn vf_config_change_ok(current: &crate::verifactu::VfConfig, after: Option<&String>, admin: bool, sent: bool) -> bool {
+    let Some(after) = after.and_then(|j| serde_json::from_str::<crate::verifactu::VfConfig>(j).ok()) else { return false };
+    if admin {
+        return !sent || after.env == current.env;
+    }
+    current.sender.trim().is_empty() && crate::verifactu::VfConfig { sender: current.sender.clone(), ..after } == *current
 }
 
 /// ¿Se acepta este cambio de una financiación de quien no es Dirección? Solo
@@ -1180,27 +1197,35 @@ impl State {
         }
         // facturas de versiones anteriores: nadie las añade, cambia ni borra,
         // salvo Dirección al restaurar una copia que las lleva
-        if changes.iter().any(|c| matches!(c.field.as_str(), "invoices" | "vf_records")) {
+        if changes.iter().any(|c| matches!(c.field.as_str(), "invoices" | "vf_records" | "verifactu")) {
             let snap = &self.snap;
-            let read = |list: &str, k: &str| snap.get(list, Some(k)).and_then(|j| serde_json::from_str::<Value>(j).ok());
-            let real = snap.get("verifactu", None).and_then(|j| serde_json::from_str::<Value>(j).ok()).is_some_and(|v| v["env"] == "Produccion");
+            let old = sync::partial_db(snap, &["invoices", "vf_records", "verifactu"])?;
+            // si la AEAT ya tiene alguna, las que hay no se borran ni se cambian de
+            // ninguna manera (quitar una de en medio rompería la cadena)
+            let sent = crate::golive::sent_to_aeat(&old) > 0;
             let gone: std::collections::HashSet<String> = changes.iter().filter(|c| c.field == "patients" && c.after.is_none()).filter_map(|c| c.key.clone()).collect();
-            // restaurar: trae la línea «Restaurar copia», que aquí no estaba
+            // restaurar: trae la línea «Restaurar copia», que aquí no estaba. La pone
+            // el puesto, pero no da a Dirección nada que no pueda hacer restaurando un fichero
             let log = |j: Option<&String>| j.and_then(|j| serde_json::from_str::<Vec<crate::bank::AuditEntry>>(j).ok()).unwrap_or_default();
             let known = log(snap.get("audit_log", None));
             let restoring = admin && changes.iter().filter(|c| c.field == "audit_log").any(|c| log(c.after.as_ref()).iter().any(|e| e.action == crate::app::RESTORED && !known.contains(e)));
-            // vaciar la clínica se lleva también al paciente, y nunca lo que ya tiene la AEAT
-            let emptied = |c: &Change| {
-                let k = c.key.as_deref().unwrap_or_default();
-                let inv = if c.field == "invoices" { read("invoices", k) } else { read("vf_records", k).and_then(|r| read("invoices", &r["invoice_id"].to_string())) };
-                admin
-                    && inv.is_some_and(|i| {
-                        let pid = i["patient_id"].to_string();
-                        let left = restoring || snap.get("patients", Some(&pid)).is_none() || gone.contains(&pid);
-                        left && !(real && matches!(i["aeat"]["state"].as_str(), Some("Correcto" | "AceptadoConErrores")))
-                    })
+            // vaciar la clínica se lleva también al paciente
+            let emptied = |list: &str, k: &str| {
+                let id = if list == "invoices" { k.parse().ok() } else { old.vf_records.iter().find(|r| r.id.to_string() == k).map(|r| r.invoice_id) };
+                old.invoices.iter().find(|i| Some(i.id) == id).is_some_and(|i| {
+                    let pid = i.patient_id.to_string();
+                    snap.get("patients", Some(&pid)).is_none() || gone.contains(&pid)
+                })
             };
-            changes.retain(|c| !matches!(c.field.as_str(), "invoices" | "vf_records") || (restoring && c.after.is_some()) || invoice_change_ok(c.key.as_deref().and_then(|k| snap.get(&c.field, Some(k))), c.after.as_ref(), emptied(c)));
+            changes.retain(|c| match c.field.as_str() {
+                "verifactu" => vf_config_change_ok(&old.verifactu, c.after.as_ref(), admin, sent),
+                list @ ("invoices" | "vf_records") => {
+                    let k = c.key.as_deref().unwrap_or_default();
+                    let current = snap.get(list, Some(k));
+                    (restoring && (current.is_none() || !sent)) || invoice_change_ok(current, c.after.as_ref(), admin && !sent && emptied(list, k))
+                }
+                _ => true,
+            });
         }
         // dinero: un cobro en negativo o una anulación es sacar dinero, con permiso
         // de caja (como `ChainOp::Refund`); un cobro no se borra ni cambia de
@@ -4346,10 +4371,11 @@ mod tests {
             // la respuesta de la AEAT a una que ya se había enviado, sí
             let (mut b, mut sb) = r.load().unwrap();
             b.station = r.station;
-            b.invoices[0].aeat.state = "Correcto".into();
-            b.invoices[0].aeat.csv = name.into();
+            let k = b.invoices.iter().position(|i| i.aeat.state.is_empty()).unwrap();
+            b.invoices[k].aeat.state = "Correcto".into();
+            b.invoices[k].aeat.csv = name.into();
             r.push(&mut b, &mut sb).unwrap();
-            assert_eq!(crate::sync::on_disk(&path).invoices[0].aeat.csv, name);
+            assert_eq!(crate::sync::on_disk(&path).invoices[k].aeat.csv, name);
         }
         // vaciar la clínica de ejemplo desde un puesto se las lleva con sus
         // pacientes: recepción no puede, Dirección sí
@@ -4380,6 +4406,85 @@ mod tests {
         }
         let r = signed_in(&addr, "CLAVE_FAC", "Despacho", 1, "0000");
         r.stop().unwrap();
+        h.join().unwrap();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Lo que ya contestó la AEAT es definitivo: nadie lo devuelve a pendiente,
+    /// ni cambia el entorno para poder borrarlo, ni lo pisa restaurando una copia.
+    /// Una factura consta también si lo que se aceptó fue su anulación.
+    #[test]
+    fn what_the_tax_agency_accepted_is_final() {
+        use crate::verifactu::Env;
+        let today = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
+        let mut initial = crate::facturas_antiguas::sample(today);
+        let ids: Vec<u32> = initial.invoices.iter().map(|i| i.id).collect();
+        crate::facturas_antiguas::cancellation(&mut initial, ids[2], "Duplicada");
+        initial.verifactu.env = Env::Produccion;
+        initial.verifactu.sender.clear();
+        initial.invoices[0].aeat.state = "Correcto".into();
+        initial.vf_records[0].aeat.state = "AceptadoConErrores".into();
+        let (addr, path, h) = start_with("CLAVE_AEAT", initial);
+        // un cambio hecho en un puesto; devuelve lo que queda en el servidor
+        let change = |user: u32, f: &dyn Fn(&mut Db)| {
+            let r = signed_in(&addr, "CLAVE_AEAT", "Puesto", user, "0000");
+            let (mut a, mut sa) = r.load().unwrap();
+            a.station = r.station;
+            f(&mut a);
+            r.push(&mut a, &mut sa).unwrap();
+            crate::sync::on_disk(&path)
+        };
+        for user in [2, 1] {
+            let d = change(user, &|d| {
+                d.invoices[0].aeat.state.clear();
+                d.vf_records[0].aeat.state = "Incorrecto".into();
+            });
+            assert_eq!((d.invoices[0].aeat.state.as_str(), d.vf_records[0].aeat.state.as_str()), ("Correcto", "AceptadoConErrores"), "{user}");
+            let d = change(user, &|d| d.verifactu.env = Env::Pruebas);
+            assert_eq!(d.verifactu.env, Env::Produccion, "{user}");
+        }
+        // lo pendiente sí avanza, también tras un fallo de conexión
+        for state in ["ErrorConexion", "Correcto"] {
+            assert_eq!(change(2, &|d| d.invoices[1].aeat.state = state.into()).invoices[1].aeat.state, state);
+        }
+        // el ordenador que envía se apunta él la primera vez; cambiarlo, o lo demás, solo Dirección
+        assert!(!change(2, &|d| (d.verifactu.sender, d.verifactu.auto_send) = ("PC-1".into(), !d.verifactu.auto_send)).verifactu.sender.contains("PC"));
+        assert_eq!(change(2, &|d| d.verifactu.sender = "PC-1".into()).verifactu.sender, "PC-1");
+        assert_eq!(change(2, &|d| d.verifactu.sender = "PC-2".into()).verifactu.sender, "PC-1");
+        assert_eq!(change(1, &|d| d.verifactu.sender = "PC-2".into()).verifactu.sender, "PC-2");
+        // restaurar una copia que lleva una anulación que aquí falta la trae, aunque su factura ya conste
+        let full = change(1, &|d| {
+            let id = d.invoices[0].id;
+            crate::facturas_antiguas::cancellation(d, id, "Duplicada");
+            d.audit(crate::app::RESTORED, "copia de ayer.json");
+        });
+        assert_eq!(full.vf_records.len(), 2);
+        assert!(full.verify_chain().is_ok());
+        // y una de antes de enviarlas no las borra (tampoco la que está entre dos que
+        // constan: rompería la cadena), ni las cambia, ni las deja pendientes
+        let before = crate::sync::on_disk(&path);
+        let json = |d: &Db| (serde_json::to_string(&*d.invoices).unwrap(), serde_json::to_string(&*d.vf_records).unwrap());
+        for f in [
+            &(|d: &mut Db| {
+                d.invoices[0].aeat = Default::default();
+                d.invoices[1].lines[0].price += 1.0;
+                d.verifactu.env = Env::Pruebas;
+            }) as &dyn Fn(&mut Db),
+            &|d: &mut Db| {
+                d.invoices.clear();
+                d.vf_records.clear();
+            },
+            &|d: &mut Db| d.vf_records.truncate(1),
+        ] {
+            let d = change(1, &|d| {
+                f(d);
+                d.audit(crate::app::RESTORED, "copia.json");
+            });
+            assert_eq!(json(&d), json(&before));
+            assert_eq!(d.verifactu.env, Env::Produccion);
+            assert!(d.verify_chain().is_ok());
+        }
+        signed_in(&addr, "CLAVE_AEAT", "Puesto", 1, "0000").stop().unwrap();
         h.join().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

@@ -73,6 +73,7 @@ encadenada con la anterior, y cualquier cambio se nota. Ningún puesto las
 añade, cambia ni borra, tampoco uno con una versión anterior.
 - `server::tests::a_station_with_an_older_version_cannot_make_invoices_here`
 - `server::tests::no_station_adds_changes_or_deletes_an_invoice`
+- `server::tests::what_the_tax_agency_accepted_is_final`
 - `verifactu::tests::official_hash_examples`
 - `verifactu::tests::what_earlier_versions_invoiced_is_kept_and_any_change_shows`
 - `propiedades::old_records_keep_their_amounts_and_the_invoice_chain_its_hashes` (E-078)

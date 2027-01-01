@@ -123,7 +123,8 @@ propia con revisiones automáticas de cada commit; no sustituye la auditoría
   (`server::tests::a_push_resent_after_a_lost_answer_changes_nothing`,
   `server::tests::remittances_and_claims_made_by_two_stations_at_once_charge_once`).
 - **Facturas de versiones anteriores:** ningún puesto las añade, cambia ni borra
-  (`server::tests::no_station_adds_changes_or_deletes_an_invoice`).
+  (`server::tests::no_station_adds_changes_or_deletes_an_invoice`,
+  `server::tests::what_the_tax_agency_accepted_is_final`).
 - **Ficheros privados:** datos, diario, registros y claves se crean con
   permisos 0600 (`src/paths.rs`).
 
