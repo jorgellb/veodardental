@@ -2686,7 +2686,7 @@ Tres mejoras de la 0.2.4, pedidas el 01/01/2027. Decisiones D-40 a D-42. Los dat
   - una cita que ya tenía contaba como conseguida al llamarle (`ui_tests_mejoras::an_appointment_from_before_is_not_won_by_the_call`);
   - un equipo de la red que no parase de contestar dejaba la búsqueda sin acabar (`encontrar::tests::someone_who_never_stops_answering_does_not_hang_the_search`);
   - quien no ve la economía leía lo apuntado sobre un presupuesto y, al deshacerlo, lo volvía a poner pendiente (`ui_tests_mejoras::who_does_not_see_money_cannot_see_or_undo_a_call_about_it`, `llamar::tests::a_call_about_money_is_only_for_who_sees_it`).
-- **Queda por decidir, de antes de esta versión:** el perfil de higienista crea presupuestos desde el odontograma y en esa ventana también puede aceptarlos o cambiarlos. El servidor no se lo impide.
+- **Se queda como estaba (D-43):** el perfil de higienista crea presupuestos desde el odontograma y en esa ventana también puede aceptarlos o cambiarlos.
 - **Cambia en Inicio:** los avisos de revisiones vencidas y de aceptados sin cita son ahora uno, «pacientes por llamar».
 - **El menú,** con una entrada más, sigue viéndose entero a 1280 × 720 y 1366 × 768 (`ui_tests::the_whole_menu_shows_on_a_laptop`).
 - **Sin probar:** en Windows ni en macOS, donde el cortafuegos o el permiso de red local pueden preguntar; ni entre dos ordenadores de verdad, ni por wifi.

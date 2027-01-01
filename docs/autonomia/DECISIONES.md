@@ -418,6 +418,13 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 ## D-42 «Que me ayude Veodar» no envía nada
 **Contexto.** El programa es gratis y Veodar cobra la instalación, la migración, el servidor y el soporte, pero en las pantallas donde hacen falta no se decía.
 
-**Decisión:** un botón en la puesta en marcha, en importar, en la red y en la ayuda. Abre un mensaje ya escrito que la persona completa, y lo manda ella desde su correo. Lleva la versión, el sistema y el nombre de la clínica si ya lo ha puesto; nada de pacientes. Dice que ese trabajo se paga y que el precio va antes por escrito.
+**Decisión:** un botón en la puesta en marcha, en importar, en la red y en la ayuda. Abre un mensaje ya escrito que la persona completa, y lo manda ella desde su correo a info@veodar.com (confirmado por Jorge el 01/01/2027). Lleva la versión, el sistema y el nombre de la clínica si ya lo ha puesto; nada de pacientes. Dice que ese trabajo se paga y que el precio va antes por escrito.
 
 **Consecuencia:** el programa no sabe si se ha enviado. Pruebas en `pedir_ayuda::tests` y `ui_tests_mejoras::help_from_veodar_is_offered_where_it_is_hard`.
+
+## D-43 El perfil de higienista puede aceptar y cambiar los presupuestos que crea
+**Contexto.** Ese perfil no ve la economía, pero crea presupuestos desde el odontograma, y en la ventana que se abre puede cambiar los precios o aceptarlos. El servidor no lo impide.
+
+**Decisión (Jorge, 01/01/2027):** no se limita.
+
+**Consecuencia:** el servidor acepta de ese perfil cambios en cualquier presupuesto. Las llamadas sobre presupuestos siguen siendo solo de quien ve la economía (D-40).
