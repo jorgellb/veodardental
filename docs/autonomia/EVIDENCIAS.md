@@ -2533,3 +2533,22 @@ Versión pequeña, sobre la 0.2.2 publicada y sin las mejoras de la rama `autono
 | `cargo test --workspace --all-targets --locked` | 0 | 675 pasan (673 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-105 Las opciones de las capturas solo valen en las capturas
+
+Versión pequeña, la 0.2.4, sobre la 0.2.3 publicada y sin las mejoras de la rama `autonomia/fases-0-6` (allí están E-102 a E-104, por eso el número).
+
+- **Qué pasaba:** unas opciones de arranque, pensadas para hacer capturas con datos de ejemplo, valían también al abrir el programa de verdad. Con una de ellas se entraba sin contraseña; otras ponían ejemplos en los datos. Estaban desde la 0.1.0.
+- **A quién afecta:** al ordenador que tiene los datos, solo o con carpeta compartida, y a quien ya pueda abrir programas en él. Un puesto en red no tiene los datos hasta que el servidor comprueba la contraseña (`app::login_shell`).
+- **Ahora:** solo valen con `--screenshot`, que enseña datos de ejemplo y no guarda nada. La prueba entraba como Dirección antes de corregirlo (`ui_tests::the_options_for_screenshots_do_nothing_in_a_real_clinic`).
+- **No cambia nada más:** ni el funcionamiento ni los datos.
+- **Sin probar:** en Windows ni en macOS, salvo las pruebas automáticas de GitHub.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 676 pasan (674 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
