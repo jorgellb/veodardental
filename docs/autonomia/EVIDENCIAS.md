@@ -2684,7 +2684,9 @@ Tres mejoras de la 0.2.4, pedidas el 01/01/2027. Decisiones D-40 a D-42. Los dat
   - una llamada que nadie contestó contaba como dinero recuperado (`llamar::tests::a_call_nobody_answered_recovers_nothing`);
   - apuntar la llamada borraba lo escrito en la revisión (`llamar::tests::a_call_keeps_what_was_written_on_the_recall`);
   - una cita que ya tenía contaba como conseguida al llamarle (`ui_tests_mejoras::an_appointment_from_before_is_not_won_by_the_call`);
-  - un equipo de la red que no parase de contestar dejaba la búsqueda sin acabar (`encontrar::tests::someone_who_never_stops_answering_does_not_hang_the_search`).
+  - un equipo de la red que no parase de contestar dejaba la búsqueda sin acabar (`encontrar::tests::someone_who_never_stops_answering_does_not_hang_the_search`);
+  - quien no ve la economía leía lo apuntado sobre un presupuesto y, al deshacerlo, lo volvía a poner pendiente (`ui_tests_mejoras::who_does_not_see_money_cannot_see_or_undo_a_call_about_it`, `llamar::tests::a_call_about_money_is_only_for_who_sees_it`).
+- **Queda por decidir, de antes de esta versión:** el perfil de higienista crea presupuestos desde el odontograma y en esa ventana también puede aceptarlos o cambiarlos. El servidor no se lo impide.
 - **Cambia en Inicio:** los avisos de revisiones vencidas y de aceptados sin cita son ahora uno, «pacientes por llamar».
 - **El menú,** con una entrada más, sigue viéndose entero a 1280 × 720 y 1366 × 768 (`ui_tests::the_whole_menu_shows_on_a_laptop`).
 - **Sin probar:** en Windows ni en macOS, donde el cortafuegos o el permiso de red local pueden preguntar; ni entre dos ordenadores de verdad, ni por wifi.
@@ -2694,6 +2696,6 @@ Tres mejoras de la 0.2.4, pedidas el 01/01/2027. Decisiones D-40 a D-42. Los dat
 |---|---|---|
 | `cargo fmt --all -- --check` | 0 | — |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
-| `cargo test --workspace --all-targets --locked` | 0 | 817 pasan (815 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test --workspace --all-targets --locked` | 0 | 819 pasan (817 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

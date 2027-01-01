@@ -396,7 +396,7 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 - Cada llamada es una tarea hecha con un campo más (`Task::call`), que no aparece en las demás tareas. Los datos no cambian de versión y un programa anterior ve una tarea hecha.
 - Un paciente sale una vez, con todos sus motivos. Las revisiones y las faltas no llevan importe: el programa no lo sabe y no se inventa.
 - No sale quien está de baja o tiene los datos limitados o bloqueados. Por un presupuesto, tampoco quien viene en los siete días siguientes.
-- Sin permiso de economía solo se ven revisiones y faltas.
+- Sin permiso de economía solo se ven revisiones y faltas. Lo ya apuntado sobre un presupuesto tampoco se ve ni se puede deshacer.
 - «No le interesa» rechaza el presupuesto pendiente, pero no toca uno ya aceptado: eso lo decide la clínica.
 - **Lo recuperado** sigue un criterio que se lee en la pantalla. Solo cuentan las llamadas contestadas, las citas que no tenía antes de llamarle y una vez cada presupuesto. Es una asociación, no una prueba.
 - En Inicio, un solo aviso («pacientes por llamar») en lugar de los de revisiones vencidas y aceptados sin cita.

@@ -128,6 +128,13 @@ pub struct Call {
     pub untied: Vec<(u32, u32)>,
 }
 
+impl Call {
+    /// ¿Habla de un presupuesto? Solo la ve y la deshace quien ve la economía.
+    pub fn about_money(&self) -> bool {
+        self.outcome == Outcome::Acepta || self.about.iter().any(|a| a.key.starts_with("presu:") || a.key.starts_with("acep:"))
+    }
+}
+
 /// Un paciente al que llamar.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToCall {
@@ -175,7 +182,7 @@ impl Db {
             for a in &c.about {
                 by_key.insert(&a.key, (c, *d));
             }
-            if let Some(pid) = t.patient_id {
+            if let Some(pid) = t.patient_id.filter(|_| money || !c.about_money()) {
                 let tries = if c.outcome == Outcome::NoContesta { by_patient.get(&pid).map_or(0, |x| x.1) + 1 } else { 0 };
                 by_patient.insert(pid, ((*d, c.outcome), tries));
             }
@@ -317,9 +324,10 @@ impl Db {
         id
     }
 
-    /// Quita una llamada apuntada por error y deja lo demás como estaba.
-    pub fn undo_call(&mut self, id: u32) -> bool {
-        let Some(i) = self.tasks.iter().position(|t| t.id == id && t.call.is_some()) else { return false };
+    /// Quita una llamada apuntada por error y deja lo demás como estaba. Sin ver la
+    /// economía (`money`), no las de un presupuesto: lo volvería a poner pendiente.
+    pub fn undo_call(&mut self, id: u32, money: bool) -> bool {
+        let Some(i) = self.tasks.iter().position(|t| t.id == id && t.call.as_ref().is_some_and(|c| money || !c.about_money())) else { return false };
         let t = self.tasks.remove(i);
         let Some(c) = t.call else { return false };
         for a in &c.about {
@@ -358,16 +366,17 @@ impl Db {
         true
     }
 
-    /// Las llamadas apuntadas entre dos días (incluidos), las últimas primero.
-    pub fn logged_calls(&self, from: NaiveDate, to: NaiveDate) -> Vec<&Task> {
-        let mut v: Vec<&Task> = self.tasks.iter().filter(|t| t.call.is_some() && t.done_on.is_some_and(|d| d >= from && d <= to)).collect();
+    /// Las llamadas apuntadas entre dos días (incluidos), las últimas primero. Sin
+    /// ver la economía (`money`), las de un presupuesto no salen.
+    pub fn logged_calls(&self, from: NaiveDate, to: NaiveDate, money: bool) -> Vec<&Task> {
+        let mut v: Vec<&Task> = self.tasks.iter().filter(|t| t.call.as_ref().is_some_and(|c| money || !c.about_money()) && t.done_on.is_some_and(|d| d >= from && d <= to)).collect();
         v.sort_by_key(|t| std::cmp::Reverse((t.done_on, t.id)));
         v
     }
 
     /// Lo conseguido con las llamadas de un periodo ([`CRITERION`]).
     pub fn recovered(&self, from: NaiveDate, to: NaiveDate) -> Recovered {
-        let calls = self.logged_calls(from, to);
+        let calls = self.logged_calls(from, to, true);
         let mut out = Recovered { calls: calls.len(), ..Default::default() };
         if calls.is_empty() {
             return out;
@@ -554,7 +563,7 @@ mod tests {
         // y si no lo quiere, no quiere ninguna
         let c = call(&mut db, day(), 100, Outcome::NoQuiere, None);
         assert!(db.budgets.iter().all(|x| x.state == BudgetState::Rechazado));
-        assert!(db.undo_call(c));
+        assert!(db.undo_call(c, true));
         assert!(db.budgets.iter().all(|x| x.state == BudgetState::Pendiente && x.reject_reason.is_empty()));
         // la que acepta es la otra: cuenta esa
         call(&mut db, day(), 100, Outcome::Volver, Some(day() + Duration::days(7)));
@@ -598,7 +607,7 @@ mod tests {
         assert!(db.to_call(day() + Duration::days(20), true).is_empty());
         // apuntado por error: vuelve a salir como estaba
         assert!(db.entries[0].budget_id.is_none());
-        assert!(db.undo_call(c) && !db.undo_call(c));
+        assert!(db.undo_call(c, true) && !db.undo_call(c, true));
         assert_eq!(db.entries[0].budget_id, Some(b), "sigue siendo de su presupuesto");
         let l = db.to_call(day(), true);
         assert_eq!((ids(&l), l[0].reasons.len(), l[0].last), (vec![100], 2, None));
@@ -614,11 +623,11 @@ mod tests {
         let later = day() + Duration::days(7);
         let c = call(&mut db, day(), 100, Outcome::Volver, Some(later));
         assert_eq!((auto(&db).pending(), auto(&db).due), (true, Some(later)));
-        db.undo_call(c);
+        db.undo_call(c, true);
         assert_eq!(auto(&db).due, Some(day()));
         let c = call(&mut db, day(), 100, Outcome::NoQuiere, None);
         assert!(!auto(&db).pending());
-        db.undo_call(c);
+        db.undo_call(c, true);
         assert!(auto(&db).pending());
         assert_eq!(db.generate_tasks(day()), 0, "no se repite");
     }
@@ -654,6 +663,22 @@ mod tests {
         assert_eq!(db.recovered(ago(30), ago(1)), Recovered::default());
     }
 
+    /// Lo hablado de un presupuesto no lo ve ni lo deshace quien no ve la economía.
+    #[test]
+    fn a_call_about_money_is_only_for_who_sees_it() {
+        let mut db = quiet();
+        let b = budget(&mut db, 100, ago(20), 300.0);
+        recall(&mut db, 100, ago(2), "Higiene");
+        let about: Vec<Reason> = db.to_call(day(), true)[0].reasons.iter().filter(|r| r.kind == Kind::Presupuesto).cloned().collect();
+        let c = db.log_outcome(day(), "Dirección", 100, &about, Outcome::NoQuiere, None, "", vec![]);
+        assert_eq!((db.to_call(day(), true)[0].last, db.to_call(day(), false)[0].last), (Some((day(), Outcome::NoQuiere)), None));
+        assert_eq!((db.logged_calls(day(), day(), true).len(), db.logged_calls(day(), day(), false).len()), (1, 0));
+        assert!(!db.undo_call(c, false));
+        assert_eq!(db.budgets.iter().find(|x| x.id == b).unwrap().state, BudgetState::Rechazado);
+        assert!(db.undo_call(c, true));
+        assert_eq!(db.budgets.iter().find(|x| x.id == b).unwrap().state, BudgetState::Pendiente);
+    }
+
     /// Si nadie contestó, lo que pase después no es de la llamada.
     #[test]
     fn a_call_nobody_answered_recovers_nothing() {
@@ -676,7 +701,7 @@ mod tests {
         call(&mut db, day(), 100, Outcome::NoContesta, Some(day() + Duration::days(1)));
         let c = call(&mut db, day() + Duration::days(1), 100, Outcome::NoQuiere, None);
         assert_eq!((get(&db).comment.as_str(), get(&db).contacted_on, get(&db).state), ("Solo por las tardes", Some(day() + Duration::days(1)), RecallState::Rechazado));
-        db.undo_call(c);
+        db.undo_call(c, true);
         assert_eq!((get(&db).comment.as_str(), get(&db).contacted_on, get(&db).state), ("Solo por las tardes", Some(day()), RecallState::Pendiente));
     }
 

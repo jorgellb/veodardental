@@ -66,7 +66,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let today = app.today;
     let month = today.with_day(1).unwrap_or(today);
     let got = app.recovered(month);
-    let made = app.db.logged_calls(today, today).len();
+    let made = app.db.logged_calls(today, today, eco).len();
     title(ui, "A quién llamar", if eco { "Pacientes con algo pendiente, primero lo de más importe" } else { "Pacientes que no acudieron o a los que ya les toca la revisión" });
     let w = kpi_w(ui, if eco { 4 } else { 2 });
     ui.horizontal(|ui| {
@@ -176,7 +176,7 @@ fn pending(app: &mut App, ui: &mut Ui, list: &[ToCall], eco: bool) {
 
 /// Las de hoy, para repasarlas y quitar la que se haya apuntado por error.
 fn done_today(app: &mut App, ui: &mut Ui) {
-    let list: Vec<crate::tasks::Task> = app.db.logged_calls(app.today, app.today).into_iter().cloned().collect();
+    let list: Vec<crate::tasks::Task> = app.db.logged_calls(app.today, app.today, sees_money(app)).into_iter().cloned().collect();
     if list.is_empty() {
         empty_state(ui, "Hoy no se ha apuntado ninguna llamada");
         return;
@@ -202,8 +202,9 @@ fn done_today(app: &mut App, ui: &mut Ui) {
     if let Some(pid) = file {
         app.open_patient(pid, PatTab::Resumen);
     }
+    let eco = sees_money(app);
     if let Some(id) = undo
-        && app.db.undo_call(id)
+        && app.db.undo_call(id, eco)
     {
         app.changed();
         app.notify("Anotación quitada.");
@@ -222,8 +223,9 @@ enum Act {
 pub fn dialog(app: &mut App, ctx: &egui::Context, mut d: Box<CallDraft>) -> Dialog {
     let p = app.db.patient(d.pid).cloned().unwrap_or_default();
     let next = app.db.next_working_day(app.today);
+    let eco = sees_money(app);
     let before: Vec<(chrono::NaiveDate, String, String)> = {
-        let mut v: Vec<&crate::tasks::Task> = app.db.tasks.iter().filter(|t| t.call.is_some() && t.patient_id == Some(d.pid)).collect();
+        let mut v: Vec<&crate::tasks::Task> = app.db.tasks.iter().filter(|t| t.patient_id == Some(d.pid) && t.call.as_ref().is_some_and(|c| eco || !c.about_money())).collect();
         v.sort_by_key(|t| std::cmp::Reverse((t.done_on, t.id)));
         v.iter().take(3).map(|t| (t.created, t.text.clone(), t.done_by.clone())).collect()
     };

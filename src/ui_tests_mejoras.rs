@@ -1281,6 +1281,44 @@ fn who_does_not_see_money_does_not_see_it_here_either() {
     assert!(h.query_by_label_contains("Presupuestos sin respuesta").is_none());
 }
 
+/// Tampoco ve lo ya apuntado sobre un presupuesto, ni lo puede deshacer (lo
+/// volvería a poner pendiente); lo suyo, sí.
+#[test]
+fn who_does_not_see_money_cannot_see_or_undo_a_call_about_it() {
+    use crate::model::BudgetState;
+    let mut h = two_calls();
+    {
+        let a = h.state_mut();
+        let today = a.today;
+        let list = a.call_list();
+        let about = |pid: u32| list.iter().find(|x| x.patient_id == pid).unwrap().reasons.clone();
+        a.db.log_outcome(today, "Dirección", 101, &about(101), crate::llamar::Outcome::NoQuiere, None, "Le parece caro", vec![]);
+        a.db.log_outcome(today, "Dirección", 102, &about(102), crate::llamar::Outcome::NoContesta, Some(today + chrono::Duration::days(1)), "", vec![]);
+        // al del presupuesto le toca también la revisión
+        let mut r = a.db.recalls[0].clone();
+        (r.id, r.patient_id, r.contacted_on) = (90_000, 101, None);
+        a.db.recalls.push(r);
+        let u = a.db.users.iter_mut().find(|u| u.profile == crate::users::Profile::Recepcion).unwrap();
+        u.profile = crate::users::Profile::Higienista;
+        a.user_id = Some(u.id);
+        a.changed();
+    }
+    steps(&mut h, 4);
+    call(&mut h, 101);
+    for s in ["Le parece caro", "Llamadas anteriores"] {
+        assert!(h.query_by_label_contains(s).is_none(), "{s}");
+    }
+    h.get_by_label("Cerrar").click();
+    steps(&mut h, 3);
+    h.get_by_label("Hechas hoy (1)").click();
+    steps(&mut h, 3);
+    assert!(h.query_by_label_contains("Le parece caro").is_none());
+    h.get_by_label("Deshacer").click();
+    steps(&mut h, 4);
+    assert_eq!(calls_made(&h), [crate::llamar::Outcome::NoQuiere], "la suya se deshace; la del presupuesto sigue");
+    assert_eq!(h.state().db.budgets[0].state, BudgetState::Rechazado);
+}
+
 /// El cuadro de la llamada cabe en un portátil con todos los motivos.
 #[test]
 fn the_call_window_fits_on_a_small_screen() {
