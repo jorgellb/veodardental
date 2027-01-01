@@ -35,7 +35,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         ui.add_space(4.0);
         kpi_icon(ui, w, "Cobrado hoy", &money(cobrado), &format!("{} cobros", app.db.payments.iter().filter(|p| p.date.date() == today && cid(p.center_id) == center).count()), OK, Some(Screen::Cobros));
         ui.add_space(4.0);
-        kpi_icon(ui, w, "Pendiente de cobro", &money(pending), "total de pacientes", DANGER, Some(Screen::Facturas));
+        kpi_icon(ui, w, "Pendiente de cobro", &money(pending), "total de pacientes", DANGER, Some(Screen::Cobros));
     });
     ui.add_space(10.0);
     let avail = ui.available_width().min(ui.clip_rect().max.x - ui.cursor().min.x - 6.0);
@@ -216,11 +216,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         app.screen = Screen::Laboratorio;
                     }
                 }
-                let unsent = if app.allowed(Screen::Facturas) { crate::screens::verifactu::unsent(app) } else { 0 };
-                if unsent > 0 {
+                if let Some(text) = crate::screens::facturas::not_in_aeat_text(app).filter(|_| app.allowed(Screen::Gestoria)) {
                     any = true;
-                    if aviso(ui, DANGER, crate::screens::verifactu::unsent_text(unsent)) {
-                        crate::screens::verifactu::open(app);
+                    if aviso(ui, DANGER, text) {
+                        app.screen = Screen::Gestoria;
+                        app.lists.fact_tab = 2;
                     }
                 }
                 if pend_b > 0 {

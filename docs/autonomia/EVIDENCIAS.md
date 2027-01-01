@@ -2699,3 +2699,28 @@ Tres mejoras de la 0.2.4, pedidas el 01/01/2027. Decisiones D-40 a D-42. Los dat
 | `cargo test --workspace --all-targets --locked` | 0 | 819 pasan (817 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-103 El programa deja de hacer facturas: listado para la gestoría
+
+Decidido por el usuario el 01/01/2027 (D-44). Los datos no cambian de versión.
+
+- **Fuera:** hacer, rectificar y anular facturas, VERI*FACTU, TicketBAI y la declaración responsable. Siguen presupuestos, cobros, recibos, caja y liquidaciones a las mutuas.
+- **El servidor** tampoco las acepta de un puesto con una versión anterior, ni deja cambiar o borrar las que hay (`server::tests::a_station_with_an_older_version_cannot_make_invoices_here`, `server::tests::no_station_adds_changes_or_deletes_an_invoice`). Las dos pruebas fallaron antes del cambio.
+- **Gestoría:** pantalla nueva con el listado de cada mes en Excel, quién no tiene NIF y un aviso si el mes cambia después de guardarlo (`gestoria::tests`, `ui_tests_mejoras::the_month_is_handed_over_to_the_accountant`). El fichero se ha abierto con LibreOffice.
+- **Facturas de versiones anteriores:** se consultan en «Gestoría» y en la ficha. Las que no constan en la AEAT se avisan en Inicio (`ui_tests_mejoras::invoices_missing_at_the_aeat_are_told_until_handled`, `verifactu::tests`).
+- **Fallos encontrados al repasarlo, corregidos con su prueba, que falló antes:**
+  - al restaurar una copia en el ordenador servidor, las facturas que llevaba se perdían;
+  - lo que una mutua rechaza y se vuelve a liquidar contaba dos veces (`gestoria::tests::what_an_insurer_rejects_counts_only_when_claimed_again`).
+- **El ajuste con la contraseña del certificado de la AEAT** se borra al abrir el programa (`verifactu::tests::the_saved_certificate_password_is_removed`).
+- **Visto en capturas** a 1280 × 720 y 1366 × 768, con datos ficticios: Gestoría, facturas anteriores, ficha e Inicio.
+- **Sin confirmar:** que el listado, los recibos y las liquidaciones no son documentos preparatorios de facturas, y cada cuánto hay que entregarlo. Lo decide un asesor fiscal (B-06).
+- **Sin probar:** en Windows ni en macOS, ni con una red de verdad en la que convivan un puesto con la 0.2.3 y un servidor con la 0.2.4.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 818 pasan (816 + 2 del ensayo en la nube), 0 fallan, 11 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |

@@ -305,7 +305,7 @@ mod tests {
     /// conservación mínima de la historia y las facturas.
     #[test]
     fn suppression_is_disabled_and_explains_what_must_be_kept() {
-        let mut db = Db::sample(crate::model::today());
+        let mut db = crate::facturas_antiguas::sample(crate::model::today());
         let pid = db.invoices.first().map(|i| i.patient_id).unwrap();
         let day = crate::model::today();
         let p = db.suppression_problems(pid, day);

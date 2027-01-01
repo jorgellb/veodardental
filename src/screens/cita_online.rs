@@ -1332,7 +1332,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             ui.label(RichText::new("Para abrirla desde casa hace falta una dirección https que llegue a este ordenador: un túnel (Cloudflare Tunnel, ngrok…) o el servidor de la web de la clínica. Sirve el mismo túnel que para WhatsApp. Póngala como enlace «Pedir cita» en su web, en Google o en las redes.").size(12.0).color(MUTED()));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                crate::screens::verifactu::draw_qr(ui, &url, 112.0);
+                crate::screens::draw_qr(ui, &url, 112.0);
                 ui.add_space(6.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Enlace para los pacientes").font(sbf(13.5)).color(HEADING));

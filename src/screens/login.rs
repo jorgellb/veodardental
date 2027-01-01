@@ -512,7 +512,7 @@ fn welcome_dialog(app: &mut App, ctx: &egui::Context) {
         if bad_nif {
             ui.label(RichText::new("El NIF no es válido: revise la letra o el número final.").font(mdf(13.5)).color(WARN));
         }
-        muted(ui, "Se quitan los pacientes, las citas, las facturas, los gastos y los demás movimientos de ejemplo. Se quedan los tratamientos, para que ponga sus precios. Lo que deje en blanco se puede poner después.");
+        muted(ui, "Se quitan los pacientes, las citas, los cobros, los gastos y los demás movimientos de ejemplo. Se quedan los tratamientos, para que ponga sus precios. Lo que deje en blanco se puede poner después.");
         ui.add_space(4.0);
         ui.checkbox(&mut w.notice, "Avisarme cuando haya una versión nueva").on_hover_text("Una consulta al día a la página donde se publica el programa, sin datos de la clínica");
         ui.add_space(6.0);
@@ -681,7 +681,7 @@ fn enroll_card(app: &mut App, ui: &mut Ui, id: u32) {
     egui::Frame::new().fill(ROW_ALT).stroke(Stroke::new(1.0, HAIRLINE())).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
-            let _ = crate::screens::verifactu::draw_qr(ui, &uri, 176.0);
+            let _ = crate::screens::draw_qr(ui, &uri, 176.0);
             ui.add_space(14.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 5.0;
@@ -858,7 +858,7 @@ pub fn users_admin(app: &mut App, ui: &mut Ui) {
                 let perms: Vec<&str> = [
                     (Perm::Economia, "cobros y presupuestos"),
                     (Perm::Caja, "caja"),
-                    (Perm::Facturacion, "facturas"),
+                    (Perm::Facturacion, "gestoría y mutuas"),
                     (Perm::Informes, "informes"),
                     (Perm::Gastos, "gastos"),
                     (Perm::Almacen, "almacén"),

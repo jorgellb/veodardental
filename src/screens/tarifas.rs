@@ -67,7 +67,7 @@ fn tariffs(app: &mut App, ui: &mut Ui) {
         muted(ui, "Precio por tratamiento. Los marcados como «específico» no siguen el descuento general.");
         let ins = t.is_insurer;
         if ins {
-            muted(ui, "«Paga cía.» es lo que la compañía abona a la clínica por cada acto: se usa en las liquidaciones a mutuas (pantalla Facturas).");
+            muted(ui, "«Paga cía.» es lo que la compañía abona a la clínica por cada acto: se usa en Gestoría › Liquidaciones a mutuas.");
         }
         let mut cols = vec![("Código", 54.0), ("Tratamiento", 188.0), ("Privado", 84.0), ("Paga paciente", 104.0)];
         if ins {

@@ -28,7 +28,7 @@ impl News {
 
     /// La versión que hay para descargar, si es más nueva que esta.
     pub fn available(&self) -> Option<&str> {
-        self.latest.as_deref().filter(|v| newer(v, crate::declaracion::VERSION))
+        self.latest.as_deref().filter(|v| newer(v, crate::brand::VERSION))
     }
 
     /// Mira ahora (en otro hilo).
@@ -143,7 +143,7 @@ mod tests {
         assert_eq!(fetch(&url), Ok("9.0.0".into()));
         let req = server.join().unwrap();
         assert!(req.starts_with("GET /latest HTTP/1.1\r\n") && req.contains("User-Agent: VeodarDental\r\n"), "{req}");
-        assert!(!req.contains(crate::declaracion::VERSION) && !req.to_lowercase().contains("cookie"), "{req}");
+        assert!(!req.contains(crate::brand::VERSION) && !req.to_lowercase().contains("cookie"), "{req}");
         assert!(fetch(&url).unwrap_err().contains("conexión"), "sin servidor, lo dice");
     }
 
@@ -166,7 +166,7 @@ mod tests {
         wait(&mut n, 10.0);
         assert_eq!((n.error.as_deref(), n.available(), n.next), (None, Some("99.0.0"), 10.0 + DAY));
         // ya instalada: no avisa
-        n.latest = Some(crate::declaracion::VERSION.into());
+        n.latest = Some(crate::brand::VERSION.into());
         assert_eq!(n.available(), None);
     }
 }

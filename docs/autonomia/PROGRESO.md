@@ -102,14 +102,13 @@ Trabajar siempre con `tools/aislado.sh` y en la rama `autonomia/fases-0-6`. Cada
 ## Siguiente acción
 **Publicada la 0.2.3 el 01/01/2027 (E-101):** los botones de «Nuevo paciente» y del presupuesto, siempre a la vista.
 
-**La 0.2.4 está hecha y probada en local (E-096 a E-100 y E-102), sin publicar.** Ya incluye la 0.2.3. Antes de publicarla hacen falta el permiso expreso y que Veodar S.L. suscriba la declaración responsable (D-35). Después: rehacer las capturas de la web, porque cambia la interfaz, y su `VD_VERSION`.
+**La 0.2.4 está hecha y probada en local (E-096 a E-100, E-102 y E-103), sin publicar.** Ya incluye la 0.2.3 y no hace facturas (D-44). Antes de publicarla hacen falta el permiso expreso y que un asesor fiscal confirme lo de B-06. Después, en la web: quitar lo que anuncia de VERI*FACTU, rehacer las capturas, porque cambia la interfaz, y su `VD_VERSION`.
 
 **Ingeniería disponible completada; validaciones o activaciones externas pendientes.** Las tareas de ingeniería de las fases 0 a 6, las transversales y las de cierre están hechas. El resumen de la entrega está en `ENTREGA.md`.
 
 Lo que queda espera a otros. Cada cosa tiene su bloqueo en `BLOQUEOS.md` y su tarea `BLOQUEADA_EXTERNA` en `TAREAS.json`, con el paso exacto para resolverla:
-- piloto (B-08), AEAT con el certificado de la clínica (B-06), Meta (B-07);
+- piloto (B-08), confirmación del asesor fiscal (B-06), Meta (B-07);
 - firma de código (B-25) y clave de versiones (B-27);
-- homologación foral (B-12);
 - revisiones externas (B-13, con el paquete de `docs/revision_externa`);
 - TPV (B-14), transcripción (B-15), revisión clínica (B-16) y traducciones (B-17);
 - nube (B-18), datáfono y financiación (B-19), aseguradoras (B-20) y grupo real de clínicas (B-21).

@@ -22,6 +22,7 @@ pub mod evolucion;
 pub mod facturas;
 pub mod fichas;
 pub mod gastos;
+pub mod gestoria;
 pub mod grupo;
 pub mod herramientas;
 pub mod ia;
@@ -56,7 +57,6 @@ pub mod soporte;
 pub mod tareas;
 pub mod tarifas;
 pub mod teeth;
-pub mod verifactu;
 pub mod visor3d;
 pub mod whatsapp;
 
@@ -105,10 +105,18 @@ pub struct ListsState {
     pub reject_reason: String,
     pub inv_from: NaiveDate,
     pub inv_to: NaiveDate,
+    /// Fechas de «Facturas anteriores» (las de arriba son las de las liquidaciones).
+    pub old_from: NaiveDate,
+    pub old_to: NaiveDate,
     pub inv_text: String,
     pub fact_tab: u8,
     pub claim_tariff: u32,
-    pub rect_reason: String,
+    /// Listado para la gestoría: el mes, qué lista se ve, si lleva el nombre de
+    /// los tratamientos y dónde se guardó la última vez.
+    pub gest_month: crate::gestoria::Month,
+    pub gest_list: u8,
+    pub gest_names: bool,
+    pub gest_saved: Option<std::path::PathBuf>,
     /// Cuestionario de salud que se está escribiendo (sus avisos pasan a la
     /// ficha al terminar).
     pub health_edit: Option<crate::health::HealthForm>,
@@ -161,10 +169,17 @@ impl Default for ListsState {
             reject_reason: String::new(),
             inv_from: chrono::NaiveDate::from_ymd_opt(chrono::Datelike::year(&t), 1, 1).unwrap_or(t),
             inv_to: t,
+            // el programa se publicó en 2026: desde ahí están todas
+            old_from: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap_or(t),
+            old_to: t,
             inv_text: String::new(),
             fact_tab: 0,
             claim_tariff: 2,
-            rect_reason: String::new(),
+            // el último mes completo, que es el que se entrega
+            gest_month: crate::gestoria::Month::of(t).prev(),
+            gest_list: 0,
+            gest_names: true,
+            gest_saved: None,
             health_edit: None,
             perio_sel: None,
             perio_tooth: None,
@@ -172,6 +187,26 @@ impl Default for ListsState {
             cfg_tab: Default::default(),
         }
     }
+}
+
+/// Dibuja un código QR (con su margen blanco) de `size` puntos de lado.
+pub fn draw_qr(ui: &mut egui::Ui, text: &str, size: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, egui::CornerRadius::same(6), egui::Color32::WHITE);
+    if let Some((w, bits)) = crate::verifactu::qr_matrix(text) {
+        let n = (w + 4) as f32;
+        let m = size / n;
+        for (i, dark) in bits.iter().enumerate() {
+            if *dark {
+                let x = rect.min.x + ((i % w) as f32 + 2.0) * m;
+                let y = rect.min.y + ((i / w) as f32 + 2.0) * m;
+                p.rect_filled(egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(m + 0.3, m + 0.3)), 0.0, egui::Color32::BLACK);
+            }
+        }
+    }
+    p.rect_stroke(rect, egui::CornerRadius::same(6), egui::Stroke::new(1.0, crate::theme::BORDER()), egui::StrokeKind::Inside);
+    resp
 }
 
 /// Selector de fecha compacto: día anterior / siguiente / hoy y edición dd/mm/aaaa.

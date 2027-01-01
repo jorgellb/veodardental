@@ -266,14 +266,18 @@ fn summary(app: &mut App, ui: &mut Ui) {
     let inv = app.db.report_invoiced(&f);
     let debt = app.db.report_debt(f.to);
     let ins = app.db.report_insurers(&f);
-    let w = kpi_w(ui, 4);
+    // solo las clínicas con facturas de una versión anterior
+    let billed = !app.db.invoices.is_empty();
+    let w = kpi_w(ui, if billed { 4 } else { 3 });
     ui.horizontal(|ui| {
         kpi(ui, w, "Cobrado (neto)", &c.net.to_string(), &format!("{} movimientos", c.count), ACCENT);
         ui.add_space(4.0);
         kpi(ui, w, "Producción", &p.total().to_string(), &format!("{} actos", p.acts), INFO);
         ui.add_space(4.0);
-        kpi(ui, w, "Facturado (neto)", &inv.net.to_string(), &format!("{} facturas · {} rectificativas", inv.invoices, inv.rectifying), OK);
-        ui.add_space(4.0);
+        if billed {
+            kpi(ui, w, "Facturado (neto)", &inv.net.to_string(), &format!("{} facturas · {} rectificativas", inv.invoices, inv.rectifying), OK);
+            ui.add_space(4.0);
+        }
         kpi(ui, w, &format!("Deuda a {}", fmt_date(f.to)), &debt.owed.to_string(), &format!("{} pacientes", debt.debtors), DANGER);
     });
     ui.add_space(8.0);
@@ -302,11 +306,14 @@ fn summary(app: &mut App, ui: &mut Ui) {
                 line(ui, "Devoluciones y recibos devueltos", c.returned);
                 line(ui, "Neto", c.net);
             });
+            if !billed {
+                return;
+            }
             ui.add_space(8.0);
             card(ui, |ui| {
                 ui.set_width(ui.available_width());
                 section(ui, "Facturado");
-                muted(ui, "Facturas con fecha de expedición en el periodo; las rectificativas, en negativo. Las facturas no son de un centro ni de un profesional.");
+                muted(ui, "Facturas de versiones anteriores con fecha de expedición en el periodo; las rectificativas, en negativo. Las facturas no son de un centro ni de un profesional.");
                 line(ui, &format!("{} facturas", inv.invoices), inv.issued);
                 line(ui, &format!("{} rectificativas", inv.rectifying), inv.rectified);
                 line(ui, "Base imponible", inv.base);

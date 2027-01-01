@@ -33,7 +33,7 @@ fn discount(rng: &mut Rng) -> i64 {
 
 /// Los datos de ejemplo, de donde salen las plantillas de los registros.
 fn sample() -> Db {
-    Db::sample(chrono::NaiveDate::from_ymd_opt(2026, 11, 16).unwrap())
+    crate::facturas_antiguas::sample(chrono::NaiveDate::from_ymd_opt(2026, 11, 16).unwrap())
 }
 
 #[test]

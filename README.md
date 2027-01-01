@@ -2,7 +2,7 @@
 
 Programa de gestión de clínicas dentales escrito en Rust (interfaz con egui/eframe).
 Pacientes, agenda, odontograma y periodontograma, presupuestos, cobros y caja,
-facturas (VeriFactu), mutuas y tarifas, recalls, almacén (con lote y
+listado mensual para la gestoría, mutuas y tarifas, recalls, almacén (con lote y
 caducidad de implantes y demás productos sanitarios), laboratorio,
 comunicaciones (WhatsApp, SMS, email), telefonía, trabajo en red entre puestos,
 receta electrónica y más.
@@ -95,8 +95,7 @@ demás se conectan con su dirección y la clave de la clínica.
   guardar copias antiguas de los datos. Con una clínica grande (unos 220 MB de
   datos), un guardado normal envía alrededor de 1 KB.
 - **Lo que no se puede hacer dos veces lo hace el servidor**, una operación
-  tras otra: emitir, rectificar y anular facturas (números correlativos y
-  cadena VeriFactu), generar remesas SEPA y registrar su cobro o sus recibos
+  tras otra: generar remesas SEPA y registrar su cobro o sus recibos
   devueltos, liquidar a las mutuas, conciliar el banco y confirmar o rechazar
   las citas pedidas por internet. Si dos puestos lo hacen a la vez, el segundo
   recibe un aviso y ve lo que ha hecho el primero. Los cobros que llegan a una

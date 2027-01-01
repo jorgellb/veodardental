@@ -339,6 +339,12 @@ impl MedEntry {
     pub fn is_act(&self) -> bool {
         self.state == TxState::Realizado && self.code != crate::migracion::ADJUST_CODE
     }
+
+    /// Lo que lleva factura: lo hecho y cobrado aquí (lo que viene de otro
+    /// programa ya se facturó allí).
+    pub fn billable(&self) -> bool {
+        self.is_act() && !self.settled_elsewhere && self.amount() > 0.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Hash)]
@@ -1294,8 +1300,7 @@ impl InvoiceLine {
 }
 
 /// Artículo de la Ley 37/1992 por el que los servicios facturados están
-/// exentos de IVA. Se guarda en cada factura al emitirla: cambiar el de la
-/// clínica solo afecta a las nuevas (la decisión es de la gestoría).
+/// exentos de IVA. Cada factura guarda aquel con el que se hizo.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VatExemption {
     /// Art. 20.Uno.3º: asistencia a personas físicas por profesionales médicos
@@ -1308,7 +1313,6 @@ pub enum VatExemption {
 }
 
 impl VatExemption {
-    pub const ALL: [VatExemption; 2] = [VatExemption::Art20Uno3, VatExemption::Art20Uno5];
     /// La que imprimían las facturas emitidas antes de poder elegirla.
     pub const LEGACY: VatExemption = VatExemption::Art20Uno3;
 
@@ -1316,14 +1320,6 @@ impl VatExemption {
         match self {
             VatExemption::Art20Uno3 => "20.Uno.3º",
             VatExemption::Art20Uno5 => "20.Uno.5º",
-        }
-    }
-
-    /// Qué exime, en palabras de la ley (BOE-A-1992-28740, consultado el 13/11/2026).
-    pub fn scope(self) -> &'static str {
-        match self {
-            VatExemption::Art20Uno3 => "asistencia a personas físicas por profesionales médicos o sanitarios",
-            VatExemption::Art20Uno5 => "servicios de estomatólogos, odontólogos, mecánicos dentistas y protésicos dentales y sus prótesis dentales",
         }
     }
 
@@ -2380,148 +2376,10 @@ impl Db {
         busy || blocked
     }
 
-    // ── facturación ──
-
-    pub fn uninvoiced(&self, pid: u32) -> Vec<&MedEntry> {
-        self.entries.iter().filter(|e| e.patient_id == pid && e.state == TxState::Realizado && e.invoice_id.is_none() && !e.settled_elsewhere && e.amount() > 0.0).collect()
-    }
+    // ── facturas de versiones anteriores ──
 
     pub fn invoice(&self, id: u32) -> Option<&Invoice> {
         self.invoices.iter().find(|i| i.id == id)
-    }
-
-    fn next_number(&self, series: &str) -> u32 {
-        self.invoices.iter().filter(|i| i.series == series).map(|i| i.number).max().unwrap_or(0) + 1
-    }
-
-    /// Huella del último registro de la cadena (facturas, subsanaciones y anulaciones).
-    fn last_hash(&self) -> String {
-        crate::verifactu::last_hash(self)
-    }
-
-    fn seal(&mut self, mut inv: Invoice) -> u32 {
-        inv.prev_hash = self.last_hash();
-        inv.hash = sha256_hex(&inv.canonical(&self.config.nif));
-        let id = inv.id;
-        self.invoices.push(inv);
-        id
-    }
-
-    /// Emite una factura con los tratamientos realizados indicados.
-    /// La numeración es correlativa por serie y año, sin huecos.
-    pub fn issue_invoice(&mut self, pid: u32, entry_ids: &[u32], date: NaiveDate) -> Result<u32, String> {
-        let p = self.patient(pid).cloned().ok_or("Paciente no encontrado")?;
-        let entries: Vec<MedEntry> = self.entries.iter().filter(|e| entry_ids.contains(&e.id) && e.patient_id == pid && e.state == TxState::Realizado && e.invoice_id.is_none() && !e.settled_elsewhere).cloned().collect();
-        if entries.is_empty() {
-            return Err("No hay tratamientos realizados pendientes de facturar.".into());
-        }
-        if let Some(last) = self.invoices.iter().filter(|i| i.series == format!("F{}", date.year())).map(|i| i.date).max()
-            && date < last
-        {
-            return Err(format!("La fecha no puede ser anterior a la última factura de la serie ({}).", fmt_date(last)));
-        }
-        // a nombre del responsable (el padre o la madre de un menor…) si lo tiene
-        let payer = (!p.payer.is_empty()).then(|| p.payer.clone());
-        let (client_name, client_nif, client_address) = match &payer {
-            Some(x) => (x.name.trim().to_string(), x.nif.trim().to_string(), if x.address.trim().is_empty() { format!("{}, {} {}", p.address, p.zip, p.city) } else { x.address.trim().to_string() }),
-            None => (p.full_name(), p.nif.clone(), format!("{}, {} {}", p.address, p.zip, p.city)),
-        };
-        if client_nif.trim().is_empty() && entries.iter().map(|e| e.amount()).sum::<f64>() > 400.0 {
-            return Err(if payer.is_some() {
-                "Para facturas de más de 400 € hace falta el NIF de la persona a cuyo nombre va la factura (ficha del paciente › Filiación).".into()
-            } else {
-                "Para facturas de más de 400 € hace falta un NIF: el del paciente o, si es menor, el de su padre, madre o tutor (ficha del paciente › Filiación › Factura a nombre de).".into()
-            });
-        }
-        let series = format!("F{}", date.year());
-        let id = self.new_id();
-        let stamp = Local::now();
-        let inv = Invoice {
-            id,
-            number: self.next_number(&series),
-            series,
-            date,
-            created: stamp.naive_local(),
-            patient_id: pid,
-            patient_name: if payer.is_some() { p.full_name() } else { String::new() },
-            // sin NIF, factura simplificada
-            tipo: if client_nif.trim().is_empty() { "F2".into() } else { "F1".into() },
-            client_name,
-            client_nif,
-            client_address,
-            lines: entries.iter().map(|e| InvoiceLine { code: e.code.clone(), description: e.description.clone(), teeth: e.teeth.clone(), units: e.units, price: e.price, discount_pct: e.discount_pct, vat_pct: 0.0, exact: e.exact }).collect(),
-            rectifies: None,
-            rectified_by: None,
-            reason: String::new(),
-            entry_ids: entries.iter().map(|e| e.id).collect(),
-            prev_hash: String::new(),
-            hash: String::new(),
-            user: self.config.current_user.clone(),
-            gen_ts: stamp.format("%Y-%m-%dT%H:%M:%S%:z").to_string(),
-            issuer_nif: self.config.nif.clone(),
-            aeat: Default::default(),
-            exemption: Some(self.config.vat_exemption),
-        };
-        let id = self.seal(inv);
-        for e in self.entries.iter_mut() {
-            if entry_ids.contains(&e.id) && e.invoice_id.is_none() && !e.settled_elsewhere && e.patient_id == pid && e.state == TxState::Realizado {
-                e.invoice_id = Some(id);
-            }
-        }
-        Ok(id)
-    }
-
-    /// Rectificativa por diferencias (anula la factura): importes en negativo.
-    /// Los tratamientos quedan libres para volver a facturarse.
-    pub fn rectify_invoice(&mut self, id: u32, reason: &str) -> Result<u32, String> {
-        let orig = self.invoice(id).cloned().ok_or("Factura no encontrada")?;
-        if orig.rectifies.is_some() {
-            return Err("No se puede rectificar una factura rectificativa.".into());
-        }
-        if orig.rectified_by.is_some() {
-            return Err("Esta factura ya está rectificada.".into());
-        }
-        if crate::verifactu::cancelled(self, id) {
-            return Err("Esta factura está anulada: ya no tiene efecto y no hay nada que rectificar.".into());
-        }
-        if reason.trim().is_empty() {
-            return Err("Indique el motivo de la rectificación.".into());
-        }
-        let date = today().max(orig.date);
-        let series = format!("R{}", date.year());
-        let rid = self.new_id();
-        let stamp = Local::now();
-        let inv = Invoice {
-            id: rid,
-            number: self.next_number(&series),
-            series,
-            date,
-            created: stamp.naive_local(),
-            lines: orig.lines.iter().map(|l| InvoiceLine { price: -l.price, ..l.clone() }).collect(),
-            rectifies: Some(id),
-            rectified_by: None,
-            reason: reason.to_string(),
-            entry_ids: vec![],
-            prev_hash: String::new(),
-            hash: String::new(),
-            user: self.config.current_user.clone(),
-            gen_ts: stamp.format("%Y-%m-%dT%H:%M:%S%:z").to_string(),
-            // rectificativa de una simplificada: R5
-            tipo: if orig.kind() == "F2" { "R5".into() } else { "R1".into() },
-            issuer_nif: self.config.nif.clone(),
-            aeat: Default::default(),
-            ..orig.clone()
-        };
-        let rid = self.seal(inv);
-        if let Some(o) = self.invoices.iter_mut().find(|i| i.id == id) {
-            o.rectified_by = Some(rid);
-        }
-        for e in self.entries.iter_mut() {
-            if e.invoice_id == Some(id) {
-                e.invoice_id = None;
-            }
-        }
-        Ok(rid)
     }
 
     /// Comprueba que ningún registro de facturación se ha alterado.

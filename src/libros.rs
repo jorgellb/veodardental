@@ -241,7 +241,7 @@ pub fn col(name: &str) -> usize {
     name.bytes().fold(0, |n, b| n * 26 + (b - b'A' + 1) as usize) - 1
 }
 
-fn col_name(mut i: usize) -> String {
+pub(crate) fn col_name(mut i: usize) -> String {
     let mut s = String::new();
     loop {
         s.insert(0, (b'A' + (i % 26) as u8) as char);
@@ -448,7 +448,7 @@ pub fn validate(issued_book: bool, rows: &[Vec<Cell>]) -> Vec<String> {
     v
 }
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.chars().filter(|c| !c.is_control() || *c == '\n').collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -478,15 +478,44 @@ fn sheet_xml(head: &[&[(&str, &str)]; 3], rows: &[Vec<Cell>]) -> String {
 
 /// El XLSX con las dos hojas.
 pub fn xlsx(names: [&str; 2], issued_rows: &[Vec<Cell>], received_rows: &[Vec<Cell>]) -> Result<Vec<u8>, String> {
+    book(&[(names[0], sheet_xml(&EXP_HEAD, issued_rows)), (names[1], sheet_xml(&REC_HEAD, received_rows))], None)
+}
+
+/// Un libro de Excel con esas hojas (nombre y XML) y, si los lleva, sus estilos.
+pub(crate) fn book(sheets: &[(&str, String)], styles: Option<&str>) -> Result<Vec<u8>, String> {
     use std::io::Write;
-    let files = [
-        ("[Content_Types].xml".to_string(), r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#.to_string()),
-        ("_rels/.rels".into(), r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#.into()),
-        ("xl/workbook.xml".into(), format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{}" sheetId="1" r:id="rId1"/><sheet name="{}" sheetId="2" r:id="rId2"/></sheets></workbook>"#, names[0], names[1])),
-        ("xl/_rels/workbook.xml.rels".into(), r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>"#.into()),
-        ("xl/worksheets/sheet1.xml".into(), sheet_xml(&EXP_HEAD, issued_rows)),
-        ("xl/worksheets/sheet2.xml".into(), sheet_xml(&REC_HEAD, received_rows)),
+    const XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+    let (mut types, mut list, mut rels) = (String::new(), String::new(), String::new());
+    for (i, (name, _)) in sheets.iter().enumerate() {
+        let n = i + 1;
+        types += &format!(r#"<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#);
+        list += &format!(r#"<sheet name="{}" sheetId="{n}" r:id="rId{n}"/>"#, esc(name));
+        rels += &format!(r#"<Relationship Id="rId{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{n}.xml"/>"#);
+    }
+    if styles.is_some() {
+        types += r#"<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>"#;
+        rels += &format!(r#"<Relationship Id="rId{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#, sheets.len() + 1);
+    }
+    let mut files = vec![
+        (
+            "[Content_Types].xml".to_string(),
+            format!(
+                r#"{XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>{types}</Types>"#
+            ),
+        ),
+        (
+            "_rels/.rels".into(),
+            format!(
+                r#"{XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#
+            ),
+        ),
+        ("xl/workbook.xml".into(), format!(r#"{XML}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>{list}</sheets></workbook>"#)),
+        ("xl/_rels/workbook.xml.rels".into(), format!(r#"{XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>"#)),
     ];
+    if let Some(s) = styles {
+        files.push(("xl/styles.xml".into(), s.to_string()));
+    }
+    files.extend(sheets.iter().enumerate().map(|(i, (_, body))| (format!("xl/worksheets/sheet{}.xml", i + 1), body.clone())));
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut z = zip::ZipWriter::new(&mut buf);
@@ -533,7 +562,7 @@ mod tests {
     use calamine::{Data, Reader};
 
     fn db() -> Db {
-        let mut db = Db::sample(crate::model::today());
+        let mut db = crate::facturas_antiguas::sample(crate::model::today());
         db.config.nif = "12345678Z".into();
         db.config.iae_epigrafe = "836".into();
         for s in db.suppliers.iter_mut() {

@@ -508,13 +508,13 @@ impl Db {
     }
 
     /// Por qué no se puede borrar un tratamiento del historial (`Ok` si se puede):
-    /// lo facturado se corrige con una rectificativa y lo liquidado a la mutua,
-    /// anulando la liquidación.
+    /// ni lo que está en una factura de una versión anterior ni lo liquidado a la
+    /// mutua (esto, anulando antes la liquidación).
     pub fn can_delete_entry(&self, id: u32) -> Result<(), String> {
         let e = self.entries.iter().find(|e| e.id == id).ok_or("El tratamiento ya no existe.")?;
         if let Some(inv) = e.invoice_id {
             let num = self.invoices.iter().find(|i| i.id == inv).map(|i| i.code()).unwrap_or_else(|| format!("#{inv}"));
-            return Err(format!("Está en la factura {num}: para quitarlo, haga antes la factura rectificativa."));
+            return Err(format!("Está en la factura {num}, de una versión anterior: no se puede quitar. Para corregirlo, hable con su gestoría."));
         }
         if let Some(c) = self.claims.iter().find(|c| c.lines.iter().any(|l| l.entry_id == id)) {
             return Err(format!("Va en la liquidación {} a la mutua: para quitarlo, anule antes la liquidación.", c.number));
@@ -933,31 +933,15 @@ mod tests {
     }
 
     #[test]
-    fn a_childs_treatment_is_invoiced_to_the_parent() {
+    fn a_childs_consent_is_signed_by_the_parent() {
         let mut db = Db::sample(d());
-        // un niño sin NIF con una ortodoncia de 2.400 €
         let pid = 110;
-        db.patient_mut(pid).unwrap().nif.clear();
-        let e = db.add_entry(pid, "0302", vec![16], vec![], TxState::Realizado, 1, d());
-        db.entries.iter_mut().find(|x| x.id == e).unwrap().price = 2400.0;
-        assert!(db.issue_invoice(pid, &[e], d()).unwrap_err().contains("NIF"), "sin NIF y más de 400 €, no");
         db.patient_mut(pid).unwrap().payer = Payer { name: "Ana Pérez Gil".into(), nif: "12345678Z".into(), address: "C/ Mayor 1, 28001 Madrid".into(), relation: "Madre".into() };
-        let inv = db.issue_invoice(pid, &[e], d()).unwrap();
-        let f = db.invoice(inv).unwrap().clone();
-        assert_eq!((f.client_name.as_str(), f.client_nif.as_str(), f.client_address.as_str(), f.kind()), ("Ana Pérez Gil", "12345678Z", "C/ Mayor 1, 28001 Madrid", "F1"));
-        assert_eq!(f.patient_name, db.patient(pid).unwrap().full_name(), "y quién es el paciente");
-        // la rectificativa va a la misma persona
-        let r = db.rectify_invoice(inv, "Error").unwrap();
-        assert_eq!(db.invoice(r).unwrap().client_nif, "12345678Z");
         // si tiene menos de 16 años, el consentimiento lo firma ella
         db.patient_mut(pid).unwrap().birth = NaiveDate::from_ymd_opt(2016, 5, 1);
         assert_eq!(db.representative(pid, d()).as_deref(), Some("Ana Pérez Gil (madre)"));
         db.patient_mut(pid).unwrap().birth = NaiveDate::from_ymd_opt(2009, 5, 1);
         assert_eq!(db.representative(pid, d()), None, "con 17 años firma el paciente");
-        // sin dirección del responsable, la del paciente
-        db.patient_mut(pid).unwrap().payer.address.clear();
-        let inv2 = db.issue_invoice(pid, &[e], d()).unwrap();
-        assert!(db.invoice(inv2).unwrap().client_address.contains(&db.patient(pid).unwrap().city));
     }
 
     #[test]
@@ -965,14 +949,14 @@ mod tests {
         let mut db = Db::sample(d());
         let e = db.add_entry(110, "0302", vec![16], vec!["O".into()], TxState::Realizado, 1, d());
         db.add_payment(110, db.entries.iter().find(|x| x.id == e).unwrap().amount(), "Tarjeta", "");
-        let inv = db.issue_invoice(110, &[e], d()).unwrap();
+        let inv = crate::facturas_antiguas::invoice(&mut db, 110, &[e], d());
         let before = db.patient_balance(110);
         let err = db.delete_entry(e).unwrap_err();
         assert!(err.contains("factura"), "{err}");
         assert!(db.entries.iter().any(|x| x.id == e), "sigue en el historial");
         assert!((db.patient_balance(110) - before).abs() < 0.005, "y el paciente no queda con saldo a favor");
-        // con la factura rectificada, sí
-        db.rectify_invoice(inv, "Error en el tratamiento").unwrap();
+        // si una versión anterior rectificó la factura, sí
+        crate::facturas_antiguas::rectification(&mut db, inv, "Error en el tratamiento");
         db.delete_entry(e).unwrap();
         assert!(!db.entries.iter().any(|x| x.id == e));
         // un acto que va en una liquidación a la mutua, tampoco
@@ -1038,7 +1022,7 @@ mod tests {
         // facturado no se deshace
         db.realize_entry(e, d(), 1);
         let pid = db.entries.iter().find(|x| x.id == e).unwrap().patient_id;
-        db.issue_invoice(pid, &[e], d()).unwrap();
+        crate::facturas_antiguas::invoice(&mut db, pid, &[e], d());
         assert!(db.unrealize_entry(e).unwrap_err().contains("factura"));
     }
 

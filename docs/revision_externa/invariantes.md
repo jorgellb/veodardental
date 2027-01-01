@@ -60,23 +60,21 @@ o líneas desordenadas, se avisan y no se aplican.
 ## 5. Identificadores y numeración únicos entre puestos
 Cada puesto (1 a 15) y el servidor (16) crean identificadores que acaban en
 su número, módulo 16. Los recibos llevan la serie del puesto. Los números de
-historia y de factura los da el servidor.
+historia y de liquidación a una mutua los da el servidor.
 - `sample::tests::ids_made_on_different_stations_never_collide` (nueva)
 - `sample::tests::receipts_are_unique_per_station`
 - `server::tests::two_new_patients_never_share_a_history_number`
-- `server::tests::invoices_from_two_stations_keep_their_numbers_and_the_chain`
+- `shared::tests::two_stations_claiming_in_a_shared_folder_do_not_repeat_anything`
 - `shared::tests::each_computer_gets_its_own_station_number_in_the_shared_folder`
 
-## 6. Facturas encadenadas por el servidor
-La huella de cada factura encadena con la anterior y la calcula el servidor
-(o el ordenador que tiene la carpeta). Las rectificativas y las anulaciones
-entran en la cadena. Las facturas de antes conservan su huella (D-29).
-- `server::tests::invoices_from_two_stations_keep_their_numbers_and_the_chain`
-- `shared::tests::two_stations_invoicing_in_a_shared_folder_keep_the_chain`
+## 6. Las facturas de versiones anteriores no cambian
+El programa ya no hace facturas (D-44). Las que hay se conservan con su huella,
+encadenada con la anterior, y cualquier cambio se nota. Ningún puesto las
+añade, cambia ni borra, tampoco uno con una versión anterior.
+- `server::tests::a_station_with_an_older_version_cannot_make_invoices_here`
+- `server::tests::no_station_adds_changes_or_deletes_an_invoice`
 - `verifactu::tests::official_hash_examples`
-- `verifactu::tests::corrections_and_cancellations_join_the_chain`
-- `verifactu::tests::a_lost_answer_is_resent_identically_and_reconciled_as_registered`
-- `verifactu::tests::only_one_computer_sends_to_the_aeat`
+- `verifactu::tests::what_earlier_versions_invoiced_is_kept_and_any_change_shows`
 - `propiedades::old_records_keep_their_amounts_and_the_invoice_chain_its_hashes` (E-078)
 
 ## 7. Operaciones de dinero y de stock idempotentes

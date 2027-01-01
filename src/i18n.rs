@@ -70,6 +70,7 @@ pub const CATALOG: &[(&str, [&str; 4])] = &[
     ("Presupuestos", ["Pressupostos", "Aurrekontuak", "Orzamentos", "Estimates"]),
     ("Cobros", ["Cobraments", "Kobrantzak", "Cobros", "Payments"]),
     ("Facturas", ["Factures", "Fakturak", "Facturas", "Invoices"]),
+    ("Gestoría", ["Gestoria", "Aholkularitza", "Xestoría", "Accountant"]),
     ("Caja", ["Caixa", "Kutxa", "Caixa", "Cash desk"]),
     ("A quién llamar", ["A qui trucar", "Nori deitu", "A quen chamar", "Who to call"]),
     ("Recalls", ["Revisions", "Berrikuspenak", "Revisións", "Recalls"]),

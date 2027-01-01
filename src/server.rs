@@ -38,8 +38,8 @@
 //! * POST /contrasena         → {"usuario", "actual"?, "nueva", "cambiar_al_entrar"}
 //! * POST /movil              → {"usuario", "accion": "activar"|"quitar", "clave", "codigo"}
 //! * POST /codigo-recuperacion → {} → {"codigo"} (el de quien ha entrado; solo Dirección)
-//! * POST /cadena             → {"accion": "emitir"|"rectificar"|"subsanar"|"anular", …}
-//!   facturas y registros de VERI*FACTU, numerados y encadenados por el servidor
+//! * POST /cadena             → {"accion": "remesa"|"liquidacion"|"conciliar"|…, …}
+//!   lo que no puede hacerse dos veces (ver `ChainOp`); ya no hace facturas (D-44)
 //!   POST /parar              → detiene el servidor (solo desde el propio servidor)
 //!
 //! Cada puesto tiene una sesión, que sigue valiendo con la pantalla bloqueada
@@ -209,6 +209,23 @@ fn payment_change_ok(current: Option<&String>, after: Option<&String>, caja: boo
         (Some(c), Some(a)) => FIXED.iter().all(|f| c[*f] == a[*f]),
         // ilegible: no
         (None, None) => after.is_none() && current.is_none(),
+    }
+}
+
+/// ¿Se acepta este cambio de una factura o de un registro de VERI*FACTU? El
+/// programa ya no hace facturas (D-44) y las de versiones anteriores se conservan
+/// como están: ni una más ni un cambio, salvo lo que contestó la AEAT a lo que ya
+/// se había enviado. Se borran solo al vaciar la clínica o al restaurar una copia
+/// (`emptied`).
+fn invoice_change_ok(current: Option<&String>, after: Option<&String>, emptied: bool) -> bool {
+    let parse = |j: Option<&String>| j.and_then(|j| serde_json::from_str::<Value>(j).ok());
+    match (parse(current), after, parse(after)) {
+        (Some(_), None, _) => emptied,
+        (Some(mut c), _, Some(mut a)) => {
+            (c["aeat"], a["aeat"]) = (Value::Null, Value::Null);
+            c == a
+        }
+        _ => false,
     }
 }
 
@@ -1161,6 +1178,30 @@ impl State {
                 (c.after.is_none() || after.is_some()) && crate::campanas::draft_only(current.as_ref(), after.as_ref())
             });
         }
+        // facturas de versiones anteriores: nadie las añade, cambia ni borra,
+        // salvo Dirección al restaurar una copia que las lleva
+        if changes.iter().any(|c| matches!(c.field.as_str(), "invoices" | "vf_records")) {
+            let snap = &self.snap;
+            let read = |list: &str, k: &str| snap.get(list, Some(k)).and_then(|j| serde_json::from_str::<Value>(j).ok());
+            let real = snap.get("verifactu", None).and_then(|j| serde_json::from_str::<Value>(j).ok()).is_some_and(|v| v["env"] == "Produccion");
+            let gone: std::collections::HashSet<String> = changes.iter().filter(|c| c.field == "patients" && c.after.is_none()).filter_map(|c| c.key.clone()).collect();
+            // restaurar: trae la línea «Restaurar copia», que aquí no estaba
+            let log = |j: Option<&String>| j.and_then(|j| serde_json::from_str::<Vec<crate::bank::AuditEntry>>(j).ok()).unwrap_or_default();
+            let known = log(snap.get("audit_log", None));
+            let restoring = admin && changes.iter().filter(|c| c.field == "audit_log").any(|c| log(c.after.as_ref()).iter().any(|e| e.action == crate::app::RESTORED && !known.contains(e)));
+            // vaciar la clínica se lleva también al paciente, y nunca lo que ya tiene la AEAT
+            let emptied = |c: &Change| {
+                let k = c.key.as_deref().unwrap_or_default();
+                let inv = if c.field == "invoices" { read("invoices", k) } else { read("vf_records", k).and_then(|r| read("invoices", &r["invoice_id"].to_string())) };
+                admin
+                    && inv.is_some_and(|i| {
+                        let pid = i["patient_id"].to_string();
+                        let left = restoring || snap.get("patients", Some(&pid)).is_none() || gone.contains(&pid);
+                        left && !(real && matches!(i["aeat"]["state"].as_str(), Some("Correcto" | "AceptadoConErrores")))
+                    })
+            };
+            changes.retain(|c| !matches!(c.field.as_str(), "invoices" | "vf_records") || (restoring && c.after.is_some()) || invoice_change_ok(c.key.as_deref().and_then(|k| snap.get(&c.field, Some(k))), c.after.as_ref(), emptied(c)));
+        }
         // dinero: un cobro en negativo o una anulación es sacar dinero, con permiso
         // de caja (como `ChainOp::Refund`); un cobro no se borra ni cambia de
         // importe, paciente, forma de pago o fecha (salvo Dirección); el banco,
@@ -1921,12 +1962,10 @@ impl State {
         }
     }
 
-    /// Una operación de la cadena de facturas (VERI*FACTU: emitir, rectificar,
-    /// subsanar o anular) o de las que cobran o liquidan algo (remesas,
-    /// liquidaciones a mutuas, conciliación del banco): ver [`ChainOp`]. Las
-    /// hace el servidor, una tras otra, para que los números sean correlativos
-    /// sin repetirse, cada registro enlace con el anterior y nada se cobre o se
-    /// liquide dos veces aunque varios puestos lo hagan a la vez.
+    /// Una operación de las que cobran o liquidan algo (remesas, liquidaciones a
+    /// mutuas, conciliación del banco): ver [`ChainOp`]. Las hace el servidor,
+    /// una tras otra, para que los números sean correlativos sin repetirse y nada
+    /// se cobre o se liquide dos veces aunque varios puestos lo hagan a la vez.
     fn chain_op(&mut self, req: &Request, me: u32) -> Response {
         let Ok(v) = serde_json::from_slice::<Value>(&req.body) else { return error(400, "Petición no válida.") };
         let op = match ChainOp::from_json(&v) {
@@ -1938,7 +1977,7 @@ impl State {
             return error(
                 403,
                 match perm {
-                    Some(Perm::Facturacion) => "Este usuario no puede facturar.",
+                    Some(Perm::Facturacion) => "Este usuario no puede llevar las liquidaciones a las mutuas.",
                     Some(Perm::Economia) => "Este usuario no puede llevar los cobros.",
                     Some(Perm::Gastos) => "Este usuario no puede llevar los gastos ni el banco (por ejemplo, aprobar pedidos o conciliar).",
                     Some(Perm::Caja) => "Este usuario no puede llevar la caja (anular cobros o devolver dinero).",
@@ -1968,7 +2007,7 @@ impl State {
             if let Some(c) = center {
                 db.config.current_center = c;
             }
-            let out = op.run(db, &u.name, u.profile == crate::users::Profile::Direccion);
+            let out = op.run(db, u.profile == crate::users::Profile::Direccion);
             db.config.current_user = user;
             db.config.current_center = center_was;
             out
@@ -3009,7 +3048,7 @@ impl Remote {
         Ok(changes.len())
     }
 
-    /// Una operación de la cadena de facturas (o una remesa, una liquidación…)
+    /// Una operación que no puede hacerse dos veces (una remesa, una liquidación…)
     /// en el servidor (ver [`ChainOp`]):
     /// antes se envía lo pendiente (los tratamientos recién hechos, los datos
     /// del cliente…) y después se recoge el resultado. Devuelve el id creado.
@@ -3111,14 +3150,16 @@ mod tests {
 
     /// Servidor de prueba en un puerto libre, con los datos de ejemplo.
     fn start(key: &str) -> (String, PathBuf, std::thread::JoinHandle<()>) {
-        let today = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
+        start_with(key, Db::sample(NaiveDate::from_ymd_opt(2026, 11, 6).unwrap()))
+    }
+
+    fn start_with(key: &str, initial: Db) -> (String, PathBuf, std::thread::JoinHandle<()>) {
         let dir = std::env::temp_dir().join(format!("ds_server_test_{}_{}", std::process::id(), key));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("clinica.json");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let initial = Db::sample(today);
         let (p2, k2) = (path.clone(), key.to_string());
         let identity = new_identity().unwrap();
         let h = std::thread::spawn(move || serve(listener, p2, k2, identity, initial));
@@ -4242,41 +4283,103 @@ mod tests {
         assert!(!String::from_utf8_lossy(&small).contains("gzip"), "lo pequeño, sin comprimir");
     }
 
+    /// El programa ya no hace facturas (D-44). Un puesto que siga con una
+    /// versión anterior tampoco puede hacerlas aquí: ni emitir, ni rectificar,
+    /// ni corregir, ni anular, y se le dice por qué.
     #[test]
-    fn invoices_from_two_stations_keep_their_numbers_and_the_chain() {
-        let (addr, path, h) = start("CLAVE9");
-        let ra = signed_in(&addr, "CLAVE9", "Recepción 1", 2, "0000");
-        let rb = signed_in(&addr, "CLAVE9", "Recepción 2", 1, "0000");
-        let (mut a, mut sa) = ra.load().unwrap();
-        let (mut b, mut sb) = rb.load().unwrap();
-        a.station = ra.station;
-        b.station = rb.station;
-        let day = crate::model::today();
-        let pending: Vec<(u32, u32)> = a.entries.iter().filter(|e| e.state == crate::model::TxState::Realizado && e.invoice_id.is_none()).map(|e| (e.patient_id, e.id)).collect();
-        let (p1, e1) = pending[0];
-        let (p2, e2) = *pending.iter().find(|(p, _)| *p != p1).unwrap();
-        // los dos facturan sin haber visto la factura del otro
-        let ia = ra.chain_op(&mut a, &mut sa, &json!({ "accion": "emitir", "paciente": p1, "tratamientos": [e1], "fecha": day })).unwrap();
-        let ib = rb.chain_op(&mut b, &mut sb, &json!({ "accion": "emitir", "paciente": p2, "tratamientos": [e2], "fecha": day })).unwrap();
+    fn a_station_with_an_older_version_cannot_make_invoices_here() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
+        let (addr, path, h) = start_with("CLAVE9", crate::facturas_antiguas::sample(today));
+        // hasta Dirección
+        let r = signed_in(&addr, "CLAVE9", "Despacho", 1, "0000");
+        let (mut a, mut sa) = r.load().unwrap();
+        a.station = r.station;
+        let (inv, e) = (a.invoices[0].id, a.entries.iter().find(|e| e.is_act() && e.invoice_id.is_none() && e.amount() > 0.0).unwrap().clone());
+        let before = a.invoices.len();
+        for op in [
+            json!({ "accion": "emitir", "paciente": e.patient_id, "tratamientos": [e.id], "fecha": today }),
+            json!({ "accion": "rectificar", "factura": inv, "motivo": "Error" }),
+            json!({ "accion": "subsanar", "factura": inv }),
+            json!({ "accion": "anular", "factura": inv, "motivo": "Error" }),
+        ] {
+            let err = r.chain_op(&mut a, &mut sa, &op).unwrap_err();
+            assert!(err.contains("ya no hace facturas") && err.contains("gestoría"), "{op}: {err}");
+        }
         let disk = crate::sync::on_disk(&path);
-        let (fa, fb) = (disk.invoices.iter().find(|i| i.id == ia).unwrap(), disk.invoices.iter().find(|i| i.id == ib).unwrap());
-        assert_eq!(fb.number, fa.number + 1, "números seguidos, sin repetir");
-        assert_eq!(fb.prev_hash, fa.hash, "la segunda enlaza con la primera");
-        assert!(disk.verify_chain().is_ok(), "{:?}", disk.verify_chain());
-        // cada puesto tiene ya su factura (y la del otro, al recoger)
-        assert!(a.invoices.iter().any(|i| i.id == ia) && b.invoices.iter().any(|i| i.id == ib));
-        assert_eq!(a.entries.iter().find(|e| e.id == e1).unwrap().invoice_id, Some(ia));
-        assert_eq!(fa.user, "Recepción", "con el usuario de la sesión");
-        // rectificar y anular, también en el servidor y en la cadena
-        let ra2 = ra.chain_op(&mut a, &mut sa, &json!({ "accion": "rectificar", "factura": ia, "motivo": "Error en el importe" })).unwrap();
-        assert!(crate::sync::on_disk(&path).invoices.iter().any(|i| i.id == ra2 && i.rectifies == Some(ia)));
-        assert!(crate::sync::on_disk(&path).verify_chain().is_ok());
-        // sin permiso de facturación, no
-        let doc = signed_in(&addr, "CLAVE9", "Gabinete", 3, "0000");
-        let (mut d, mut sd) = doc.load().unwrap();
-        let (p3, e3) = *pending.iter().find(|(p, _)| *p != p1 && *p != p2).unwrap();
-        assert!(doc.chain_op(&mut d, &mut sd, &json!({ "accion": "emitir", "paciente": p3, "tratamientos": [e3], "fecha": day })).unwrap_err().contains("facturar"));
-        ra.stop().unwrap();
+        assert_eq!((disk.invoices.len(), disk.vf_records.len()), (before, 0));
+        assert!(disk.entries.iter().find(|x| x.id == e.id).unwrap().invoice_id.is_none());
+        r.stop().unwrap();
+        h.join().unwrap();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Las facturas de versiones anteriores se conservan como están: al guardar,
+    /// ningún puesto añade una, cambia su contenido ni la borra (tampoco
+    /// Dirección). Solo se acepta lo que contestó la AEAT a lo que ya se envió.
+    #[test]
+    fn no_station_adds_changes_or_deletes_an_invoice() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
+        let mut initial = crate::facturas_antiguas::sample(today);
+        let gone = initial.invoices[2].id;
+        crate::facturas_antiguas::cancellation(&mut initial, gone, "Duplicada");
+        let copy = initial.clone();
+        let (addr, path, h) = start_with("CLAVE_FAC", initial);
+        for (user, name) in [(2, "Recepción"), (1, "Despacho")] {
+            let r = signed_in(&addr, "CLAVE_FAC", name, user, "0000");
+            let (mut a, mut sa) = r.load().unwrap();
+            a.station = r.station;
+            r.push(&mut a, &mut sa).unwrap();
+            let before = crate::sync::on_disk(&path);
+            // una más, hecha en el puesto
+            let e = a.entries.iter().find(|e| e.is_act() && e.invoice_id.is_none() && e.amount() > 0.0).unwrap().clone();
+            crate::facturas_antiguas::invoice(&mut a, e.patient_id, &[e.id], today);
+            // otra, con el importe cambiado; otra, borrada; y la anulación, fuera
+            a.invoices[0].lines[0].price += 1.0;
+            let lost = a.invoices[1].id;
+            a.invoices.retain(|i| i.id != lost);
+            a.vf_records.clear();
+            r.push(&mut a, &mut sa).unwrap();
+            let disk = crate::sync::on_disk(&path);
+            let json = |d: &Db| (serde_json::to_string(&*d.invoices).unwrap(), serde_json::to_string(&*d.vf_records).unwrap());
+            assert_eq!(json(&disk), json(&before), "{name}");
+            assert!(disk.verify_chain().is_ok());
+            // la respuesta de la AEAT a una que ya se había enviado, sí
+            let (mut b, mut sb) = r.load().unwrap();
+            b.station = r.station;
+            b.invoices[0].aeat.state = "Correcto".into();
+            b.invoices[0].aeat.csv = name.into();
+            r.push(&mut b, &mut sb).unwrap();
+            assert_eq!(crate::sync::on_disk(&path).invoices[0].aeat.csv, name);
+        }
+        // vaciar la clínica de ejemplo desde un puesto se las lleva con sus
+        // pacientes: recepción no puede, Dirección sí
+        for (user, left) in [(2, 3), (1, 0)] {
+            let r = signed_in(&addr, "CLAVE_FAC", "Despacho", user, "0000");
+            let (mut a, mut sa) = r.load().unwrap();
+            a.station = r.station;
+            a.start_empty().unwrap();
+            r.push(&mut a, &mut sa).unwrap();
+            let disk = crate::sync::on_disk(&path);
+            assert_eq!((disk.invoices.len(), disk.vf_records.len()), (left, left.min(1)), "{user}");
+        }
+        // restaurar una copia en el ordenador servidor devuelve las que llevaba:
+        // solo Dirección, y queda apuntado. Sin eso, se perderían
+        for (user, back) in [(2, 0), (1, 3)] {
+            let r = signed_in(&addr, "CLAVE_FAC", "Despacho", user, "0000");
+            let (mut a, mut sa) = r.load().unwrap();
+            (a.station, a.invoices, a.vf_records) = (r.station, copy.invoices.clone(), copy.vf_records.clone());
+            r.push(&mut a, &mut sa).unwrap();
+            assert!(crate::sync::on_disk(&path).invoices.is_empty(), "sin restaurar, nadie las añade: {user}");
+            let (mut a, mut sa) = r.load().unwrap();
+            (a.station, a.invoices, a.vf_records) = (r.station, copy.invoices.clone(), copy.vf_records.clone());
+            a.audit(crate::app::RESTORED, "copia.json");
+            r.push(&mut a, &mut sa).unwrap();
+            let disk = crate::sync::on_disk(&path);
+            assert_eq!((disk.invoices.len(), disk.vf_records.len()), (back, back.min(1)), "{user}");
+            assert!(disk.verify_chain().is_ok());
+        }
+        let r = signed_in(&addr, "CLAVE_FAC", "Despacho", 1, "0000");
+        r.stop().unwrap();
         h.join().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -4701,7 +4804,7 @@ mod tests {
         let pay = base.payments.iter().find(|p| p.amount > 0.0).unwrap().id;
         // (operación, [Dirección, Recepción, Doctor, Higienista] pueden)
         let ops: Vec<(&str, Value, [bool; 4])> = vec![
-            ("facturar", ChainOp::Issue { patient: 101, entries: vec![], date: today }.json(), [true, true, false, false]),
+            ("liquidar a una mutua", ChainOp::Claim { tariff: 2, from: today, to: today, date: today }.json(), [true, true, false, false]),
             ("remesa (cobros)", ChainOp::Remit { until: today, collection: today }.json(), [true, true, true, false]),
             ("banco (gastos)", ChainOp::Reconcile.json(), [true, false, false, false]),
             ("anular un cobro (caja)", ChainOp::CancelPayment { payment: pay, reason: "matriz".into() }.json(), [true, true, false, false]),

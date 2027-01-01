@@ -9,11 +9,7 @@ queda marcado como pendiente.
 - **Consultado:** 13/11/2026. Versión: «Última actualización publicada el 07/10/2026».
 - **Texto del 3.º:** «La asistencia a personas físicas por profesionales médicos o sanitarios, cualquiera que sea la persona destinataria de dichos servicios.»
 - **Texto del 5.º:** «Las prestaciones de servicios realizadas en el ámbito de sus respectivas profesiones por estomatólogos, odontólogos, mecánicos dentistas y protésicos dentales, así como la entrega, reparación y colocación de prótesis dentales y ortopedias maxilares realizadas por los mismos, cualquiera que sea la persona a cuyo cargo se realicen dichas operaciones.»
-- **Efecto en el código:**
-  - La referencia de exención se elige en Configuración › Facturación y cobros (`ClinicConfig::vat_exemption`). Por defecto se mantiene el 20.Uno.3º de siempre.
-  - Se guarda en cada factura al emitirla (`Invoice::exemption`); las ya emitidas imprimen exactamente la leyenda que imprimían.
-  - En VERI*FACTU se sigue declarando `OperacionExenta` E1 (exenta por el artículo 20); el número concreto solo va en la leyenda.
-- **Pendiente:** la elección y activación es de la gestoría (B-01). Este registro no es una interpretación fiscal.
+- **Efecto en el código:** desde la 0.2.4 el programa no hace facturas (D-44), así que la referencia la pone la gestoría en las suyas. Las de versiones anteriores conservan la leyenda con la que se hicieron (`Invoice::exemption`). Este registro no es una interpretación fiscal.
 
 ## Quién puede recetar
 - **Real Decreto 1718/2010, sobre receta médica y órdenes de dispensación, art. 1.a)**
@@ -34,17 +30,27 @@ queda marcado como pendiente.
 - Es la clasificación ATC/DDD de la OMS. No se ha añadido ninguna regla clínica nueva.
 - **Pendiente:** revisión profesional de las reglas (B-16).
 
-## VERI*FACTU: calendario vigente
-- **Fuente:** Real Decreto 1007/2023, disposición final cuarta, texto consolidado (https://www.boe.es/buscar/act.php?id=BOE-A-2023-24840), en la redacción publicada el 25/11/2026 (BOE-A-2026-24701). Sustituye a la del Real Decreto-ley 15/2025, que daba el 1 de enero y el 1 de julio de 2027.
-- **Consultado:** 31/12/2026.
+## Sistemas informáticos de facturación (VERI*FACTU)
+- **Fuentes:**
+  - Real Decreto 1007/2023 y su Reglamento, texto consolidado (https://www.boe.es/buscar/act.php?id=BOE-A-2023-24840), en la redacción publicada el 25/11/2026 (BOE-A-2026-24701);
+  - Agencia Tributaria, ámbitos de aplicación y preguntas frecuentes para desarrolladores (14/12/2026).
+- **Consultado:** 31/12/2026 y 01/01/2027.
 - **Contenido:**
-  - **clínicas:** el mismo plazo para todas, cuando transcurra el de la letra b) del apartado 1 de la disposición final cuarta del Real Decreto 238/2026 (factura electrónica). La AEAT lo sitúa antes del 6 de octubre de 2028;
-  - **quien produce o comercializa el programa:** tenía que ofrecerlo plenamente adaptado en nueve meses desde la entrada en vigor de la Orden HAC/1177/2024. Ese plazo **ya ha pasado** y la nueva redacción no lo amplía;
-  - declaración responsable del productor (Reglamento, art. 13; Orden HAC/1177/2024, art. 15): visible en el programa y en cada versión. Está en la ayuda, sin suscribir hasta que lo haga Veodar S.L. (`src/declaracion.rs`);
-  - remisión (Orden HAC/1177/2024, art. 16.4): tras un problema técnico se reintenta al menos cada hora, el envío lo indica («Incidencia») y el programa avisa de cuántos registros faltan mientras quede alguno;
-  - según las preguntas frecuentes de la AEAT, después de esas fechas tener un sistema de facturación no adaptado ya es sancionable;
-  - quien opte por VERI*FACTU tras la obligatoriedad lo mantiene al menos hasta el final del año natural del primer envío.
-- **Efecto en el código:** declaración responsable, campo «Incidencia» y aviso permanente de lo que falta por enviar (0.2.4). El envío VERI*FACTU está probado contra una AEAT simulada (E-027). La fecha desde la que se envía es configurable (`VfConfig::since`). La prueba con la AEAT real sigue en B-06.
+  - el Reglamento regula los sistemas que se usan para expedir facturas (art. 1). La Agencia Tributaria dice que «no aplica a sistemas informáticos que no expidan facturas»;
+  - la declaración responsable es de quien produce el sistema (art. 13), no de quien lo usa ni de su gestoría;
+  - en cambio, los documentos preparatorios de facturas (proformas, prefacturas, albaranes) tienen que quedar vinculados al sistema que las emite;
+  - **clínicas:** el mismo plazo para todas, que la Agencia Tributaria sitúa antes del 6 de octubre de 2028.
+- **Efecto en el código (D-44):** el programa deja de hacer facturas. Da un listado por fechas de lo hecho y lo cobrado (`src/gestoria.rs`), sin numerar, sin totales por paciente y sin aspecto de factura, y lo dice dentro. Las facturas de versiones anteriores se conservan y se pueden consultar; el servidor no acepta nuevas ni cambios.
+- **Sin confirmar:** si el listado, los recibos o las liquidaciones a las mutuas pueden considerarse documentos preparatorios. No se ha encontrado una respuesta oficial para este caso: lo decide un asesor fiscal (B-06).
+
+## Plazo para hacer la factura (Real Decreto 1619/2012)
+- **Fuente:** texto consolidado, https://www.boe.es/buscar/act.php?id=BOE-A-2012-14696, «Última actualización publicada el 31/03/2026». Consultado el 01/01/2027.
+- **Contenido:**
+  - también hay que hacer factura de lo exento de IVA (art. 2.1) y de los pagos por adelantado;
+  - a un particular, «en el momento de realizarse la operación» (art. 11.1); a una empresa o profesional, antes del día 16 del mes siguiente;
+  - lo de un mismo destinatario en un mes puede ir en una sola factura, «como máximo el último día del mes natural» (art. 13.2);
+  - la puede hacer un tercero, pero responde la clínica (art. 5).
+- **Efecto en el código:** el listado se puede sacar también con el mes sin terminar y las veces que haga falta. La pantalla y la puesta en marcha piden acordar con la gestoría cada cuánto lo necesita. El programa no da los plazos por su cuenta.
 
 ## Historia clínica: acceso y conservación (Ley 41/2002)
 - **Fuente:** Ley 41/2002, de 14 de noviembre, básica reguladora de la autonomía del paciente (BOE-A-2002-22188, https://www.boe.es/buscar/act.php?id=BOE-A-2002-22188), artículos 16 y 17.
@@ -113,14 +119,8 @@ queda marcado como pendiente.
   - 4.3.2: identificativo TBAI de 39 caracteres, «TBAI-NIF-DDMMAA-13 primeros caracteres de la firma-CRC»;
   - 4.3.3: QR con nivel de corrección M y de 30 a 40 mm, con la dirección de cada hacienda y los parámetros id, s, nf, i y cr;
   - anexo 3: CRC-8 de polinomio x⁸+x²+x+1, valor inicial 0 y sin reflejar.
-- **Efecto en el código (T-F4-08, E-041):**
-  - arquitectura separada (`src/foral.rs`), sin activar por defecto;
-  - el territorio solo cuenta con la confirmación de la gestoría; entonces VERI*FACTU deja de enviar;
-  - identificativo y QR comprobados con los ejemplos de la especificación;
-  - sin inventar un formato común con VERI*FACTU;
-  - el fichero TBAI firmado (XAdES), el envío y la homologación quedan pendientes.
+- **Efecto en el código:** se retiró en la 0.2.4 junto con la emisión de facturas (D-44). Lo preparado en T-F4-08 (E-041) está en el historial de git.
 - **Navarra:** sin consultar a esta fecha; pendiente.
-- **Pendiente:** la homologación y activación (B-12).
 
 ## Receta electrónica privada: organismos
 - **Fuentes:**

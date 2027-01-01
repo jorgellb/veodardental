@@ -332,9 +332,9 @@ mod tests {
         pay(&mut db, b, 30.0, "Efectivo", at(day(10, 31), 23, 59, 59), 1);
         pay(&mut db, b, 20.0, "Efectivo", at(day(12, 1), 0, 0, 0), 2);
         // facturas: A (100 €) y B (72 €); la de A se rectifica el 26
-        let fa = db.issue_invoice(a, &[e1], day(11, 3)).unwrap();
-        db.issue_invoice(b, &[e3], day(11, 20)).unwrap();
-        let r = db.rectify_invoice(fa, "error en el cliente").unwrap();
+        let fa = crate::facturas_antiguas::invoice(&mut db, a, &[e1], day(11, 3));
+        crate::facturas_antiguas::invoice(&mut db, b, &[e3], day(11, 20));
+        let r = crate::facturas_antiguas::rectification(&mut db, fa, "error en el cliente");
         db.invoices.iter_mut().find(|i| i.id == r).unwrap().date = day(11, 26);
         (db, [a, b, m])
     }

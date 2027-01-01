@@ -211,12 +211,11 @@ pub fn view(app: &mut App, ui: &mut Ui) {
     });
     let (_, invoiced, new_patients) = consolidate(&ok);
     ui.add_space(4.0);
-    ui.label(format!("Facturado: {} · pacientes nuevos: {}", money(invoiced), new_patients));
+    // las clínicas que aún facturan con una versión anterior
+    let billed = |v: i64| if v == 0 { String::new() } else { format!("facturado {}, ", money(v)) };
+    ui.label(format!("Pacientes nuevos: {new_patients}{}", if invoiced == 0 { String::new() } else { format!(" · facturado: {}", money(invoiced)) }));
     for s in &ok {
-        muted(ui, format!("{} ({}): facturado {}, pacientes nuevos {}", s.clinic, s.nif, money(s.invoiced), s.new_patients));
+        muted(ui, format!("{} ({}): {}pacientes nuevos {}", s.clinic, s.nif, billed(s.invoiced), s.new_patients));
     }
-    muted(
-        ui,
-        "Cada clínica calcula sus cifras como en sus informes: producción de los tratamientos realizados (paciente y mutua), cobrado neto (con anulaciones y devoluciones), facturado neto (con rectificativas) y citas sin las anuladas ni las reprogramadas.",
-    );
+    muted(ui, "Cada clínica calcula sus cifras como en sus informes: producción de los tratamientos realizados (paciente y mutua), cobrado neto (con anulaciones y devoluciones) y citas sin las anuladas ni las reprogramadas.");
 }

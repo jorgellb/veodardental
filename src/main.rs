@@ -25,7 +25,6 @@ mod copia_imagenes;
 mod cuadro;
 mod datafono;
 mod datos_cifrados;
-mod declaracion;
 mod dicom;
 mod dicom_red;
 mod disco;
@@ -40,12 +39,14 @@ mod erx;
 mod esterilizacion;
 mod evolucion;
 mod extra;
+#[cfg(test)]
+mod facturas_antiguas;
 mod finance;
 mod financiacion;
 mod firma;
 mod firmado;
-mod foral;
 mod gesden;
+mod gestoria;
 mod golive;
 mod grupo;
 mod health;
@@ -330,6 +331,9 @@ fn main() -> eframe::Result<()> {
         // apagada o bloqueada cada fotograma esperaría casi un segundo.
         options.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
     }
+    if !shot_mode {
+        verifactu::forget_cert(&paths::config().join(brand::DIR));
+    }
     eframe::run_native(
         "VeodarDental",
         options,
@@ -356,6 +360,8 @@ fn main() -> eframe::Result<()> {
             if let Some(t) = arg("--fact-tab").and_then(|s| s.parse::<u8>().ok()) {
                 a.lists.fact_tab = t;
                 a.lists.inv_from = a.today - chrono::Duration::days(365);
+                // en los datos de ejemplo hay más movimiento en el mes en curso
+                a.lists.gest_month = gestoria::Month::of(a.today);
             }
             // pestaña del almacén («--almacen 1» = pedidos, con el que está en camino abierto)
             if let Some(t) = arg("--almacen").and_then(|s| s.parse::<usize>().ok()) {
@@ -409,21 +415,6 @@ fn main() -> eframe::Result<()> {
             }
             if let Some(n) = arg("--agente").and_then(|s| s.parse::<u32>().ok()) {
                 a.ia.edit = Some(n);
-            }
-            // VERI*FACTU activado (entorno de pruebas), para ver el QR y la pestaña de envíos
-            if std::env::args().any(|x| x == "--verifactu") {
-                a.db.verifactu.enabled = true;
-                a.db.verifactu.since = None;
-                a.db.verifactu.installation = "VD-DEMO".into();
-                // con «--verifactu rechazada», la primera factura aparece rechazada (para ver la corrección)
-                if arg("--verifactu").as_deref() == Some("rechazada")
-                    && let Some(id) = verifactu::chain_order(&a.db).first().map(|i| i.id)
-                    && let Some(inv) = a.db.invoices.iter_mut().find(|i| i.id == id)
-                {
-                    inv.aeat.state = "Incorrecto".into();
-                    inv.aeat.code = "1104".into();
-                    inv.aeat.message = "El NIF del destinatario no está identificado en el censo de la AEAT.".into();
-                }
             }
             if dark_flag {
                 a.odg.dark = true;
@@ -558,13 +549,6 @@ fn main() -> eframe::Result<()> {
                     a.db.accept_budget(b, today - chrono::Duration::days(12));
                 }
                 buscador::open(&mut a, buscador::Target::Do(buscador::Cmd::SinCita));
-            }
-            // aviso de lo que falta por enviar a la AEAT
-            if shot_mode && std::env::args().any(|x| x == "--sin-enviar") {
-                a.db.verifactu.enabled = true;
-                for i in a.db.invoices.iter_mut().rev().take(3) {
-                    i.aeat.state = "ErrorConexion".into();
-                }
             }
             if shot_mode && std::env::args().any(|x| x == "--bienvenida") {
                 a.login.welcome = Some(screens::login::Welcome::of(a.user_id));

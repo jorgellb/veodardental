@@ -8,6 +8,13 @@ use std::sync::OnceLock;
 
 /// Nombre del programa.
 pub const NAME: &str = "VeodarDental";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Quién lo hace, y dónde escribirle.
+pub const PRODUCER: &str = "Veodar S.L.";
+pub const PRODUCER_NIF: &str = "B14287718";
+pub const PRODUCER_ADDRESS: &str = "Carretera de Ronda, 80, 04620 Vera (Almería), España";
+pub const CONTACT: &str = "info@veodar.com";
+pub const WEB: &str = "https://veodar.com/sectores/salud/veodardental/";
 /// Carpeta del programa dentro de las de datos, configuración y Documentos.
 pub const DIR: &str = "VeodarDental";
 /// Nombre que tenía antes el programa: sus carpetas se pasan al nombre nuevo.

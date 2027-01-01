@@ -17,7 +17,7 @@ pub enum Screen {
     Agenda,
     Presupuestos,
     Cobros,
-    Facturas,
+    Gestoria,
     Caja,
     Recalls,
     Llamar,
@@ -42,7 +42,7 @@ impl Screen {
     pub const GROUPS: [(&'static str, &'static [Screen]); 5] = [
         ("", &[Screen::Inicio, Screen::Agenda, Screen::Pacientes, Screen::Llamar]),
         ("Clínica", &[Screen::Imagenes, Screen::Ortodoncia, Screen::Laboratorio, Screen::Recalls, Screen::Comunicaciones, Screen::Listin]),
-        ("Economía", &[Screen::Presupuestos, Screen::Cobros, Screen::Facturas, Screen::Caja, Screen::Gastos, Screen::Bancos]),
+        ("Economía", &[Screen::Presupuestos, Screen::Cobros, Screen::Gestoria, Screen::Caja, Screen::Gastos, Screen::Bancos]),
         ("Gestión", &[Screen::Almacen, Screen::Tarifas, Screen::Colaboradores, Screen::Informes]),
         ("Sistema", &[Screen::Config, Screen::Modulos]),
     ];
@@ -53,7 +53,7 @@ impl Screen {
         (Screen::Llamar, "📞", "A quién llamar"),
         (Screen::Presupuestos, "📋", "Presupuestos"),
         (Screen::Cobros, "💳", "Cobros"),
-        (Screen::Facturas, "📄", "Facturas"),
+        (Screen::Gestoria, "📄", "Gestoría"),
         (Screen::Caja, "💰", "Caja"),
         (Screen::Recalls, "🔔", "Recalls"),
         (Screen::Comunicaciones, "💬", "Comunicaciones"),
@@ -234,7 +234,6 @@ pub struct App {
     pub gastos: screens::gastos::GastosState,
     pub rx: screens::recetas::RxState,
     pub ia: screens::ia::IaUi,
-    pub vf: screens::verifactu::VfUi,
     pub mail_ui: screens::correo::MailUi,
     pub booking: screens::cita_online::BookingUi,
     pub marcha: screens::marcha::MarchaUi,
@@ -424,7 +423,6 @@ impl App {
             gastos: screens::gastos::GastosState::default(),
             rx: screens::recetas::RxState::default(),
             ia: screens::ia::IaUi::default(),
-            vf: screens::verifactu::VfUi::default(),
             mail_ui: screens::correo::MailUi::default(),
             booking: screens::cita_online::BookingUi::default(),
             marcha: screens::marcha::MarchaUi::default(),
@@ -493,7 +491,9 @@ impl App {
         let old = std::mem::replace(&mut self.today, now);
         let l = &mut self.lists;
         let j = &mut self.jornada;
-        for d in [&mut self.agenda.date, &mut self.agenda.blk_date, &mut self.agenda.blk_to, &mut self.agenda.hol_date, &mut l.report_to, &mut l.report_debt_at, &mut l.pay_to, &mut l.inv_to, &mut j.to, &mut j.fix_day, &mut self.tasks.due] {
+        for d in
+            [&mut self.agenda.date, &mut self.agenda.blk_date, &mut self.agenda.blk_to, &mut self.agenda.hol_date, &mut l.report_to, &mut l.report_debt_at, &mut l.pay_to, &mut l.inv_to, &mut l.old_to, &mut j.to, &mut j.fix_day, &mut self.tasks.due]
+        {
             if *d == old {
                 *d = now;
             }
@@ -1007,7 +1007,7 @@ impl App {
         // un número que usa algo de la papelera no se vuelve a dar: al recuperarlo
         // acabaría en la ficha de otro paciente
         self.db.next_id = self.db.next_id.max(crate::papelera::highest_id(&Db::path(), crate::model::now()) + 1);
-        self.db.audit("Restaurar copia", from);
+        self.db.audit(RESTORED, from);
         self.db.measure(crate::medidas::Kind::Restauracion, 0, 0, true, "");
         self.lists.health_edit = None;
         self.changed();
@@ -1016,12 +1016,10 @@ impl App {
         Ok(())
     }
 
-    /// Una operación de la cadena de facturas (emitir, rectificar, subsanar,
-    /// anular): en red la hace el servidor y con carpeta compartida se hace con
-    /// el fichero bloqueado, para que dos puestos no saquen el mismo número ni
-    /// rompan la cadena de VERI*FACTU. Devuelve el id creado.
+    /// Una operación que no puede hacerse dos veces (ver [`ChainOp`]): en red la
+    /// hace el servidor y con carpeta compartida se hace con el fichero
+    /// bloqueado. Devuelve el id creado.
     pub fn chain_op(&mut self, op: ChainOp) -> Result<u32, String> {
-        let user = self.db.config.current_user.clone();
         let admin = self.can(crate::users::Perm::Configuracion);
         if let Some(r) = self.remote.clone() {
             // con el centro de este puesto (para la caja de los cobros)
@@ -1032,11 +1030,11 @@ impl App {
             return Ok(id);
         }
         if crate::shared::shared() {
-            let (_, id) = crate::shared::save_synced_with(&mut self.db, &mut self.base, &Db::path(), |db| op.run(db, &user, admin))?;
+            let (_, id) = crate::shared::save_synced_with(&mut self.db, &mut self.base, &Db::path(), |db| op.run(db, admin))?;
             self.dirty = false;
             return id;
         }
-        let id = op.run(&mut self.db, &user, admin)?;
+        let id = op.run(&mut self.db, admin)?;
         self.changed();
         Ok(id)
     }
@@ -1522,28 +1520,14 @@ pub(crate) fn may_trust(saved: &str, now: &str, typed: &str) -> bool {
     !saved.is_empty() && (now.trim() == saved || typed.trim() == saved)
 }
 
+/// Acción del registro de cambios al restaurar una copia (el servidor la mira).
+pub const RESTORED: &str = "Restaurar copia";
+
 /// Operaciones que, con varios puestos, se hacen una tras otra (en el
 /// servidor, o con la carpeta compartida bloqueada) para que dos puestos no
-/// hagan lo mismo a la vez: la cadena de facturas, y lo que cobra o liquida
-/// algo (remesas, liquidaciones a mutuas, conciliación del banco). Ver
-/// [`App::chain_op`].
+/// hagan lo mismo a la vez: lo que cobra o liquida algo (remesas,
+/// liquidaciones a mutuas, conciliación del banco). Ver [`App::chain_op`].
 pub enum ChainOp {
-    Issue {
-        patient: u32,
-        entries: Vec<u32>,
-        date: chrono::NaiveDate,
-    },
-    Rectify {
-        invoice: u32,
-        reason: String,
-    },
-    Correct {
-        invoice: u32,
-    },
-    Cancel {
-        invoice: u32,
-        reason: String,
-    },
     /// Remesa SEPA con las cuotas domiciliables hasta `until` (las que aún
     /// estén sin remesar al hacerla).
     Remit {
@@ -1726,12 +1710,8 @@ pub enum ChainOp {
 
 impl ChainOp {
     /// Hace la operación con los datos al día. `admin`: la hace Dirección.
-    pub(crate) fn run(&self, db: &mut Db, user: &str, admin: bool) -> Result<u32, String> {
+    pub(crate) fn run(&self, db: &mut Db, admin: bool) -> Result<u32, String> {
         match self {
-            ChainOp::Issue { patient, entries, date } => db.issue_invoice(*patient, entries, *date),
-            ChainOp::Rectify { invoice, reason } => db.rectify_invoice(*invoice, reason),
-            ChainOp::Correct { invoice } => crate::verifactu::create_correction(db, *invoice, user),
-            ChainOp::Cancel { invoice, reason } => crate::verifactu::create_cancellation(db, *invoice, reason, user),
             ChainOp::Remit { until, collection } => {
                 let due = db.due_installments(*until);
                 if due.is_empty() {
@@ -1804,10 +1784,6 @@ impl ChainOp {
     pub(crate) fn json(&self) -> serde_json::Value {
         use serde_json::json;
         match self {
-            ChainOp::Issue { patient, entries, date } => json!({ "accion": "emitir", "paciente": patient, "tratamientos": entries, "fecha": date }),
-            ChainOp::Rectify { invoice, reason } => json!({ "accion": "rectificar", "factura": invoice, "motivo": reason }),
-            ChainOp::Correct { invoice } => json!({ "accion": "subsanar", "factura": invoice }),
-            ChainOp::Cancel { invoice, reason } => json!({ "accion": "anular", "factura": invoice, "motivo": reason }),
             ChainOp::Remit { until, collection } => json!({ "accion": "remesa", "hasta": until, "cargo": collection }),
             ChainOp::Collected { remittance } => json!({ "accion": "remesa_cobrada", "remesa": remittance }),
             ChainOp::Returned { remittance, item, reason } => json!({ "accion": "recibo_devuelto", "remesa": remittance, "recibo": item, "motivo": reason }),
@@ -1859,14 +1835,8 @@ impl ChainOp {
         let date = |k: &str| v[k].as_str().and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()).ok_or_else(|| format!("Falta «{k}»."));
         let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
         Ok(match v["accion"].as_str().unwrap_or_default() {
-            "emitir" => ChainOp::Issue {
-                patient: num("paciente")?,
-                entries: v["tratamientos"].as_array().ok_or("Faltan los tratamientos.")?.iter().map(|x| x.as_u64().map(|n| n as u32).ok_or("Tratamiento no válido.")).collect::<Result<_, _>>()?,
-                date: date("fecha").unwrap_or_else(|_| crate::model::today()),
-            },
-            "rectificar" => ChainOp::Rectify { invoice: num("factura")?, reason: text("motivo") },
-            "subsanar" => ChainOp::Correct { invoice: num("factura")? },
-            "anular" => ChainOp::Cancel { invoice: num("factura")?, reason: text("motivo") },
+            // un puesto con una versión hasta la 0.2.3
+            "emitir" | "rectificar" | "subsanar" | "anular" => return Err(crate::gestoria::NO_INVOICES.into()),
             "remesa" => ChainOp::Remit { until: date("hasta")?, collection: date("cargo")? },
             "remesa_cobrada" => ChainOp::Collected { remittance: num("remesa")? },
             "recibo_devuelto" => ChainOp::Returned { remittance: num("remesa")?, item: num("recibo")? as usize, reason: text("motivo") },
@@ -1966,7 +1936,6 @@ impl ChainOp {
     /// (los que el servidor le prepara).
     pub(crate) fn needs(&self) -> (Option<crate::users::Perm>, &'static [&'static str]) {
         use crate::users::Perm::*;
-        const CHAIN: &[&str] = &["invoices", "vf_records", "entries", "patients", "config", "verifactu", "next_id"];
         const REMIT: &[&str] = &["remittances", "budgets", "patients", "payments", "cash", "config", "audit_log", "next_id"];
         const CLAIM: &[&str] = &["claims", "entries", "patients", "tariffs", "auths", "config", "audit_log", "next_id"];
         const BANK: &[&str] = &["bank_moves", "bank_accounts", "expenses", "remittances", "budgets", "patients", "payments", "cash", "config", "audit_log", "next_id"];
@@ -2026,7 +1995,6 @@ impl ChainOp {
             "audit_log",
         ];
         match self {
-            ChainOp::Issue { .. } | ChainOp::Rectify { .. } | ChainOp::Correct { .. } | ChainOp::Cancel { .. } => (Some(Facturacion), CHAIN),
             ChainOp::Remit { .. } | ChainOp::Collected { .. } | ChainOp::Returned { .. } => (Some(Economia), REMIT),
             ChainOp::Claim { .. } => (Some(Facturacion), CLAIM),
             ChainOp::Reconcile | ChainOp::ImportBank { .. } | ChainOp::MatchBank { .. } | ChainOp::UnmatchBank { .. } | ChainOp::BankExpense { .. } => (Some(Gastos), BANK),
@@ -2481,7 +2449,7 @@ impl App {
         use crate::users::Perm::*;
         match s {
             Screen::Caja => self.can(Caja),
-            Screen::Facturas => self.can(Facturacion),
+            Screen::Gestoria => self.can(Facturacion),
             Screen::Cobros | Screen::Presupuestos => self.can(Economia),
             Screen::Informes => self.can(Informes),
             Screen::Gastos | Screen::Bancos => self.can(Gastos),
@@ -2557,8 +2525,7 @@ impl App {
     }
 
     /// Usuario, centro, caja y sala de espera. Si no cabe todo se quita lo menos
-    /// necesario, nunca lo que falta por enviar a la AEAT: tiene que verse en
-    /// todas las pantallas mientras quede algo (Orden HAC/1177/2024, art. 16.4).
+    /// necesario.
     fn status_left(&mut self, ui: &mut Ui) {
         const GAP: f32 = 24.0;
         let db = &self.db;
@@ -2571,13 +2538,8 @@ impl App {
         };
         // el número es el orden en que se quitan
         let mut parts = vec![(3, format!("Usuario: {}", db.config.current_user), MUTED()), (0, format!("Centro: {cname}"), MUTED()), (2, cash.0, cash.1), (1, format!("Sala de espera: {waiting}"), if waiting > 0 { WARN } else { MUTED() })];
-        let unsent = screens::verifactu::unsent(self);
-        let notice = format!("⚠ {}", screens::verifactu::unsent_text(unsent));
         let width = |ui: &Ui, s: &str| ui.painter().layout_no_wrap(s.to_string(), egui::FontId::proportional(12.5), MUTED()).size().x + GAP;
-        let mut free = ui.available_width() - 6.0;
-        if unsent > 0 {
-            free -= width(ui, &notice);
-        }
+        let free = ui.available_width() - 6.0;
         for drop in 0..4 {
             if parts.iter().map(|p| width(ui, &p.1)).sum::<f32>() <= free {
                 break;
@@ -2590,16 +2552,6 @@ impl App {
                 ui.separator();
             }
             ui.label(RichText::new(text).size(12.5).color(*color));
-        }
-        if unsent > 0 {
-            if !parts.is_empty() {
-                ui.separator();
-            }
-            // como texto: un botón es más alto que la barra
-            let r = ui.add(egui::Label::new(RichText::new(notice).size(12.5).color(DANGER)).selectable(false).sense(Sense::click()));
-            if self.allowed(Screen::Facturas) && r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Ver qué ha pasado").clicked() {
-                screens::verifactu::open(self);
-            }
         }
     }
 
@@ -2791,7 +2743,7 @@ impl eframe::App for App {
             Screen::Agenda => screens::agenda::show(self, ui),
             Screen::Presupuestos => screens::presupuestos::show(self, ui),
             Screen::Cobros => screens::cobros::show(self, ui),
-            Screen::Facturas => screens::facturas::show(self, ui),
+            Screen::Gestoria => screens::gestoria::show(self, ui),
             Screen::Recalls => screens::recalls::show(self, ui),
             Screen::Comunicaciones => screens::comunicaciones::screen(self, ui),
             Screen::Pizarra => screens::herramientas::pizarra(self, ui),
@@ -2813,8 +2765,6 @@ impl eframe::App for App {
         screens::laboratorio::poll(self, &ctx);
         screens::correo::poll(self, &ctx);
         screens::recetas::poll(self, &ctx);
-        // VERI*FACTU: recoge los envíos y, si está activado, envía los pendientes
-        screens::verifactu::tick(self, &ctx);
         screens::whatsapp::tick(self, time);
         // cita online: solicitudes que llegan y huecos libres de la página
         screens::cita_online::tick(self, &ctx, time);

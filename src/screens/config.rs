@@ -35,7 +35,7 @@ impl CfgTab {
     pub const GROUPS: [(&'static str, &'static [CfgTab]); 7] = [
         ("Empezar", &[CfgTab::Marcha]),
         ("Clínica", &[CfgTab::Clinica, CfgTab::Gabinetes, CfgTab::Centros, CfgTab::Usuarios]),
-        ("Facturación", &[CfgTab::Facturacion]),
+        ("Economía", &[CfgTab::Facturacion]),
         ("Comunicación", &[CfgTab::Correo, CfgTab::CitaOnline, CfgTab::Telefonia, CfgTab::Whatsapp]),
         ("Clínico", &[CfgTab::Receta, CfgTab::Ia]),
         ("Datos", &[CfgTab::Importar, CfgTab::Copias, CfgTab::Fichas, CfgTab::Duplicados, CfgTab::Registro]),
@@ -49,7 +49,7 @@ impl CfgTab {
             CfgTab::Gabinetes => "Gabinetes",
             CfgTab::Centros => "Centros",
             CfgTab::Usuarios => "Usuarios y permisos",
-            CfgTab::Facturacion => "Facturación y cobros",
+            CfgTab::Facturacion => "Cobros y gestoría",
             CfgTab::Correo => "Correo electrónico",
             CfgTab::CitaOnline => "Cita online",
             CfgTab::Telefonia => "Telefonía",
@@ -72,7 +72,7 @@ impl CfgTab {
             CfgTab::Gabinetes => "Gabinetes o boxes de cada centro, que aparecen como columnas en la agenda.",
             CfgTab::Centros => "Varios centros con su agenda, gabinetes y caja; pacientes, historial y facturas compartidos.",
             CfgTab::Usuarios => "Quién entra en el programa, con qué perfil y contraseña, y el registro de accesos.",
-            CfgTab::Facturacion => "Numeración de recibos, validez de presupuestos, cobro domiciliado SEPA y VERI*FACTU.",
+            CfgTab::Facturacion => "Numeración de recibos, validez de presupuestos, cobro domiciliado SEPA y libros registro.",
             CfgTab::CitaOnline => "Página para que los pacientes pidan cita por internet con los huecos libres de la agenda.",
             CfgTab::Correo => "Servidor de correo para enviar desde el programa órdenes al laboratorio y documentos con adjuntos.",
             CfgTab::Telefonia => "Ficha del paciente en pantalla al sonar el teléfono, con la centralita o el programa de llamadas.",
@@ -473,7 +473,7 @@ fn boxes_tab(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Numeraciones, cobro domiciliado y VERI*FACTU.
+/// Numeraciones, cobro domiciliado y quién hace las facturas.
 fn billing_tab(app: &mut App, ui: &mut Ui) {
     let before = serde_json::to_string(&app.db.config).unwrap_or_default();
     ui.columns(2, |cols| {
@@ -492,13 +492,6 @@ fn billing_tab(app: &mut App, ui: &mut Ui) {
                 ui.label(RichText::new("Validez de los presupuestos").size(13.5).color(MUTED()));
                 ui.add(crate::theme::number(&mut c.budget_valid_days).range(1..=730).suffix(" días"));
             });
-            ui.label(RichText::new("Las facturas se numeran solas, sin huecos.").font(mdf(12.8)).color(MUTED()));
-            ui.add_space(8.0);
-            section(ui, "Exención de IVA en las facturas nuevas");
-            for v in crate::model::VatExemption::ALL {
-                ui.radio_value(&mut c.vat_exemption, v, format!("Art. {}: {}", v.article(), v.scope()));
-            }
-            ui.label(RichText::new("La elección es de la gestoría. Cada factura guarda la suya al emitirse: las ya emitidas no cambian.").font(mdf(12.8)).color(MUTED()));
         });
         card(&mut cols[1], |ui| {
             ui.set_width(ui.available_width());
@@ -512,25 +505,22 @@ fn billing_tab(app: &mut App, ui: &mut Ui) {
         });
     });
     if serde_json::to_string(&app.db.config).unwrap_or_default() != before {
-        let was: crate::model::ClinicConfig = serde_json::from_str(&before).unwrap_or_else(|_| app.db.config.clone());
-        if was.vat_exemption != app.db.config.vat_exemption {
-            let msg = format!("Facturas nuevas: art. {} (antes {})", app.db.config.vat_exemption.article(), was.vat_exemption.article());
-            app.db.audit("Cambiar la exención de IVA", &msg);
-        }
         app.changed();
     }
     ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("VERI*FACTU").font(sbf(16.0)).color(HEADING));
-        right_aligned(ui, |ui| {
-            if ui.button("Ver los envíos a la AEAT ›").clicked() {
-                app.screen = crate::app::Screen::Facturas;
-                app.lists.fact_tab = 2;
-            }
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        section(ui, "Facturas a los pacientes");
+        ui.horizontal(|ui| {
+            ui.label("Las hace su gestoría, con el listado de tratamientos y cobros de cada mes.");
+            right_aligned(ui, |ui| {
+                if ui.button("Ver el listado del mes ›").clicked() {
+                    app.screen = crate::app::Screen::Gestoria;
+                    app.lists.fact_tab = 0;
+                }
+            });
         });
     });
-    ui.add_space(4.0);
-    crate::screens::verifactu::settings(app, ui);
 }
 
 /// Hora en un solo campo («09:30»: se escribe o se arrastra, de 5 en 5 minutos).
@@ -719,7 +709,10 @@ pub fn modules(app: &mut App, ui: &mut Ui) {
         ("Mutuas / tarifas / tratamientos", "Precio específico o descuento general por compañía"),
         ("Colaboradores y liquidación", "Producción y honorarios por porcentaje"),
         ("Facturación", "Serie correlativa por año, rectificativas, huella SHA-256 encadenada y verificación de integridad"),
-        ("VERI*FACTU", "Registros de facturación con el formato oficial de la AEAT, envío con el certificado de la clínica (pruebas o producción), respuesta con CSV por factura, código QR y leyenda en cada factura"),
+        (
+            "Listado para la gestoría",
+            "Los tratamientos y los cobros de cada mes en Excel, con el NIF y la dirección de a quién va cada factura, para que las facturas las haga la gestoría; avisa de quién no tiene NIF y de si el mes cambia después de guardarlo",
+        ),
         ("Periodontograma", "Ficha periodontal a escala en milímetros: margen gingival, fondo de bolsa coloreado por profundidad, sangrado, placa, movilidad, furca y comparación con el sondaje anterior"),
         ("Multicentro", "Varios centros con su agenda, gabinetes, caja y colaboradores; pacientes, historial y facturas compartidos; selector en la barra superior"),
         ("Presupuestos y facturas imprimibles", "Documentos con formato listos para imprimir o guardar en PDF"),
@@ -793,7 +786,7 @@ pub fn modules(app: &mut App, ui: &mut Ui) {
         ),
         (
             "Puesta en marcha",
-            "Lista de lo que falta para trabajar con la clínica real (datos de la clínica, profesionales, contraseñas, copias, VERI*FACTU, protección de datos y lo opcional), comprobada con la configuración y con un botón a cada sitio; con «Empezar con la clínica vacía» se quitan los pacientes y datos de ejemplo tras guardar una copia, sin tocar tratamientos, tarifas, profesionales ni usuarios",
+            "Lista de lo que falta para trabajar con la clínica real (datos de la clínica, profesionales, contraseñas, copias, gestoría, protección de datos y lo opcional), comprobada con la configuración y con un botón a cada sitio; con «Empezar con la clínica vacía» se quitan los pacientes y datos de ejemplo tras guardar una copia, sin tocar tratamientos, tarifas, profesionales ni usuarios",
         ),
         (
             "Huecos libres para la lista de espera",
@@ -853,7 +846,7 @@ fn integrations(app: &mut App, ui: &mut Ui) {
         ("Receta electrónica", "Certificado del dentista, colegiado y conexión con el repositorio de recetas", Screen::Config, "Configuración"),
         ("Trabajo en red", "Varios puestos de la clínica conectados al ordenador principal, que se busca solo en la red", Screen::Config, "Configuración"),
         ("Importar desde otros programas", "GESDEN, Novaclinic u otro programa con SQL Server, y Excel o CSV", Screen::Config, "Configuración"),
-        ("Facturación VERI*FACTU", "Envío de cada factura a la AEAT con el certificado de la clínica y código QR en la factura", Screen::Facturas, "Facturas"),
+        ("Gestoría", "Listado de tratamientos y cobros de cada mes, en Excel, para que ella haga las facturas", Screen::Gestoria, "Gestoría"),
         ("Remesas SEPA", "Cuotas domiciliadas y fichero para el banco", Screen::Cobros, "Cobros"),
         ("Bancos", "Extractos Norma 43 o Excel y conciliación automática", Screen::Bancos, "Bancos"),
         ("Laboratorio protésico", "Seguimiento de trabajos, pruebas y avisos en la agenda", Screen::Laboratorio, "Laboratorio"),
@@ -917,9 +910,9 @@ fn integrations(app: &mut App, ui: &mut Ui) {
         };
         match (s, tab) {
             (crate::app::Screen::Config, Some(t)) => open(app, t),
-            (crate::app::Screen::Facturas, _) => {
+            (crate::app::Screen::Gestoria, _) => {
                 app.screen = s;
-                app.lists.fact_tab = 2;
+                app.lists.fact_tab = 0;
             }
             _ => app.screen = s,
         }
@@ -931,7 +924,10 @@ fn books_card(app: &mut App, ui: &mut Ui) {
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         section(ui, "Libros registro para la gestoría (formato de la AEAT)");
-        muted(ui, "Facturas emitidas y gastos del año en el formato electrónico común de la AEAT (XLSX), el que se importa en el Pre303 y en Renta WEB. Revise el resultado con su gestoría: los conceptos de gasto son una propuesta.");
+        muted(
+            ui,
+            "Los gastos del año en el formato electrónico común de la AEAT (XLSX), el que se importa en el Pre303 y en Renta WEB. De las facturas emitidas solo lleva las que hizo una versión anterior del programa: las demás las pone su gestoría. Los conceptos de gasto son una propuesta: revíselos con ella.",
+        );
         let before = (app.db.config.iae_epigrafe.clone(), app.db.config.actividad_tipo.clone());
         ui.horizontal_wrapped(|ui| {
             field(ui, "Epígrafe del IAE de la clínica", &mut app.db.config.iae_epigrafe, 140.0);

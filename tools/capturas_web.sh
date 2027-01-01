@@ -54,8 +54,7 @@ dir comparar-radiografias --screen pacientes --patient 100 --tab imagenes --imag
 dir ia-radiografia --screen pacientes --patient 101 --tab imagenes --imagen orto --bajar 900
 dir presupuestos --screen presupuestos
 dir cobros --screen cobros
-dir facturas --screen facturas --verifactu
-dir verifactu --screen facturas --fact-tab 2 --verifactu
+dir gestoria --screen gestoria
 dir caja --screen caja
 dir gastos --screen gastos
 dir bancos --screen bancos

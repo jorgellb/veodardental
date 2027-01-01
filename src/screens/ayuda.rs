@@ -1,5 +1,5 @@
 //! Ayuda dentro del programa (F1 o «?»): las guías de `docs/`, los atajos de
-//! teclado, la declaración responsable, la licencia y los datos de la versión.
+//! teclado, la licencia y los datos de la versión.
 //! Las guías van dentro del programa, así que valen sin internet y son siempre
 //! las de la versión instalada.
 
@@ -15,13 +15,12 @@ pub enum Page {
     Instalar,
     Copias,
     Atajos,
-    Declaracion,
     Licencia,
     Acerca,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [Page::Guia, Page::Instalar, Page::Copias, Page::Atajos, Page::Declaracion, Page::Licencia, Page::Acerca];
+    pub const ALL: [Page; 6] = [Page::Guia, Page::Instalar, Page::Copias, Page::Atajos, Page::Licencia, Page::Acerca];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -29,7 +28,6 @@ impl Page {
             Page::Instalar => "Instalación y red",
             Page::Copias => "Copias y restauración",
             Page::Atajos => "Atajos de teclado",
-            Page::Declaracion => "Declaración responsable",
             Page::Licencia => "Licencia de uso",
             Page::Acerca => "Acerca de VeodarDental",
         }
@@ -357,7 +355,7 @@ fn search_page(app: &mut App, ui: &mut Ui) {
     let list = find(&app.help.query);
     if list.is_empty() {
         empty_state(ui, "No hay nada sobre eso en la ayuda.");
-        muted(ui, format!("Pruebe con otra palabra o escríbanos a {}.", crate::declaracion::CONTACT));
+        muted(ui, format!("Pruebe con otra palabra o escríbanos a {}.", crate::brand::CONTACT));
         return;
     }
     for f in list {
@@ -392,45 +390,17 @@ fn page(app: &mut App, ui: &mut Ui) {
             info_row(ui, "Intro", "En el buscador, abrir el primer resultado");
             info_row(ui, "Esc", "Vaciar el buscador o cerrar esta ayuda");
         }
-        Page::Declaracion => declaration(app, ui),
         _ => about(app, ui),
     }
 }
 
-fn declaration(app: &mut App, ui: &mut Ui) {
-    use crate::declaracion as de;
-    ui.label(RichText::new(de::TITLE).font(sbf(17.0)).color(HEADING));
-    if de::signature().is_none() {
-        ui.label(RichText::new("Borrador sin suscribir: no tiene validez hasta que Veodar S.L. lo suscriba para esta versión.").font(sbf(14.0)).color(WARN));
-    }
-    ui.horizontal(|ui| {
-        if ui.button("🖨 Imprimir o guardar").on_hover_text("Se abre en el navegador, para imprimirla o guardarla en PDF").clicked() {
-            match crate::screens::centros::open_html(ui.ctx(), &format!("declaracion_responsable_{}.html", de::VERSION), de::html()) {
-                Ok(_) => app.notify("Declaración abierta para imprimir."),
-                Err(e) => app.warn(format!("No se pudo crear el documento: {e}")),
-            }
-        }
-    });
-    let show = |ui: &mut Ui, list: Vec<(&'static str, String)>| {
-        for (k, t) in list {
-            ui.add_space(6.0);
-            ui.label(RichText::new(k).font(sbf(13.4)).color(MUTED()));
-            ui.label(RichText::new(t).font(mdf(14.2)).color(TEXT));
-        }
-    };
-    show(ui, de::items());
-    ui.add_space(12.0);
-    ui.label(RichText::new("Anexo: información adicional").font(sbf(16.0)).color(HEADING));
-    show(ui, de::annex());
-}
-
 fn about(app: &mut App, ui: &mut Ui) {
-    use crate::declaracion as de;
+    use crate::brand as de;
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(52.0, 52.0), egui::Sense::hover());
         crate::screens::odontograma::draw_logo(ui.painter(), r);
         ui.vertical(|ui| {
-            ui.label(RichText::new(de::SYSTEM).font(df(26.0)).color(HEADING));
+            ui.label(RichText::new(de::NAME).font(df(26.0)).color(HEADING));
             ui.label(RichText::new(format!("Versión {}", de::VERSION)).font(mdf(14.5)).color(MUTED()));
         });
     });
@@ -478,7 +448,7 @@ fn updates(app: &mut App, ui: &mut Ui) {
         ui.label(RichText::new(format!("Hay una versión nueva: la {v}.")).font(sbf(14.5)).color(ACCENT_DARK));
         muted(ui, "Antes de instalarla, haga una copia de seguridad. En red, actualice primero el ordenador que hace de servidor.");
         if primary(ui, "Descargar la versión nueva").clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(crate::declaracion::WEB));
+            ui.ctx().open_url(egui::OpenUrl::new_tab(crate::brand::WEB));
         }
     } else if let Some(e) = &app.news.error {
         ui.label(RichText::new(e).font(mdf(14.0)).color(WARN));
@@ -492,7 +462,7 @@ fn updates(app: &mut App, ui: &mut Ui) {
 
 /// Lo que soporte necesita saber del programa, sin nada de la clínica.
 fn version_text(place: &str) -> String {
-    format!("{} {} · {} {} · datos {} · {place}", crate::declaracion::SYSTEM, crate::declaracion::VERSION, std::env::consts::OS, std::env::consts::ARCH, crate::model::DATA_VERSION)
+    format!("{} {} · {} {} · datos {} · {place}", crate::brand::NAME, crate::brand::VERSION, std::env::consts::OS, std::env::consts::ARCH, crate::model::DATA_VERSION)
 }
 
 #[cfg(test)]

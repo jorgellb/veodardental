@@ -578,8 +578,8 @@ mod tests {
     }
 
     #[test]
-    fn two_stations_invoicing_in_a_shared_folder_keep_the_chain() {
-        let dir = std::env::temp_dir().join(format!("ds_shared_inv_{}", std::process::id()));
+    fn two_stations_claiming_in_a_shared_folder_do_not_repeat_anything() {
+        let dir = std::env::temp_dir().join(format!("ds_shared_claim_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("clinica.json");
@@ -589,15 +589,13 @@ mod tests {
             let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
             (serde_json::from_value(v.clone()).unwrap(), v)
         };
-        // los dos leen los datos antes de que el otro facture
+        // los dos leen los datos antes de que el otro liquide
         let (mut a, mut base_a) = load();
         let (mut b, mut base_b) = load();
         a.station = 1;
         b.station = 2;
         let day = crate::model::today();
-        let pending: Vec<(u32, u32)> = a.entries.iter().filter(|e| e.state == crate::model::TxState::Realizado && e.invoice_id.is_none()).map(|e| (e.patient_id, e.id)).collect();
-        let (p1, e1) = pending[0];
-        let (p2, e2) = *pending.iter().find(|(p, _)| *p != p1).unwrap();
+        let from = day - chrono::Duration::days(3650);
         // y a la vez dan de alta un paciente con el mismo número de historia
         let mut pa = a.patients[0].clone();
         pa.id = a.new_id();
@@ -607,12 +605,15 @@ mod tests {
         pb.id = b.new_id();
         pb.history_no = b.next_history_no();
         b.patients.push(pb.clone());
-        let (_, ia) = save_synced_with(&mut a, &mut base_a, &path, |db| db.issue_invoice(p1, &[e1], day)).unwrap();
-        let (_, ib) = save_synced_with(&mut b, &mut base_b, &path, |db| db.issue_invoice(p2, &[e2], day)).unwrap();
+        let acts = a.claimable(2, from, day).len();
+        assert!(acts > 0);
+        let (_, ia) = save_synced_with(&mut a, &mut base_a, &path, |db| db.create_claim(2, from, day, day)).unwrap();
+        // el segundo lo intenta con lo que veía: los mismos actos
+        assert_eq!(b.claimable(2, from, day).len(), acts);
+        let (_, ib) = save_synced_with(&mut b, &mut base_b, &path, |db| db.create_claim(2, from, day, day)).unwrap();
         let (fin, _) = load();
-        let (fa, fb) = (fin.invoice(ia.unwrap()).unwrap(), fin.invoice(ib.unwrap()).unwrap());
-        assert_eq!(fb.number, fa.number + 1);
-        assert!(fin.verify_chain().is_ok(), "{:?}", fin.verify_chain());
+        assert!(ia.is_some() && ib.is_none(), "nada se liquida dos veces");
+        assert_eq!((fin.claims.len(), fin.claims[0].lines.len()), (1, acts));
         assert_ne!(fin.patient(pa.id).unwrap().history_no, fin.patient(pb.id).unwrap().history_no);
         assert_eq!(fin.patient(pa.id).unwrap().history_no, pa.history_no, "el primero conserva el suyo");
         let _ = std::fs::remove_dir_all(&dir);

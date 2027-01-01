@@ -37,7 +37,7 @@ pub struct BankMove {
     pub set_by_match: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AuditEntry {
     pub when: NaiveDateTime,
     pub user: String,

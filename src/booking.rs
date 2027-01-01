@@ -2374,7 +2374,7 @@ mod tests {
         for pid in [101u32, 102] {
             let e = db.add_entry(pid, "0101", vec![], vec![], TxState::Realizado, 1, today);
             db.entries.iter_mut().find(|x| x.id == e).unwrap().price = 50.0;
-            db.issue_invoice(pid, &[e], today).unwrap();
+            crate::facturas_antiguas::invoice(&mut db, pid, &[e], today);
             let d = db.new_document(pid, 2, &[38]).unwrap();
             db.sign_document(d, "Paciente", vec![vec![[0.1, 0.1], [0.2, 0.2], [0.3, 0.3], [0.4, 0.4], [0.5, 0.5]]]).unwrap();
         }

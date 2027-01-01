@@ -1450,7 +1450,7 @@ pub(crate) mod tests {
         let t1 = db.entries.iter().find(|e| e.patient_id == lucia.id && e.description == "Obturación").unwrap().clone();
         assert_eq!((t1.state, t1.price, t1.teeth.clone(), t1.settled_elsewhere), (TxState::Realizado, 60.0, vec![36], true));
         assert!(!db.stock_moves.iter().any(|m| m.entry_id == Some(t1.id)));
-        assert!(db.uninvoiced(lucia.id).is_empty());
+        assert!(!db.entries.iter().any(|e| e.patient_id == lucia.id && e.billable()));
         let t2 = db.entries.iter().find(|e| e.patient_id == lucia.id && e.description == "Endodoncia").unwrap();
         assert!(t2.state == TxState::Previsto && !t2.settled_elsewhere, "lo pendiente se hará y se facturará aquí");
         // presupuesto de dos líneas (separadas en la hoja): uno, con las dos
@@ -1549,7 +1549,7 @@ pub(crate) mod tests {
         assert_eq!(db.payments.len(), pays + 3, "solo los tres cobros importados");
         let e = db.entries.iter().find(|e| e.code == ADJUST_CODE).unwrap().clone();
         assert_eq!((e.price, e.date), (15.0, day()));
-        assert!(!e.is_act() && db.uninvoiced(e.patient_id).is_empty());
+        assert!(!e.is_act() && !e.billable());
         assert_eq!(db.report_production(&crate::informes::Filter::period(day(), day())).patient, produced, "el ajuste no es producción");
         let rep2 = db.migrate(&source(&db), &adj);
         assert_eq!(db.entries.iter().filter(|e| e.code == ADJUST_CODE).count(), 1);

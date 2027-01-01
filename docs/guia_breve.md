@@ -38,9 +38,15 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
   3. «Registrar cobro».
 
   El recibo sale con su número. Para imprimirlo, en la pestaña «Cuenta» de la ficha, pulse el cobro. Allí mismo:
-  - «🖨 Pagos del año» resume lo pagado en un año, con sus facturas (para la renta o el seguro).
+  - «🖨 Pagos del año» resume lo pagado en un año (para la renta o el seguro). No es una factura.
   - «✉ Recordar el pago» deja escrito un mensaje con lo que debe. No se envía hasta que lo revise y pulse «Enviar».
 - **Cerrar la caja:** en «Caja», cuente el dinero, escríbalo y pulse «Cerrar caja con este arqueo». La diferencia sale en verde o en rojo; si no cuadra, el programa pregunta antes de cerrarla.
+- **Facturas:** las hace la gestoría, no el programa. El recibo del cobro no es una factura. Si un paciente la pide, avise a la gestoría.
+  1. En «Gestoría», «Listado del mes», elija el mes. Sirve también el que está en curso.
+  2. Si falta algún NIF, lo dice: pulse en el nombre y complételo en su ficha.
+  3. «⬇ Guardar en Excel» y mándelo a la gestoría por un medio seguro: lleva datos de los pacientes. Sin marcar «Con el nombre de cada tratamiento», pone «Servicios de odontología».
+
+  Si el mes cambia después de guardarlo, la pantalla lo avisa.
 - **Recordatorios y mensajes** («Comunicaciones»):
   - Los recordatorios se preparan solos el día laborable anterior a la cita.
   - Si la cita se mueve o se anula, el recordatorio que esperaba se descarta y se prepara otro con la fecha nueva.
@@ -52,13 +58,13 @@ Para el día a día de recepción y de los profesionales. Entre «» va lo que s
 
 ## Profesionales
 - **Ficha del paciente:** alertas y alergias arriba; historia, odontograma, periodontograma, presupuestos, recetas, imágenes y documentos en sus pestañas.
-- **Lo hecho y lo pendiente:** se marca en el odontograma o en la historia. Lo que viene de otro programa (migración) se ve como historia: ni se factura ni se liquida otra vez.
+- **Lo hecho y lo pendiente:** se marca en el odontograma o en la historia. Lo que viene de otro programa (migración) se ve como historia: ni sale en el listado de la gestoría ni se liquida otra vez.
 - **Imágenes:** en la pestaña «Imágenes» de la ficha, arrástrelas desde una carpeta o búsquelas con «📂 Elegir…». Se copian a la carpeta del paciente, así que después puede retirar el USB. Con varios ordenadores, se ven en todos al poco rato, según los permisos de cada uno. Si una no aparece, el programa dice por qué.
 - **Consentimientos y cuestionarios:** se firman en el puesto o por enlace, y lo firmado no se puede cambiar.
 
 ## Si algo va mal
 - **Un aviso en rojo:** léalo, porque suele decir qué hacer.
-- **Abajo, en rojo, «registros por enviar a la AEAT»:** si está marcado el envío automático, los fallos de conexión se reintentan solos. Si no desaparece en un rato, púlselo para ver el motivo.
+- **En Inicio dice que una factura de una versión anterior no consta en la AEAT:** el programa ya no la puede enviar. Dígaselo a su gestoría y, cuando lo haya hecho, pulse «Ya lo he hablado con la gestoría».
 - **Si prefiere que lo hagamos nosotros:** «🤝 Que me ayude Veodar», en la puesta en marcha, al importar los datos, en «Trabajo en red» y en la ayuda. Deja un mensaje escrito y lo envía usted. El programa es gratis; ese trabajo se paga, con el precio por escrito antes de empezar.
 - **Para soporte:** Configuración › «Registro de cambios» › «Preparar informe para soporte». Revíselo entero: no lleva datos de pacientes. Después cópielo o envíelo.
 - **Incidencias del piloto:** Configuración › «Registro de cambios» › «Medidas del piloto», «Apuntar incidencia», sin nombres de pacientes.

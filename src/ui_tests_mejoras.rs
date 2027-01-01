@@ -187,9 +187,6 @@ fn the_help_opens_with_f1_and_finds_answers() {
     steps(&mut h, 4);
     assert_eq!(h.state().help.page, crate::screens::ayuda::Page::Instalar);
     assert!(h.state().help.query.is_empty());
-    h.get_by_label("Declaración responsable").click();
-    steps(&mut h, 3);
-    h.get_by_label_contains("Borrador sin suscribir");
     h.get_by_label("Acerca de VeodarDental").click();
     steps(&mut h, 3);
     h.get_by_label(&format!("Versión {}", env!("CARGO_PKG_VERSION")));
@@ -526,40 +523,109 @@ fn the_top_bar_does_not_overlap_when_narrow() {
     }
 }
 
-/// Lo que falta por enviar a la AEAT se ve en todas las pantallas, con cuántos
-/// son, hasta que no queda ninguno (Orden HAC/1177/2024, art. 16.4).
+/// El programa no hace facturas: ni en la ficha ni en «Gestoría» hay con qué, y
+/// sin facturas de antes no se habla de ellas.
 #[test]
-fn what_is_left_to_send_to_the_aeat_is_always_in_sight() {
+fn nowhere_can_an_invoice_be_made() {
+    let mut h = laptop();
+    h.state_mut().open_patient(101, PatTab::Cuenta);
+    steps(&mut h, 3);
+    for gone in ["Emitir", "Rectificar", "VERI*FACTU"] {
+        assert!(h.query_all_by_label_contains(gone).next().is_none(), "ficha: {gone}");
+    }
+    assert!(h.query_by_label("Facturas anteriores").is_none());
+    h.state_mut().screen = Screen::Gestoria;
+    steps(&mut h, 3);
+    h.get_by_label("Listado para la gestoría");
+    for gone in ["Emitir", "Rectificar", "VERI*FACTU", "Facturas anteriores"] {
+        assert!(h.query_all_by_label_contains(gone).next().is_none(), "gestoría: {gone}");
+    }
+}
+
+/// «Gestoría»: el listado del último mes completo, quién no tiene NIF con el
+/// acceso a su ficha, y al guardarlo queda dicho; si el mes cambia, se avisa.
+#[test]
+fn the_month_is_handed_over_to_the_accountant() {
+    let mut h = laptop();
+    let month = {
+        let a = h.state_mut();
+        let m = a.lists.gest_month;
+        assert_eq!(m.next(), crate::gestoria::Month::of(a.today), "el último mes completo");
+        for (pid, nif) in [(101, ""), (102, "12345678Z")] {
+            let p = a.db.patient_mut(pid).unwrap();
+            (p.nif, p.payer) = (nif.into(), Default::default());
+            let e = a.db.add_entry(pid, "0101", vec![], vec![], crate::model::TxState::Realizado, 1, m.first());
+            a.db.entries.iter_mut().find(|x| x.id == e).unwrap().price = 50.0;
+        }
+        // que solo falte el de una persona
+        let first = m.first();
+        for p in a.db.patients.iter_mut().filter(|p| p.id != 101 && p.nif.trim().is_empty()) {
+            p.nif = "12345678Z".into();
+        }
+        for p in a.db.patients.iter_mut().filter(|p| !p.payer.is_empty() && p.payer.nif.trim().is_empty()) {
+            p.payer.nif = "12345678Z".into();
+        }
+        a.screen = Screen::Gestoria;
+        first
+    };
+    steps(&mut h, 3);
+    h.get_by_label("⚠ A una persona le falta el NIF:");
+    h.get_by_label("⬇ Guardar en Excel").click();
+    steps(&mut h, 3);
+    let file = crate::screens::gestoria::folder().join(format!("gestoria_{}.xlsx", crate::gestoria::Month::of(month).key()));
+    assert!(file.exists(), "{}", file.display());
+    h.get_by_label_contains("Guardado el ");
+    assert!(h.query_all_by_label_contains("El mes ha cambiado").next().is_none());
+    {
+        let a = h.state_mut();
+        let e = a.db.add_entry(102, "0101", vec![], vec![], crate::model::TxState::Realizado, 1, month);
+        a.db.entries.iter_mut().find(|x| x.id == e).unwrap().price = 10.0;
+    }
+    steps(&mut h, 3);
+    h.get_by_label_contains("El mes ha cambiado desde entonces");
+    let name = h.state().db.patient_name(101);
+    h.get_all_by_label(&name).next().unwrap().click();
+    steps(&mut h, 3);
+    assert_eq!((h.state().patient, h.state().screen), (Some(101), Screen::Pacientes));
+    let _ = std::fs::remove_file(file);
+}
+
+/// Lo que se enviaba a la AEAT y no consta allí se dice en Inicio y lleva a las
+/// facturas anteriores, hasta que Dirección dice que lo ha hablado.
+#[test]
+fn invoices_missing_at_the_aeat_are_told_until_handled() {
     let mut h = laptop();
     {
         let a = h.state_mut();
+        a.db = crate::facturas_antiguas::sample(a.today);
         a.db.verifactu.enabled = true;
+        a.db.verifactu.env = crate::verifactu::Env::Produccion;
         for i in a.db.invoices.iter_mut() {
             i.aeat.state = "Correcto".into();
         }
         a.db.invoices[0].aeat.state = "ErrorConexion".into();
-        // se cuenta cada 5 segundos: que cuente ya
-        a.vf = Default::default();
-        a.screen = Screen::Agenda;
+        a.screen = Screen::Inicio;
     }
     steps(&mut h, 3);
-    let bar = "⚠ VERI*FACTU: falta 1 registro por enviar a la AEAT";
-    h.get_by_label(bar);
+    let notice = "1 factura de una versión anterior no consta en la AEAT: dígaselo a su gestoría";
+    h.get_by_label(notice).click();
+    steps(&mut h, 3);
+    assert_eq!((h.state().screen, h.state().lists.fact_tab), (Screen::Gestoria, 2));
+    // cuál es, y la lista con todas (las filas se dibujan y no se leen como texto)
+    let code = h.state().db.invoices[0].code();
+    h.get_by_label(&code);
+    assert!(h.query_by_label("Sin facturas en el periodo.").is_none());
+    h.get_by_label("Ya lo he hablado con la gestoría").click();
+    steps(&mut h, 3);
+    assert!(h.state().db.audit_log.iter().any(|a| a.action == "Facturas que no constan en la AEAT"));
     h.state_mut().screen = Screen::Inicio;
     steps(&mut h, 3);
-    h.get_by_label("VERI*FACTU: falta 1 registro por enviar a la AEAT");
-    // en un portátil no se pisa con lo que hay a su derecha
-    let right = h.get_by_label("Modo demostración (sin guardar)").rect();
-    let r = h.get_by_label(bar).rect();
-    assert!(r.right() <= right.left() && (r.center().y - right.center().y).abs() < 1.5, "{r:?} {right:?}");
-    h.get_by_label(bar).click();
+    assert!(h.query_by_label(notice).is_none());
+    // y la ficha de quien tiene facturas de antes las enseña
+    let pid = h.state().db.invoices[0].patient_id;
+    h.state_mut().open_patient(pid, PatTab::Cuenta);
     steps(&mut h, 3);
-    assert_eq!((h.state().screen, h.state().lists.fact_tab), (Screen::Facturas, 2));
-    // enviado: se quita solo
-    h.state_mut().db.invoices[0].aeat.state = "Correcto".into();
-    h.state_mut().vf = Default::default();
-    steps(&mut h, 3);
-    assert!(h.query_by_label(bar).is_none());
+    h.get_by_label("Facturas anteriores");
 }
 
 /// El hueco se busca los días que haga falta: en víspera de festivo o con el día
@@ -1017,7 +1083,10 @@ fn every_window_can_be_finished_on_a_small_screen() {
         ("Cobrar", &|a| a.dialog = Dialog::Payment(crate::screens::cobros::PayDraft::new(a, 101))),
         ("Guardar paciente", &|a| a.dialog = Dialog::NewPatient(Box::new(crate::screens::pacientes::blank_patient(&a.db, a.today)))),
         ("🖨 Imprimir / PDF", &|a| a.dialog = Dialog::Budget(a.db.budgets.iter().max_by_key(|b| b.lines.len()).unwrap().id)),
-        ("🖨 Imprimir / PDF", &|a| a.dialog = Dialog::Invoice(a.db.invoices.iter().find(|i| i.rectifies.is_none()).unwrap().id)),
+        ("🖨 Imprimir una copia", &|a| {
+            a.db = crate::facturas_antiguas::sample(a.today);
+            a.dialog = Dialog::Invoice(a.db.invoices[0].id);
+        }),
         ("Cerrar", &|a| (a.screen, a.agenda.blocks_open) = (Screen::Agenda, true)),
         ("＋ Añadir tarea", &|a| a.tasks.open = true),
         ("Cerrar", &|a| crate::screens::papelera::open(a)),

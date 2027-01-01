@@ -72,8 +72,6 @@ pub struct Facts {
     pub remote: bool,
     /// Varios ordenadores trabajando juntos.
     pub network: bool,
-    /// Certificado de la clínica para la AEAT elegido en este ordenador.
-    pub cert: bool,
     /// WhatsApp activado en este ordenador.
     pub whatsapp: bool,
     /// Cifrado del disco de los datos de este ordenador.
@@ -563,21 +561,17 @@ pub fn checks(db: &Db, f: &Facts) -> Vec<Check> {
         add("disco", "Cifrado del disco", essential, Goto::Nada, st);
     }
 
-    // VERI*FACTU
+    // quién hace las facturas (se marca a mano)
     {
-        let vf = &db.verifactu;
-        let st = if let Some(t) = crate::foral::foral_territory(&vf.foral) {
-            (Pendiente, crate::foral::pending_text(t).to_string())
-        } else if !vf.enabled {
-            (Pendiente, "Sin activar. La ley obliga a que el programa de facturación registre cada factura y la envíe a la AEAT: pregunte a su asesor desde qué fecha le toca y actívelo con el certificado de la clínica.".to_string())
-        } else if vf.env == crate::verifactu::Env::Pruebas {
-            (Pendiente, "Activado en el entorno de pruebas de la AEAT, que no tiene efectos fiscales. Cuando las pruebas vayan bien, cambie al envío real.".to_string())
-        } else if !f.cert {
-            (Pendiente, "En envío real, pero este ordenador no tiene el certificado de la clínica: elíjalo aquí o compruebe que lo tiene el ordenador que envía.".to_string())
-        } else {
-            (Listo, format!("Envío real a la AEAT{}.", if vf.auto_send { ", automático al emitir cada factura" } else { ", a mano desde Facturas" }))
+        let key = crate::gestoria::STEP;
+        let st = match db.golive.iter().find(|t| t.key == key) {
+            Some(t) => (Listo, format!("Hablado el {}{}.", fmt_date(t.when), if t.user.is_empty() { String::new() } else { format!(" por {}", t.user) })),
+            None => (
+                Pendiente,
+                "El programa no hace facturas: las hace su gestoría con el listado de cada mes (Gestoría). Acuerde con ella cada cuánto se lo envía (las facturas tienen plazo), qué datos necesita y cómo recibe el paciente su factura. Márquelo cuando esté hablado.".to_string(),
+            ),
         };
-        add("verifactu", "Facturas a la AEAT (VERI*FACTU)", true, Goto::Cfg(CfgTab::Facturacion), st);
+        add(key, "Las facturas, con su gestoría", true, Goto::Marcar(key), st);
     }
 
     // protección de datos y textos legales (se marca a mano)
@@ -708,7 +702,7 @@ mod tests {
 
     fn ready_facts() -> Facts {
         let now = day().and_hms_opt(12, 0, 0).unwrap();
-        Facts { now, last_backup: Some(now - Duration::hours(3)), extra_found: true, backup_key: true, cert: true, disk: crate::disco::Disk::Encrypted("BitLocker activado en C:".into()), ..Default::default() }
+        Facts { now, last_backup: Some(now - Duration::hours(3)), extra_found: true, backup_key: true, disk: crate::disco::Disk::Encrypted("BitLocker activado en C:".into()), ..Default::default() }
     }
 
     /// La bienvenida vacía la clínica: no puede salir si ya hay algo puesto.
@@ -751,7 +745,7 @@ mod tests {
     fn demo_clinic_needs_the_essentials() {
         let db = Db::sample(day());
         let v = checks(&db, &Facts::default());
-        for key in ["clinica", "ejemplo", "profesionales", "usuarios", "copias", "verifactu", LEGAL] {
+        for key in ["clinica", "ejemplo", "profesionales", "usuarios", "copias", crate::gestoria::STEP, LEGAL] {
             assert_eq!(get(&v, key).status, Status::Pendiente, "{key}: {}", get(&v, key).detail);
             assert!(get(&v, key).essential);
         }
@@ -767,7 +761,7 @@ mod tests {
     /// T-PROC-01. Ningún servicio real se activa solo. Tanto con los datos de
     /// ejemplo como con la clínica vacía, y con los ajustes de cada
     /// ordenador sin tocar, están apagados o en pruebas:
-    /// - la AEAT (VERI*FACTU), el correo, el TPV del banco y la receta electrónica;
+    /// - el correo, el TPV del banco y la receta electrónica;
     /// - la IA, sin claves, y la transcripción;
     /// - WhatsApp, los SMS, el datáfono (a mano) y las páginas públicas.
     ///
@@ -778,7 +772,6 @@ mod tests {
         let mut empty = sample.clone();
         empty.start_empty().unwrap();
         for db in [&sample, &empty] {
-            assert!(!db.verifactu.enabled && !db.verifactu.auto_send && db.verifactu.env == crate::verifactu::Env::Pruebas, "AEAT");
             assert!(!db.mail.enabled && !db.mail.auto_send, "correo");
             assert!(!db.ia.enabled && db.ia.agents.iter().all(|a| a.api_key.is_empty()), "IA");
             assert!(!db.booking.enabled, "páginas públicas");
@@ -799,7 +792,7 @@ mod tests {
 
     #[test]
     fn empty_clinic_keeps_the_setup() {
-        let mut db = Db::sample(day());
+        let mut db = crate::facturas_antiguas::sample(day());
         let (treatments, users, doctors, templates) = (db.treatments.len(), db.users.len(), db.collaborators.len(), db.msg_templates.len());
         // un proveedor y un producto de la clínica, que se quedan
         db.suppliers.push(crate::stock::Supplier { id: 90, name: "Mi depósito".into(), nif: String::new(), phone: String::new(), email: String::new(), contact: String::new(), is_lab: false, notes: String::new(), auto_send: false });
@@ -834,7 +827,7 @@ mod tests {
 
     #[test]
     fn invoices_accepted_by_the_tax_agency_are_never_deleted() {
-        let mut db = Db::sample(day());
+        let mut db = crate::facturas_antiguas::sample(day());
         db.verifactu.env = crate::verifactu::Env::Produccion;
         db.invoices[0].aeat.state = "Correcto".into();
         let before = (db.patients.len(), db.invoices.len());
@@ -866,8 +859,6 @@ mod tests {
         for u in db.users.iter_mut() {
             u.must_change = false;
         }
-        db.verifactu.enabled = true;
-        db.verifactu.env = crate::verifactu::Env::Produccion;
         let f = ready_facts();
         // Dirección sin código de recuperación: si olvida la contraseña, no entra
         let v = checks(&db, &f);
@@ -875,8 +866,9 @@ mod tests {
         assert!(get(&v, "usuarios").detail.contains("código de recuperación"));
         db.new_recovery_code(1).unwrap();
         let v = checks(&db, &f);
-        assert_eq!(pending(&v), 1, "solo falta la revisión legal: {:?}", v.iter().filter(|c| c.essential && c.status != Status::Listo).map(|c| (c.key, &c.detail)).collect::<Vec<_>>());
+        assert_eq!(pending(&v), 2, "solo faltan la gestoría y la revisión legal: {:?}", v.iter().filter(|c| c.essential && c.status != Status::Listo).map(|c| (c.key, &c.detail)).collect::<Vec<_>>());
         db.golive.push(Tick { key: LEGAL.into(), when: day(), user: "Dirección".into() });
+        db.golive.push(Tick { key: crate::gestoria::STEP.into(), when: day(), user: "Dirección".into() });
         let v = checks(&db, &f);
         assert_eq!(pending(&v), 0);
         assert!(get(&v, LEGAL).detail.contains("Dirección"));

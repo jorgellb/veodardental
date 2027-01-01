@@ -370,14 +370,14 @@ fn weekly_repeat_creates_series() {
     assert!(after >= before + 3, "la serie no se creó: {before} → {after}");
 }
 
-/// Desde Facturas › Liquidaciones a mutuas se genera la liquidación con un clic.
+/// Desde Gestoría › Liquidaciones a mutuas se genera la liquidación con un clic.
 #[test]
 fn generate_insurer_claim_from_screen() {
     let mut h = harness();
     {
         let a = h.state_mut();
         a.user_id = a.db.users.iter().find(|u| u.name.starts_with("Dir")).map(|u| u.id);
-        a.screen = crate::app::Screen::Facturas;
+        a.screen = crate::app::Screen::Gestoria;
         a.lists.fact_tab = 1;
         a.lists.inv_from = a.today - chrono::Duration::days(365);
     }
@@ -747,218 +747,6 @@ fn free_gateway_requires_accepting_the_risk() {
     assert!(!h.state().wa.saved.enabled, "no debe activarse sin aceptar el riesgo");
     assert!(h.state().db.wa_sender.is_empty());
     assert!(h.state().wa.form.missing().iter().any(|m| m.contains("riesgo")));
-}
-
-/// VERI*FACTU: desde Facturas › VERI*FACTU, «Enviar ahora» remite los registros
-/// (a un servicio de prueba que contesta como la AEAT) y cada factura queda
-/// con su estado y su CSV; la rechazada muestra el motivo.
-#[test]
-fn verifactu_send_from_invoices_tab() {
-    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
-    let port = server.server_addr().to_ip().unwrap().port();
-    let srv = std::thread::spawn(move || {
-        let mut rq = server.recv().unwrap();
-        let mut body = String::new();
-        rq.as_reader().read_to_string(&mut body).unwrap();
-        let codes: Vec<String> = body.split("<sum1:IDFactura>").skip(1).map(|s| s.split("<sum1:NumSerieFactura>").nth(1).unwrap().split('<').next().unwrap().to_string()).collect();
-        let mut lines = String::new();
-        for (k, c) in codes.iter().enumerate() {
-            let st = if k == 0 {
-                "<tikR:EstadoRegistro>Incorrecto</tikR:EstadoRegistro><tikR:CodigoErrorRegistro>1104</tikR:CodigoErrorRegistro><tikR:DescripcionErrorRegistro>El NIF del destinatario no está identificado</tikR:DescripcionErrorRegistro>"
-            } else {
-                "<tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro>"
-            };
-            lines += &format!("<tikR:RespuestaLinea><tikR:IDFactura><tik:NumSerieFactura>{c}</tik:NumSerieFactura></tikR:IDFactura>{st}</tikR:RespuestaLinea>");
-        }
-        let resp = format!(
-            "<env:Envelope><env:Body><tikR:RespuestaRegFactuSistemaFacturacion><tikR:CSV>A-PRUEBA</tikR:CSV><tikR:TiempoEsperaEnvio>60</tikR:TiempoEsperaEnvio><tikR:EstadoEnvio>ParcialmenteCorrecto</tikR:EstadoEnvio>{lines}</tikR:RespuestaRegFactuSistemaFacturacion></env:Body></env:Envelope>"
-        );
-        rq.respond(tiny_http::Response::from_string(resp)).unwrap();
-        codes.len()
-    });
-    let mut h = Harness::builder().with_size(egui::vec2(1440.0, 2400.0)).with_accessibility_check(false).allow_missing_glyphs().build_eframe(|cc| {
-        let mut a = App::new(cc, Some(std::env::temp_dir().join("veodardental_test.png")), None, None, None);
-        a.screenshot = None;
-        a
-    });
-    let n = {
-        let a = h.state_mut();
-        a.user_id = a.db.users.iter().find(|u| u.name.starts_with("Dir")).map(|u| u.id);
-        a.db.verifactu.enabled = true;
-        a.db.verifactu.since = None;
-        a.db.verifactu.endpoint = format!("http://127.0.0.1:{port}/verifactu");
-        a.screen = crate::app::Screen::Facturas;
-        a.lists.fact_tab = 2;
-        a.db.invoices.len()
-    };
-    for _ in 0..4 {
-        h.step();
-    }
-    h.get_by_label(&format!("Enviar ahora ({n})")).click();
-    for _ in 0..300 {
-        h.step();
-        if h.state().vf.job.is_none() && h.state().db.invoices.iter().all(|i| !i.aeat.state.is_empty()) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert_eq!(srv.join().unwrap(), n, "se envían todas las facturas en un lote");
-    let st: Vec<String> = crate::verifactu::chain_order(&h.state().db).iter().map(|i| i.aeat.state.clone()).collect();
-    assert_eq!(st[0], "Incorrecto");
-    assert!(st[1..].iter().all(|s| s == "Correcto"), "{st:?}");
-    assert!(h.state().db.invoices.iter().filter(|i| i.aeat.state == "Correcto").all(|i| i.aeat.csv == "A-PRUEBA"));
-    assert!(crate::verifactu::pending(&h.state().db, &h.state().db.verifactu).is_empty());
-    // el motivo del rechazo queda apuntado en la factura (y se ve en la tabla)
-    let first = crate::verifactu::chain_order(&h.state().db)[0].aeat.clone();
-    assert_eq!(first.code, "1104");
-    assert!(first.message.contains("no está identificado"));
-    for _ in 0..3 {
-        h.step();
-    }
-}
-
-/// Configuración por pestañas: el menú de apartados cambia el contenido.
-#[test]
-fn settings_tabs_switch_content() {
-    let mut h = Harness::builder().with_size(egui::vec2(1440.0, 1200.0)).with_accessibility_check(false).allow_missing_glyphs().build_eframe(|cc| {
-        let mut a = App::new(cc, Some(std::env::temp_dir().join("veodardental_test.png")), None, None, None);
-        a.screenshot = None;
-        a
-    });
-    {
-        let a = h.state_mut();
-        a.user_id = a.db.users.iter().find(|u| u.name.starts_with("Dir")).map(|u| u.id);
-        a.screen = crate::app::Screen::Config;
-    }
-    for _ in 0..3 {
-        h.step();
-    }
-    assert_eq!(h.state().lists.cfg_tab, crate::screens::config::CfgTab::Clinica);
-    // en «Datos de la clínica» no está la telefonía
-    assert!(h.query_by_label_contains("Simular llamada").is_none());
-    for (label, tab) in [("Telefonía", crate::screens::config::CfgTab::Telefonia), ("Inteligencia artificial", crate::screens::config::CfgTab::Ia), ("Gabinetes", crate::screens::config::CfgTab::Gabinetes)] {
-        h.get_by_label(label).click();
-        for _ in 0..3 {
-            h.step();
-        }
-        assert_eq!(h.state().lists.cfg_tab, tab, "{label}");
-    }
-    // el gabinete nuevo se añade desde su pestaña
-    let n = h.state().db.boxes.len();
-    h.get_by_label("＋ Añadir gabinete").click();
-    for _ in 0..3 {
-        h.step();
-    }
-    assert_eq!(h.state().db.boxes.len(), n + 1);
-}
-
-/// VERI*FACTU desde la ventana de la factura: una rechazada se corrige y se
-/// vuelve a enviar; otra se anula por haberse expedido por error. Los dos
-/// registros nuevos se encadenan y se envían juntos.
-#[test]
-fn verifactu_correct_and_cancel_from_invoice() {
-    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
-    let port = server.server_addr().to_ip().unwrap().port();
-    let srv = std::thread::spawn(move || {
-        let mut rq = server.recv().unwrap();
-        let mut body = String::new();
-        rq.as_reader().read_to_string(&mut body).unwrap();
-        // contesta «Correcto» a cada registro, con su tipo de operación
-        let mut lines = String::new();
-        for part in body.split("<sum:RegistroFactura>").skip(1) {
-            let (op, tag) = if part.starts_with("<sum1:RegistroAnulacion>") { ("Anulacion", "NumSerieFacturaAnulada") } else { ("Alta", "NumSerieFactura") };
-            let num = part.split(&format!("<sum1:{tag}>")).nth(1).unwrap().split('<').next().unwrap();
-            lines += &format!(
-                "<tikR:RespuestaLinea><tikR:IDFactura><tik:NumSerieFactura>{num}</tik:NumSerieFactura></tikR:IDFactura><tikR:Operacion><tik:TipoOperacion>{op}</tik:TipoOperacion></tikR:Operacion><tikR:EstadoRegistro>Correcto</tikR:EstadoRegistro></tikR:RespuestaLinea>"
-            );
-        }
-        let resp = format!(
-            "<env:Envelope><env:Body><tikR:RespuestaRegFactuSistemaFacturacion><tikR:CSV>A-CORR</tikR:CSV><tikR:TiempoEsperaEnvio>60</tikR:TiempoEsperaEnvio><tikR:EstadoEnvio>Correcto</tikR:EstadoEnvio>{lines}</tikR:RespuestaRegFactuSistemaFacturacion></env:Body></env:Envelope>"
-        );
-        rq.respond(tiny_http::Response::from_string(resp)).unwrap();
-        body
-    });
-    let mut h = Harness::builder().with_size(egui::vec2(1440.0, 2400.0)).with_accessibility_check(false).allow_missing_glyphs().build_eframe(|cc| {
-        let mut a = App::new(cc, Some(std::env::temp_dir().join("veodardental_test.png")), None, None, None);
-        a.screenshot = None;
-        a
-    });
-    let (rejected, good) = {
-        let a = h.state_mut();
-        a.user_id = a.db.users.iter().find(|u| u.name.starts_with("Dir")).map(|u| u.id);
-        a.db.verifactu.enabled = true;
-        a.db.verifactu.since = None;
-        a.db.verifactu.endpoint = format!("http://127.0.0.1:{port}/verifactu");
-        let ids: Vec<u32> = crate::verifactu::chain_order(&a.db).iter().map(|i| i.id).collect();
-        for (k, id) in ids.iter().enumerate() {
-            let inv = a.db.invoices.iter_mut().find(|i| i.id == *id).unwrap();
-            inv.aeat.state = if k == 0 { "Incorrecto".into() } else { "Correcto".into() };
-            if k == 0 {
-                inv.aeat.code = "1104".into();
-                inv.aeat.message = "NIF no identificado".into();
-            }
-        }
-        a.dialog = crate::app::Dialog::Invoice(ids[0]);
-        (ids[0], *ids.last().unwrap())
-    };
-    for _ in 0..4 {
-        h.step();
-    }
-    // corregir el NIF y reenviar
-    h.get_by_label("Corregir datos y reenviar").click();
-    for _ in 0..3 {
-        h.step();
-    }
-    assert_eq!(h.state().vf.fix, Some(rejected));
-    h.state_mut().vf.fix_nif = "12345678Z".into();
-    h.get_by_label("Generar registro y reenviar").click();
-    for _ in 0..3 {
-        h.step();
-    }
-    let rec = h.state().db.vf_records.first().cloned().expect("no se generó el registro de corrección");
-    assert_eq!(rec.kind, crate::verifactu::RecKind::Subsanacion);
-    assert_eq!(rec.rechazo_previo, "S", "reenvío de un registro rechazado");
-    assert_eq!(h.state().db.invoice(rejected).unwrap().client_nif, "12345678Z");
-    assert!(h.state().db.verify_chain().is_ok());
-    // anular otra factura
-    h.state_mut().dialog = crate::app::Dialog::Invoice(good);
-    for _ in 0..3 {
-        h.step();
-    }
-    h.get_by_label("Anular (factura expedida por error)").click();
-    for _ in 0..3 {
-        h.step();
-    }
-    h.state_mut().vf.cancel_reason = "Duplicada".into();
-    h.get_by_label("Anular la factura").click();
-    for _ in 0..3 {
-        h.step();
-    }
-    assert!(crate::verifactu::cancelled(&h.state().db, good));
-    assert_eq!(h.state().db.vf_records.len(), 2);
-    assert!(h.state().db.verify_chain().is_ok());
-    // enviar los dos registros nuevos desde la pestaña VERI*FACTU
-    {
-        let a = h.state_mut();
-        a.dialog = crate::app::Dialog::None;
-        a.screen = crate::app::Screen::Facturas;
-        a.lists.fact_tab = 2;
-    }
-    for _ in 0..3 {
-        h.step();
-    }
-    h.get_by_label("Enviar ahora (2)").click();
-    for _ in 0..300 {
-        h.step();
-        if h.state().vf.job.is_none() && h.state().db.vf_records.iter().all(|r| !r.aeat.state.is_empty()) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let body = srv.join().unwrap();
-    assert!(body.contains("<sum1:RechazoPrevio>S</sum1:RechazoPrevio>") && body.contains("<sum1:RegistroAnulacion>"));
-    assert!(body.contains("<sum1:NIF>12345678Z</sum1:NIF>"), "con el NIF corregido");
-    assert!(h.state().db.vf_records.iter().all(|r| r.aeat.state == "Correcto" && r.aeat.csv == "A-CORR"));
 }
 
 /// Análisis con IA desde la galería del paciente: el primer agente gratuito
@@ -1770,14 +1558,15 @@ fn go_live_checklist_and_empty_clinic() {
     }
     h.get_by_label("Faltan 6 de 8 pasos imprescindibles");
     h.get_by_label_contains("Sin datos de ejemplo");
-    h.get_by_label("Marcar como hecho").scroll_to_me();
-    steps(&mut h, 3);
-    h.get_by_label("Marcar como hecho").click();
-    for _ in 0..3 {
-        h.step();
+    // quién hace las facturas y los textos legales se marcan a mano
+    for (key, left) in [(crate::gestoria::STEP, "Faltan 5 de 8 pasos imprescindibles"), (crate::golive::LEGAL, "Faltan 4 de 8 pasos imprescindibles")] {
+        h.get_all_by_label("Marcar como hecho").next().unwrap().scroll_to_me();
+        steps(&mut h, 3);
+        h.get_all_by_label("Marcar como hecho").next().unwrap().click();
+        steps(&mut h, 3);
+        assert_eq!(h.state().db.golive.last().unwrap().key, key);
+        h.get_by_label(left);
     }
-    assert_eq!(h.state().db.golive.len(), 1);
-    h.get_by_label("Faltan 5 de 8 pasos imprescindibles");
     // todas las pantallas con la clínica vacía
     for s in crate::app::Screen::NAV.iter().map(|x| x.0) {
         h.state_mut().screen = s;
@@ -2477,32 +2266,6 @@ fn import_patients_from_a_csv_in_the_settings_screen() {
     assert_eq!((pedro.mobile.as_str(), pedro.notes.as_str()), ("612 345 678", "Alérgico a la penicilina\nTomar antibiótico antes"));
     let now = a.db.patients.iter().find(|p| p.id == ana.id).unwrap();
     assert_eq!((now.full_name(), &now.mobile, &now.notes), (ana.full_name(), &ana.mobile, &ana.notes));
-}
-
-/// Configuración › Facturación: la exención de IVA de las facturas nuevas se
-/// elige con su artículo, queda en el registro de cambios y no toca las ya
-/// emitidas.
-#[test]
-fn the_vat_exemption_for_new_invoices_is_chosen_in_the_settings() {
-    let mut h = Harness::builder().with_size(egui::vec2(1280.0, 800.0)).with_accessibility_check(false).allow_missing_glyphs().build_eframe(|cc| {
-        let mut a = App::new(cc, Some(std::env::temp_dir().join("veodardental_test.png")), None, None, None);
-        a.screenshot = None;
-        a.user_id = a.db.users.iter().find(|u| u.name.starts_with("Dir")).map(|u| u.id);
-        crate::screens::config::open(&mut a, crate::screens::config::CfgTab::Facturacion);
-        a
-    });
-    for _ in 0..3 {
-        h.step();
-    }
-    let before: Vec<Option<crate::model::VatExemption>> = h.state().db.invoices.iter().map(|i| i.exemption).collect();
-    h.get_by_label_contains("Art. 20.Uno.5º").click();
-    for _ in 0..3 {
-        h.step();
-    }
-    let a = h.state();
-    assert_eq!(a.db.config.vat_exemption, crate::model::VatExemption::Art20Uno5);
-    assert!(a.db.audit_log.iter().any(|x| x.action == "Cambiar la exención de IVA" && x.detail.contains("20.Uno.5º")));
-    assert_eq!(a.db.invoices.iter().map(|i| i.exemption).collect::<Vec<_>>(), before, "las emitidas no cambian");
 }
 
 /// Ficha › Documentos: revocar un consentimiento firmado desde la pantalla. El

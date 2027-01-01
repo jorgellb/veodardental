@@ -29,7 +29,6 @@ fn facts(app: &mut App, time: f64) -> Facts {
         backup_key: crate::cifrado::current_key().is_some(),
         remote,
         network: remote || crate::shared::shared() || app.db.stations.len() > 1,
-        cert: app.vf.has_cert(),
         whatsapp: app.wa.saved.enabled,
         disk: crate::disco::status(),
     };

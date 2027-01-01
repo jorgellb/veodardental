@@ -5,7 +5,7 @@
 //! envía la persona después de leerlo. No lleva datos de pacientes.
 
 use crate::app::App;
-use crate::declaracion::CONTACT;
+use crate::brand::CONTACT;
 use crate::theme::*;
 use egui::{RichText, Ui};
 

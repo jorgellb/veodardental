@@ -328,6 +328,8 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 **Consecuencia:** pruebas en `elegir::tests` y `ui_tests_mejoras`. Desde D-37, el servidor las reparte y todos los puestos las ven sin una carpeta compartida.
 
 ## D-35 La declaración responsable la suscribe Veodar S.L., no el programa
+**Sustituida por D-44:** sin emisión de facturas se ha retirado del programa.
+
 **Contexto.** El Reglamento (Real Decreto 1007/2023, art. 13) exige una declaración responsable de quien produce el sistema, visible en él y en cada versión. Es un compromiso legal de la empresa.
 
 **Decisión:**
@@ -428,3 +430,19 @@ Las facturas ya emitidas calculan su total al vuelo, y ese total entra en su hue
 **Decisión (Jorge, 01/01/2027):** no se limita.
 
 **Consecuencia:** el servidor acepta de ese perfil cambios en cualquier presupuesto. Las llamadas sobre presupuestos siguen siendo solo de quien ve la economía (D-40).
+
+## D-44 El programa no hace facturas: las hace la gestoría
+**Contexto.** Un programa que hace facturas tiene que cumplir el Reglamento de los sistemas de facturación (Real Decreto 1007/2023), y su declaración responsable es de quien lo produce: no puede firmarla la gestoría. El usuario decidió el 01/01/2027 que las facturas las haga la gestoría de cada clínica.
+
+**Decisión:**
+- Se quita de verdad, no con un botón para apagarlo: un programa que puede hacer facturas sigue siendo un sistema de facturación. Fuera también la rectificación, VERI*FACTU, TicketBAI y la declaración.
+- El servidor rechaza las que pida un puesto con una versión anterior, y que se cambien o se borren las que hay. Solo se borran al vaciar la clínica o al restaurar una copia, y nunca las aceptadas por la AEAT en real. Restaurar las devuelve: es cosa de Dirección y queda apuntado.
+- Las facturas hechas se conservan: se ven, se exportan, se saca una copia marcada como tal y se comprueba su cadena. Los datos no cambian de versión.
+- Para la gestoría, un listado por fechas: sin número, sin totales por paciente y sin la palabra «prefactura». Dice que no es una factura ni un borrador.
+- Lo que ya estaba en una factura de antes va señalado, para no hacerla dos veces. Lo que una mutua rechaza solo cuenta al liquidarlo otra vez.
+- El nombre del tratamiento es un dato de salud: se puede quitar.
+- No se dan plazos ni criterios fiscales en el programa: se pide acordarlos con la gestoría.
+- Las facturas que se enviaban a la AEAT y no constan allí se avisan en Inicio hasta que Dirección dice que lo ha hablado.
+- El ajuste local con la ruta y la contraseña del certificado de la AEAT se borra al abrir el programa. El certificado no se toca.
+
+**Consecuencia:** en red, se actualiza antes el servidor. Quien tuviera el envío activado debe terminarlo antes de actualizar. Falta la confirmación de un asesor fiscal (B-06). Pruebas en `gestoria::tests`, `verifactu::tests`, `server::tests` y `ui_tests_mejoras`.

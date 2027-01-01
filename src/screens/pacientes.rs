@@ -432,7 +432,7 @@ fn resumen(app: &mut App, ui: &mut Ui, pid: u32) {
     let p = app.db.patient(pid).cloned().unwrap();
     let w = kpi_w(ui, 3);
     ui.horizontal(|ui| {
-        kpi(ui, w, "Facturado (realizado)", &money(app.db.patient_debit(pid)), "tratamientos realizados", INFO);
+        kpi(ui, w, "Realizado", &money(app.db.patient_debit(pid)), "tratamientos realizados", INFO);
         ui.add_space(4.0);
         kpi(ui, w, "Cobrado", &money(app.db.patient_paid(pid)), &format!("{} cobros", app.db.payments.iter().filter(|x| x.patient_id == pid).count()), OK);
         ui.add_space(4.0);
@@ -1099,7 +1099,7 @@ fn year_button(app: &mut App, ui: &mut Ui, pid: u32) {
     // en la primera mitad del año se pide el del año pasado, para la renta
     let usual = if app.today.month() <= 6 && years.contains(&(app.today.year() - 1)) { app.today.year() - 1 } else { last };
     let mut year = ui.data_mut(|d| d.get_temp::<i32>(key)).filter(|y| years.contains(y)).unwrap_or(usual);
-    if ui.button("🖨 Pagos del año").on_hover_text("Lo que ha pagado en ese año, con sus facturas: para la renta o el seguro").clicked() {
+    if ui.button("🖨 Pagos del año").on_hover_text("Lo que ha pagado en ese año: para la renta o el seguro. No es una factura").clicked() {
         match crate::screens::centros::year_html(app, pid, year).ok_or_else(|| "No hay pagos ese año.".to_string()).and_then(|h| crate::screens::centros::open_html(ui.ctx(), &format!("pagos_{pid}_{year}.html"), h)) {
             Ok(_) => app.notify(format!("Pagos de {year} abiertos para imprimir.")),
             Err(e) => app.warn(e),

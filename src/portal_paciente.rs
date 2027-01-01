@@ -292,7 +292,10 @@ pub fn home_page(clinic: &str, token: &str, p: &PubPortal) -> String {
         for (title, total, st, l) in &x.budgets {
             b.push_str(&format!("<li>{} · {} · {}{}</li>", e(title), money(*total), e(st), link(l, "ver y firmar")));
         }
-        b.push_str(&format!("</ul><p class=\"mu\">{}</p><ul>", e(t(lang, "Facturas"))));
+        // las que hizo una versión anterior del programa
+        if !x.invoices.is_empty() {
+            b.push_str(&format!("</ul><p class=\"mu\">{}</p><ul>", e(t(lang, "Facturas"))));
+        }
         for i in &x.invoices {
             b.push_str(&format!("<li><a href=\"/api/portal/{tk}/factura/{}\">{} · {}</a> · {}</li>", i.id, e(&i.name(lang)), fmt_date(i.date), money(i.total), tk = e(token)));
         }
@@ -398,7 +401,7 @@ mod tests {
     /// lista y al abrirla.
     #[test]
     fn a_cancelled_invoice_says_so() {
-        let mut db = Db::sample(now().date());
+        let mut db = crate::facturas_antiguas::sample(now().date());
         db.portal_access.clear();
         let inv = db.invoices.iter().find(|i| i.rectifies.is_none() && i.rectified_by.is_none()).unwrap().clone();
         let p = db.patients.iter_mut().find(|p| p.id == inv.patient_id).unwrap();
@@ -413,7 +416,7 @@ mod tests {
         assert!(!cancelled && !html.contains("cancelled"), "{html}");
         // el registro de alta ya no espera respuesta
         db.verifactu.since = Some(now() + chrono::Duration::days(3650));
-        crate::verifactu::create_cancellation(&mut db, inv.id, "duplicada", "Dirección").unwrap();
+        crate::facturas_antiguas::cancellation(&mut db, inv.id, "duplicada");
         let (cancelled, html) = page(&db);
         assert!(cancelled && html.contains(&format!("{} (cancelled)", inv.code())), "{html}");
     }

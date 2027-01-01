@@ -45,7 +45,7 @@ pub fn nav_icon(p: &Painter, scr: Screen, c: Pos2, col: Color32) {
             p.line_segment([c + vec2(-9.5, -2.0), c + vec2(9.5, -2.0)], Stroke::new(2.4, col));
             p.line_segment([c + vec2(-6.5, 3.0), c + vec2(-2.0, 3.0)], st);
         }
-        Screen::Facturas => {
+        Screen::Gestoria => {
             p.add(Shape::line(pts(c, s, &[(-7.0, -9.0), (7.0, -9.0), (7.0, 9.0), (4.5, 7.5), (2.0, 9.0), (-0.5, 7.5), (-3.0, 9.0), (-5.5, 7.5), (-7.0, 9.0), (-7.0, -9.0)]), st));
             for y in [-5.0, -1.5, 2.0] {
                 p.line_segment([c + vec2(-4.0, y), c + vec2(4.0, y)], st);
@@ -188,7 +188,7 @@ pub fn settings_icon(p: &Painter, key: &str, c: Pos2, col: Color32) {
             p.rect_stroke(r(2.0, 2.0, 9.5, 9.0), CornerRadius::same(1), st, StrokeKind::Middle);
             p.add(Shape::line(pts(c, s, &[(3.5, 2.0), (3.5, -0.5), (5.75, -2.5), (8.0, -0.5), (8.0, 2.0)]), st));
         }
-        "facturacion" => nav_icon(p, Screen::Facturas, c, col),
+        "facturacion" => nav_icon(p, Screen::Gestoria, c, col),
         "telefonia" => nav_icon(p, Screen::Listin, c, col),
         // globo terráqueo (cita online)
         "web" => {

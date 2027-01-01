@@ -498,12 +498,6 @@ impl Db {
         let wid = db.new_id();
         db.waitlist.push(WaitItem { id: wid, patient_id: 115, doctor_id: 1, reason: "Revisión molestia 26".into(), since: today - Duration::days(1), preference: "Tardes".into() });
 
-        // Facturas emitidas (en orden cronológico para que la cadena sea coherente).
-        for (pid, ago) in [(101, 140), (109, 65), (100, 25)] {
-            let ids: Vec<u32> = db.uninvoiced(pid).iter().filter(|e| e.date <= past(ago)).map(|e| e.id).collect();
-            let _ = db.issue_invoice(pid, &ids, past(ago));
-        }
-
         // Imágenes de demostración (generadas por la aplicación).
         for (pid, kind, ago, teeth, src, notes) in [
             (100, ImageKind::Panoramica, 120, vec![], "Ortopantomógrafo", "Estudio inicial"),
@@ -694,29 +688,13 @@ mod tests {
         }
     }
 
+    /// El programa no hace facturas: los datos de ejemplo tampoco las traen.
     #[test]
-    fn invoices_are_correlative_and_chained() {
-        let mut db = Db::sample(d());
-        let n0 = db.invoices.len();
-        assert!(n0 >= 2);
-        assert_eq!(db.verify_chain(), Ok(n0));
-        // Nueva factura con lo pendiente de un paciente.
-        let ids: Vec<u32> = db.uninvoiced(112).iter().map(|e| e.id).collect();
-        let id = db.issue_invoice(112, &ids, d()).unwrap();
-        let inv = db.invoice(id).unwrap().clone();
-        let max_prev = db.invoices.iter().filter(|i| i.series == inv.series && i.id != id).map(|i| i.number).max().unwrap_or(0);
-        assert_eq!(inv.number, max_prev + 1);
-        assert!(db.uninvoiced(112).is_empty());
-        // No se puede facturar dos veces.
-        assert!(db.issue_invoice(112, &ids, d()).is_err());
-        // Rectificar libera los tratamientos y mantiene la cadena.
-        let r = db.rectify_invoice(id, "Error en el importe").unwrap();
-        assert!((db.invoice(r).unwrap().total() + inv.total()).abs() < 0.001);
-        assert!(!db.uninvoiced(112).is_empty());
-        assert_eq!(db.verify_chain(), Ok(n0 + 2));
-        // Alterar un importe rompe la cadena.
-        db.invoices[0].lines[0].price += 1.0;
-        assert!(db.verify_chain().is_err());
+    fn the_sample_clinic_has_no_invoices() {
+        let db = Db::sample(d());
+        assert!(db.invoices.is_empty() && db.vf_records.is_empty());
+        assert!(db.entries.iter().all(|e| e.invoice_id.is_none()));
+        assert_eq!(db.verify_chain(), Ok(0));
     }
 
     #[test]

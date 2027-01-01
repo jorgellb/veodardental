@@ -201,23 +201,6 @@ pub struct Signer {
     pub info: CertInfo,
 }
 
-/// Clave privada (PKCS#8), cadena de certificados (el del titular primero) y
-/// nombre del titular de un certificado .p12/.pfx.
-pub type P12Der = (Vec<u8>, Vec<Vec<u8>>, String);
-
-/// Lo que hace falta de un .p12/.pfx para identificarse en conexiones seguras.
-pub fn load_p12_der(bytes: &[u8], password: &str) -> Result<P12Der, String> {
-    let s = load_p12(bytes, password)?;
-    use p12_keystore::{KeyStore, Pkcs12ImportPolicy};
-    let ks = KeyStore::from_pkcs12(bytes, password, Pkcs12ImportPolicy::Relaxed).map_err(|e| e.to_string())?;
-    let (_, chain) = ks.private_key_chain().ok_or("El fichero no contiene la clave privada.")?;
-    let key = chain.key().as_der().to_vec();
-    let mut certs = vec![s.cert.clone()];
-    certs.extend(s.chain.iter().cloned());
-    let who = if s.info.cn.is_empty() { s.info.subject.clone() } else { s.info.cn.clone() };
-    Ok((key, certs, who))
-}
-
 /// Abre un certificado personal .p12/.pfx con su contraseña.
 pub fn load_p12(bytes: &[u8], password: &str) -> Result<Signer, String> {
     use p12_keystore::{KeyStore, Pkcs12ImportPolicy};

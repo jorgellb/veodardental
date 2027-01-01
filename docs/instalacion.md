@@ -49,7 +49,7 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
 
 ## 4. Datos de la clínica
 - [ ] **Antes de meter nada suyo**, en «Puesta en marcha», «Empezar con la clínica vacía…» quita los pacientes y los datos de ejemplo. Quita **todos** los pacientes: no lo pulse después de importar o de empezar a trabajar.
-- [ ] Siga la lista de «Puesta en marcha»: datos de la clínica, profesionales, gabinetes, tarifas, facturación y comunicaciones.
+- [ ] Siga la lista de «Puesta en marcha»: datos de la clínica, profesionales, gabinetes, tarifas, gestoría y comunicaciones.
 - [ ] En «Datos de la clínica», ponga el logo (sale en lo que se imprime) y quite del menú lo que no se use.
 - [ ] Si quiere que los pacientes avisen de que han llegado, marque «Avisar de la llegada con el móvil» en «Cita online» e imprima el «Cartel de la llegada». Necesita la página publicada en internet.
 - [ ] Si quiere saber cuándo hay otra versión, marque «Avisar cuando haya una versión nueva» en la ayuda, en «Acerca de». Pregunta una vez al día a la página donde se publica el programa, sin enviar datos de la clínica, y no instala nada solo.
@@ -58,11 +58,12 @@ Para instalar VeodarDental en una clínica: un ordenador hace de servidor y los 
   2. «Simulacro (no cambia nada)» y revisión del informe.
   3. «Importar lo del simulacro».
 
-## 5. Facturación electrónica (VERI*FACTU)
-- [ ] El certificado de la clínica, en la configuración de VERI*FACTU.
-- [ ] Un solo ordenador envía a la AEAT; el primero que envía queda elegido.
-- [ ] Emita una factura de prueba y pulse «Enviar ahora». Si la AEAT rechaza el envío entero, el envío automático se para y el panel dice por qué.
-- [ ] Mientras quede algo sin enviar por un problema, abajo se ve cuántos registros faltan. Los puestos que no envían también lo ven.
+## 5. Las facturas, con la gestoría
+VeodarDental no hace facturas: las hace la gestoría de la clínica.
+- [ ] Hable con ella antes de empezar: cada cuánto necesita el listado (las facturas tienen plazo), cómo se lo manda y si quiere el nombre de cada tratamiento, que es un dato de salud.
+- [ ] Enséñele uno: en «Gestoría», «Listado del mes», «⬇ Guardar en Excel».
+- [ ] Marque el paso «Las facturas, con su gestoría» en «Puesta en marcha».
+- [ ] Si la clínica hizo facturas con una versión anterior, siguen en «Gestoría» › «Facturas anteriores». Si alguna no consta en la AEAT, el programa lo avisa en Inicio: dígaselo a la gestoría.
 
 ## 6. Comprobación final
 - [ ] Desde un puesto: «Nueva cita», «Guardar cita», «Registrar cobro» y «Cerrar caja con este arqueo». Lo que tardan queda en las «Medidas del piloto».

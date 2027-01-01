@@ -5142,7 +5142,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "ureq",
- "webpki-roots 0.26.11",
  "x509-parser",
  "zip",
 ]

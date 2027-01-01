@@ -84,7 +84,7 @@ propia con revisiones automáticas de cada commit; no sustituye la auditoría
   - el fichaje de otro.
 
   Cada cambio se acepta o no según el perfil de la sesión, no según lo que diga el puesto.
-- **Matriz de operaciones** (`server::tests::the_server_applies_each_operation_permission_to_each_profile`): facturar, remesa, banco, anular un cobro, fusionar, proponer y aprobar pedidos y campañas, con los cuatro perfiles. Además, a ningún perfil le llegan contraseñas, sales ni claves del móvil.
+- **Matriz de operaciones** (`server::tests::the_server_applies_each_operation_permission_to_each_profile`): liquidar a una mutua, remesa, banco, anular un cobro, fusionar, proponer y aprobar pedidos y campañas, con los cuatro perfiles. Además, a ningún perfil le llegan contraseñas, sales ni claves del móvil.
 - **Páginas públicas** (cita online, Mi espacio, presupuestos, pagos, encuestas): van aparte (`src/booking.rs`). Cada enlace es un código aleatorio de 128 bits, y cada página solo enseña lo de su enlace (`booking::tests::the_patient_portal_never_shows_another_patient_by_changing_an_id`).
 
 ## 3. Criptografía (sin criptografía propia: `ring` y `rustls`)
@@ -119,9 +119,11 @@ propia con revisiones automáticas de cada commit; no sustituye la auditoría
   - una línea cortada al final se descarta;
   - una dañada antes del final, o líneas desordenadas, se avisan y no se guarda encima
     (`server::tests::a_cut_or_damaged_journal_never_applies_changes_out_of_order`).
-- **Concurrencia entre puestos:** reenvíos, numeración de facturas y cobros
-  únicos (`server::tests::a_push_resent_after_a_lost_answer_changes_nothing`,
-  `server::tests::invoices_from_two_stations_keep_their_numbers_and_the_chain`).
+- **Concurrencia entre puestos:** reenvíos, liquidaciones y cobros únicos
+  (`server::tests::a_push_resent_after_a_lost_answer_changes_nothing`,
+  `server::tests::remittances_and_claims_made_by_two_stations_at_once_charge_once`).
+- **Facturas de versiones anteriores:** ningún puesto las añade, cambia ni borra
+  (`server::tests::no_station_adds_changes_or_deletes_an_invoice`).
 - **Ficheros privados:** datos, diario, registros y claves se crean con
   permisos 0600 (`src/paths.rs`).
 
