@@ -20,7 +20,7 @@
 use crate::cents::Cents;
 use crate::gestoria::{GENERIC, Month, STYLES, V, sheet};
 use crate::libros::{book, physical};
-use crate::model::{Db, MedEntry, Patient, cid, sheet_cell};
+use crate::model::{Db, MedEntry, Patient, cid, defuse, sheet_cell};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -784,7 +784,7 @@ const FACTURADIRECTA: [&str; 39] = [
 
 fn facturadirecta(s: &Settings, notes: &[Note], exempt: &str) -> String {
     let text = |s: &str| {
-        let s = cut(s, 1000);
+        let s = defuse(&cut(s, 1000));
         if s.is_empty() { s } else { format!("\"{s}\"") }
     };
     let mut rows = vec![FACTURADIRECTA.map(text).to_vec()];
@@ -1172,6 +1172,10 @@ mod tests {
         );
         assert_eq!(lines[2], "1,,,,,,,,,,,,,,,,,,\"Corona\",1,300.00,,,,,,,,,,,,,,,,,,");
         assert!(lines[2..].iter().all(|l| l.split(',').count() == FACTURADIRECTA.len()));
+        // leído con otro separador, un texto tampoco empieza una fórmula
+        db.entries[0].description = "Endodoncia;=1+1".into();
+        let text = String::from_utf8(files(&db, &pending(&db, DEC, true)).unwrap().remove(0).1).unwrap();
+        assert!(text.contains("\"Endodoncia;'=1+1\""), "{text}");
     }
 
     /// A nombre de quien paga, diciendo de quién es; y sin el tratamiento si no se quiere dar.

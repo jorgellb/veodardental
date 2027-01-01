@@ -14,13 +14,111 @@ pub struct Sheet {
     pub rows: Vec<Vec<String>>,
 }
 
+pub(crate) type Rows = Vec<Vec<String>>;
+
+/// Cuánto se lee, como mucho, de un libro de Excel.
+pub(crate) struct Limits {
+    pub rows: u32,
+    pub cols: u32,
+    pub cells: usize,
+    pub bytes: u64,
+}
+
+/// Al importar datos: lo que cabe en una hoja de Excel.
+const IMPORT: Limits = Limits { rows: 1 << 20, cols: 1 << 14, cells: 30_000_000, bytes: 1 << 30 };
+
+/// Lo que ocupa un libro una vez descomprimido (los de Excel y ODS son un zip), medido
+/// de verdad: lo que diga el propio fichero puede no ser cierto.
+fn fits_unpacked(path: &str, max: u64) -> Result<(), String> {
+    use std::io::Read;
+    let Ok(mut zip) = std::fs::File::open(path).map_err(|_| ()).and_then(|f| zip::ZipArchive::new(f).map_err(|_| ())) else { return Ok(()) };
+    let mut left = max;
+    for i in 0..zip.len() {
+        let Ok(entry) = zip.by_index(i) else { continue };
+        // si una parte está dañada, lo dirá quien la lea
+        let n = std::io::copy(&mut entry.take(left + 1), &mut std::io::sink()).unwrap_or(0);
+        left = left.checked_sub(n).ok_or("El fichero es demasiado grande: al abrirlo ocupa más de lo que se puede leer.")?;
+    }
+    Ok(())
+}
+
+/// Las filas de un libro de Excel, desde A1 y cada una hasta su última casilla con algo:
+/// de la primera hoja o, con `all`, de todas las que se ven. Las hojas de Excel se leen
+/// casilla a casilla, porque la biblioteca reserva sitio para todo el rectángulo y un
+/// dato suelto en la última fila se lleva la memoria.
+pub(crate) fn excel(path: &str, max: &Limits, all: bool) -> Result<Vec<(String, Rows)>, String> {
+    use calamine::{Data, DataRef, Reader, SheetVisible, Sheets};
+    fits_unpacked(path, max.bytes)?;
+    let mut wb = calamine::open_workbook_auto(path).map_err(|e| format!("No se puede abrir el Excel: {e}"))?;
+    let names: Vec<String> = match all {
+        true => wb.sheets_metadata().iter().filter(|s| s.visible == SheetVisible::Visible).map(|s| s.name.clone()).collect(),
+        false => vec![wb.sheet_names().first().cloned().ok_or("El libro no tiene hojas")?],
+    };
+    let (mut out, mut cells) = (vec![], 0);
+    for name in names {
+        let mut rows: Rows = vec![];
+        let mut put = |(i, j): (u32, u32), v: String| {
+            let (v, i, j) = (v.trim(), i as usize, j as usize);
+            if v.is_empty() || i >= max.rows as usize || j >= max.cols as usize {
+                return Ok(());
+            }
+            if rows.len() <= i {
+                rows.resize_with(i + 1, Vec::new);
+            }
+            if rows[i].len() <= j {
+                cells += j + 1 - rows[i].len();
+                if cells > max.cells {
+                    return Err("El fichero tiene demasiadas casillas.".to_string());
+                }
+                rows[i].resize(j + 1, String::new());
+            }
+            rows[i][j] = v.to_string();
+            Ok(())
+        };
+        let text = |v: &DataRef| Data::from(v.clone()).to_string();
+        let broken = |e: String| format!("No se puede leer la hoja: {e}");
+        // una hoja que no se lee (un gráfico), entre varias, no es la que se busca
+        macro_rules! each_cell {
+            ($book:expr) => {
+                match $book.worksheet_cells_reader(&name) {
+                    Ok(mut r) => {
+                        while let Some(c) = r.next_cell().map_err(|e| broken(e.to_string()))? {
+                            put(c.get_position(), text(c.get_value()))?;
+                        }
+                    }
+                    Err(_) if all => continue,
+                    Err(e) => return Err(broken(e.to_string())),
+                }
+            };
+        }
+        match &mut wb {
+            Sheets::Xlsx(x) => each_cell!(x),
+            Sheets::Xlsb(x) => each_cell!(x),
+            other => match other.worksheet_range(&name) {
+                Ok(r) => {
+                    let (top, left) = r.start().unwrap_or_default();
+                    for (i, j, v) in r.used_cells() {
+                        put((top + i as u32, left + j as u32), v.to_string())?;
+                    }
+                }
+                Err(_) if all => continue,
+                Err(e) => return Err(broken(e.to_string())),
+            },
+        }
+        out.push((name, rows));
+    }
+    Ok(out)
+}
+
 pub fn read_table(path: &str) -> Result<Sheet, String> {
     let lower = path.to_lowercase();
     let mut raw: Vec<Vec<String>> = if lower.ends_with(".xlsx") || lower.ends_with(".xls") || lower.ends_with(".ods") || lower.ends_with(".xlsm") {
-        use calamine::Reader;
-        let mut wb = calamine::open_workbook_auto(path).map_err(|e| format!("No se puede abrir el Excel: {e}"))?;
-        let range = wb.worksheet_range_at(0).ok_or("El libro no tiene hojas")?.map_err(|e| format!("No se puede leer la hoja: {e}"))?;
-        range.rows().map(|r| r.iter().map(|c| c.to_string().trim().to_string()).collect()).collect()
+        let mut rows = excel(path, &IMPORT, false)?.pop().map(|s| s.1).unwrap_or_default();
+        rows.retain(|r| !r.is_empty());
+        // sin las columnas vacías de la izquierda, y con los títulos hasta la última con datos
+        let first = rows.iter().filter_map(|r| r.iter().position(|c| !c.is_empty())).min().unwrap_or(0);
+        rows.iter_mut().for_each(|r| drop(r.drain(..first)));
+        rows
     } else {
         let bytes = std::fs::read(path).map_err(|e| format!("No se puede leer el fichero: {e}"))?;
         let text = decode_text(&bytes);
@@ -32,6 +130,7 @@ pub fn read_table(path: &str) -> Result<Sheet, String> {
     let text_cells = |r: &Vec<String>| r.iter().filter(|c| !c.is_empty() && c.parse::<f64>().is_err()).count();
     let hi = (0..raw.len().min(15)).max_by_key(|&i| (text_cells(&raw[i]), usize::MAX - i)).filter(|&i| text_cells(&raw[i]) >= 2).ok_or("No se encuentra la fila de títulos de las columnas")?;
     let mut headers = raw[hi].clone();
+    headers.resize(raw.iter().map(Vec::len).max().unwrap_or(0).max(headers.len()), String::new());
     raw.drain(..=hi);
     raw.retain(|r| r.iter().any(|c| !c.is_empty()));
     // Normalizar cabeceras combinadas de GESDEN (ej. "Nº Historial / Paciente" con celda adyacente vacía)
@@ -1191,7 +1290,7 @@ pub fn sample_extra(db: &mut Db, today: NaiveDate) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn d() -> NaiveDate {
@@ -1361,6 +1460,38 @@ mod tests {
             let p = by_history(&db, 7001 + i as u32);
             assert_eq!((p.last_name.as_str(), p.first_name.as_str()), (*last, *first), "{full}");
         }
+    }
+
+    /// Un Excel con esas filas y un dato suelto en la última casilla que admite (XFD1048576).
+    pub(crate) fn far_cell(rows: &[&[&str]]) -> Vec<u8> {
+        use crate::gestoria::{V, sheet};
+        let rows: Vec<Vec<V>> = rows.iter().map(|r| r.iter().map(|c| V::T(c.to_string())).collect()).collect();
+        let x = sheet(&[], &rows).replace("</sheetData>", r#"<row r="1048576"><c r="XFD1048576"><v>1</v></c></row></sheetData>"#);
+        crate::libros::book(&[("Hoja1", x)], None).unwrap()
+    }
+
+    /// Un Excel pequeño que, al abrirlo, ocupa `size`.
+    pub(crate) fn swollen(size: usize) -> Vec<u8> {
+        let x = crate::gestoria::sheet(&[], &[]).replace("</sheetData>", &format!("{}</sheetData>", " ".repeat(size)));
+        crate::libros::book(&[("Hoja1", x)], None).unwrap()
+    }
+
+    /// Lo mismo al importar datos: se lee lo que hay, con las columnas donde estaban.
+    #[test]
+    fn an_excel_with_a_stray_cell_is_imported() {
+        let dir = std::env::temp_dir().join("ds_import_lejos_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("lejos.xlsx");
+        std::fs::write(&p, far_cell(&[&[], &["", "Listado"], &["", "Apellidos", "", "Nombre"], &["", "Vidal", "", "Rosa"], &[], &["", "", "x"]])).unwrap();
+        let s = read_table(p.to_str().unwrap()).unwrap();
+        assert_eq!(s.headers[..3], ["Apellidos", "", "Nombre"]);
+        assert_eq!(s.rows[0][..3], ["Vidal", "", "Rosa"]);
+        assert_eq!((s.rows.len(), s.rows[1][1].as_str()), (3, "x"));
+        std::fs::write(&p, swollen(3 << 20)).unwrap();
+        let max = Limits { bytes: 1 << 20, ..IMPORT };
+        assert!(excel(p.to_str().unwrap(), &max, false).unwrap_err().contains("demasiado grande"));
+        std::fs::write(&p, far_cell(&[&["a", "b", "c"], &["d", "e"]])).unwrap();
+        assert!(excel(p.to_str().unwrap(), &Limits { cells: 4, ..IMPORT }, false).unwrap_err().contains("demasiadas"));
     }
 
     #[test]

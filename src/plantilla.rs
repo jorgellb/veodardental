@@ -10,9 +10,9 @@
 
 use crate::albaranes::{Line, Note, tx, workbook};
 use crate::cents::Cents;
-use crate::extra::{cp1252, decode_text, parse_csv};
+use crate::extra::{Limits, Rows, cp1252, decode_text, excel, parse_csv};
 use crate::gestoria::V;
-use crate::model::fold;
+use crate::model::{defuse, fold};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -272,36 +272,26 @@ fn score(r: &[String]) -> (usize, usize) {
     (text.clone().filter(|c| guess(c) != Field::Nothing).count(), text.count())
 }
 
-type Rows = Vec<Vec<String>>;
-
 /// Las filas de cada hoja que se ve, desde A1; de un CSV, las suyas.
 fn sheets(path: &Path, csv: &mut Option<Csv>) -> Result<Vec<(String, Rows)>, String> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    if !["xlsx", "xls", "xlsm", "xlsb", "ods"].contains(&ext.as_str()) {
-        let bytes = std::fs::read(path).map_err(|e| format!("No se puede leer el fichero: {e}"))?;
-        let text = decode_text(&bytes);
-        let first = text.lines().next().unwrap_or("");
-        let sep = [',', '\t', ';'].into_iter().max_by_key(|c| first.matches(*c).count()).unwrap_or(';');
-        let encoding = match &bytes[..] {
-            [0xEF, 0xBB, 0xBF, ..] | [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..] => "bom",
-            b if std::str::from_utf8(b).is_err() => "1252",
-            _ => "",
-        };
-        *csv = Some(Csv { sep: sep.into(), encoding: encoding.into(), ..Default::default() });
-        return Ok(vec![(String::new(), parse_csv(&text, sep))]);
+    match ext.as_str() {
+        // después de los títulos bastan unas filas de ejemplo
+        "xlsx" | "xlsm" | "xls" => return excel(&path.to_string_lossy(), &Limits { rows: 2 * ROWS as u32, cols: COLUMNS as u32 + 1, cells: 2 * ROWS * COLUMNS * 2, bytes: 100 << 20 }, true),
+        "ods" | "xlsb" => return Err("Ábrala y guárdela como Excel (.xlsx) o CSV: así, la plantilla no se puede leer.".into()),
+        _ => {}
     }
-    use calamine::{Reader, SheetVisible};
-    let mut book = calamine::open_workbook_auto(path).map_err(|e| format!("No se puede abrir el Excel: {e}"))?;
-    let names: Vec<String> = book.sheets_metadata().iter().filter(|s| s.visible == SheetVisible::Visible).map(|s| s.name.clone()).collect();
-    let mut out = vec![];
-    for name in names {
-        // una hoja que no se puede leer (un gráfico) no es la de los títulos
-        let Ok(r) = book.worksheet_range(&name) else { continue };
-        let Some((h, w)) = r.end() else { continue };
-        let cell = |i, j| r.get_value((i, j)).map(|c| c.to_string().trim().to_string()).unwrap_or_default();
-        out.push((name, (0..=h.min(2 * ROWS as u32)).map(|i| (0..=w.min(COLUMNS as u32)).map(|j| cell(i, j)).collect()).collect()));
-    }
-    Ok(out)
+    let bytes = std::fs::read(path).map_err(|e| format!("No se puede leer el fichero: {e}"))?;
+    let text = decode_text(&bytes);
+    let first = text.lines().next().unwrap_or("");
+    let sep = [',', '\t', ';'].into_iter().max_by_key(|c| first.matches(*c).count()).unwrap_or(';');
+    let encoding = match &bytes[..] {
+        [0xEF, 0xBB, 0xBF, ..] | [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..] => "bom",
+        b if std::str::from_utf8(b).is_err() => "1252",
+        _ => "",
+    };
+    *csv = Some(Csv { sep: sep.into(), encoding: encoding.into(), ..Default::default() });
+    Ok(vec![(String::new(), parse_csv(&text, sep))])
 }
 
 /// Cómo escribe las fechas y los decimales, por las filas de ejemplo que traiga.
@@ -406,8 +396,11 @@ impl Template {
 
     /// Lo que va a salir en una columna.
     pub fn example(&self, column: usize, n: &Note, l: &Line, exempt: &str) -> String {
-        let style = self.csv.clone().unwrap_or_default();
-        self.columns.get(column).map(|c| style.text(&c.value(n, l, exempt))).unwrap_or_default()
+        let Some(c) = self.columns.get(column) else { return String::new() };
+        match (c.value(n, l, exempt), &self.csv) {
+            (V::T(s), None) => s,
+            (v, csv) => csv.clone().unwrap_or_default().text(&v),
+        }
     }
 
     /// El fichero, con el nombre que lleva.
@@ -431,7 +424,7 @@ impl Csv {
             if self.dot { s } else { s.replace('.', ",") }
         };
         match v {
-            V::T(s) | V::B(s) => s.clone(),
+            V::T(s) | V::B(s) => defuse(s),
             V::N(n) if self.dot => n.to_string(),
             V::N(n) => n.to_string().replace('.', ","),
             V::E(c) | V::Total(c) => money(c),
@@ -741,6 +734,40 @@ pub(crate) mod tests {
         assert!(bytes.starts_with(b"Poblaci\xf3n;Fecha;Cliente;Concepto;Importe\r\nBarcelona;03/12/2026;Ana P\xe9rez Gil;Endodoncia;1180,00\r\n"));
         let last = b"Barcelona;09/12/2026;\"Stefan N\xfa\xf1ez; Luk\";'=Higiene;60,00\r\n";
         assert!(bytes.ends_with(last), "{}", String::from_utf8_lossy(&bytes));
+    }
+
+    /// Ni los datos, ni la plantilla, ni el texto fijo abren una fórmula en el CSV, se lea
+    /// con el separador que se lea; en un Excel son textos y van tal cual.
+    #[test]
+    fn nothing_starts_a_formula() {
+        let mut list = notes();
+        list[0].party.name = "Ana;=1+1".into();
+        let mut t = load("p.csv", "=A1,Aviso\nFecha,Cliente,Concepto,Importe,@Serie,\"a;=2\"\n".as_bytes());
+        t.columns[4].set(Text);
+        t.columns[4].text = "+SUMA(A1)".into();
+        let text = String::from_utf8(t.file(&list, "").unwrap().1).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[..3], ["'=A1,Aviso", "Fecha,Cliente,Concepto,Importe,'@Serie,a;'=2", "03/12/2026,Ana;'=1+1,Endodoncia,1180.00,'+SUMA(A1),"]);
+        assert_eq!(t.example(4, &list[0], &list[0].lines[0], ""), "'+SUMA(A1)");
+        t.columns[4].text = "-1".into();
+        assert!(String::from_utf8(t.file(&list, "").unwrap().1).unwrap().contains(",-1,"), "un número sí puede ser negativo");
+        let t = titles(&["Fecha", "Cliente", "- Notas"]);
+        let (_, rows) = cells(&t.file(&list, "").unwrap().1);
+        assert_eq!((texts(&rows[0])[2].as_str(), texts(&rows[1])[1].as_str()), ("- Notas", "Ana;=1+1"));
+    }
+
+    /// Un dato suelto en la última casilla de la hoja, o un fichero que se hincha al
+    /// abrirlo, no se llevan la memoria del ordenador.
+    #[test]
+    fn a_huge_sheet_does_not_take_the_memory() {
+        let far = crate::extra::tests::far_cell(&[&["Fecha", "Cliente", "Concepto", "Importe"]]);
+        assert_eq!(fields(&load("lejos.xlsx", &far)), [Date, Name, Concept, Amount]);
+        let p = file("bomba.xlsx", &crate::extra::tests::swollen(110 << 20));
+        assert!(std::fs::metadata(&p).unwrap().len() < 1 << 20);
+        assert!(read(p.to_str().unwrap()).unwrap_err().contains("demasiado grande"));
+        for name in ["t.ods", "t.xlsb"] {
+            assert!(read(file(name, b"x").to_str().unwrap()).unwrap_err().contains(".xlsx"), "{name}");
+        }
     }
 
     /// Lo que se ve al elegir una columna es lo que va a salir en ella.

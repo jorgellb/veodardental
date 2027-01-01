@@ -193,6 +193,10 @@ mod tests {
         assert_eq!(crate::model::sheet_cell("José \"Pepe", ';'), "José 'Pepe");
         assert_eq!(crate::model::sheet_cell(";=1", ';'), "' =1");
         assert_eq!(crate::model::sheet_cell("＝1", ';'), "'＝1");
+        // abierto con otro separador (coma en un Excel inglés), tampoco empieza ahí una
+        assert_eq!(crate::model::sheet_cell("Ana,=1+1, @x", ';'), "Ana,'=1+1, '@x");
+        assert_eq!(crate::model::sheet_cell("Mayor, 3 -1", ';'), "Mayor, 3 -1");
+        assert_eq!(crate::model::sheet_cell("Ana,=1+1", '\t'), "Ana,=1+1", "en una casilla de Excel es un texto");
         let json = serde_json::to_string(&db.measures).unwrap();
         assert!(!json.contains("patient") && !json.contains("amount"), "{json}");
     }

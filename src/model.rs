@@ -1624,8 +1624,29 @@ pub fn sheet_cell(s: &str, sep: char) -> String {
             c => c,
         })
         .collect();
-    let formula = clean.trim_start_matches(' ').starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']);
-    if formula || s.trim_start_matches(' ').starts_with(['\t', '\r']) { format!("'{clean}") } else { clean }
+    let formula = clean.trim_start_matches(' ').starts_with(FORMULA);
+    let cell = if formula || s.trim_start_matches(' ').starts_with(['\t', '\r']) { format!("'{clean}") } else { clean };
+    // con '\t' es una casilla de Excel o un texto suelto, no un CSV
+    if sep == '\t' { cell } else { defuse(&cell) }
+}
+
+/// Con lo que una hoja de cálculo empieza una fórmula.
+const FORMULA: [char; 8] = ['=', '+', '-', '@', '＝', '＋', '－', '＠'];
+
+/// Un CSV se puede abrir con otro separador que el suyo (la coma en un Excel inglés, el
+/// punto y coma en uno español): en «Ana;=1+1» empezaría ahí otra casilla, con una
+/// fórmula. Le pone delante el apóstrofo que la deja como texto.
+pub fn defuse(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut fresh = true;
+    for c in s.chars() {
+        if fresh && FORMULA.contains(&c) {
+            out.push('\'');
+        }
+        fresh = matches!(c, ';' | ',' | '\t' | '\n' | '\r') || (fresh && matches!(c, ' ' | '"'));
+        out.push(c);
+    }
+    out
 }
 
 /// Quita acentos y pasa a minúsculas para búsquedas tolerantes.
