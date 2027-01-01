@@ -2794,3 +2794,21 @@ Dicho por el usuario el 01/01/2027: las gestorías pueden usar varios programas 
 | `cargo test --workspace --all-targets --locked` | 0 | 852 pasan (850 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
 | `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
 | `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
+
+## E-107 Pasar de la 0.2.4 publicada a la 0.2.5
+
+Antes de publicar la 0.2.5, autorizada por el usuario el 01/01/2027. Con el programa de Linux descargado de la versión 0.2.4 en GitHub, datos de ejemplo, en una carpeta aislada y sin red.
+
+- **Qué se hizo:** la 0.2.4 crea los datos como servidor y se corta de golpe. La 0.2.5 los abre, trabaja como servidor con ellos y también se corta.
+- **Resultado:** pacientes, citas, tratamientos, cobros, facturas ya hechas, presupuestos, documentos, imágenes y usuarios, iguales antes y después. El servidor conserva su huella, así que los puestos lo reconocen.
+- **Marcha atrás:** la 0.2.4 vuelve a abrir los datos después de la 0.2.5 (`--comprobar`, código 0).
+- **Sin probar:** en Windows ni en macOS, ni con los datos de una clínica real.
+- **Batería:**
+
+| Orden | Código de salida | Resultado |
+|---|---|---|
+| `cargo fmt --all -- --check` | 0 | — |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 | — |
+| `cargo test --workspace --all-targets --locked` | 0 | 852 pasan (850 + 2 del ensayo en la nube), 0 fallan, 12 ignoradas; compilada con `--no-run` y ejecutada en partes a la vez |
+| `cargo test damaged_data -- --ignored` | 0 | 1 pasa |
+| `VEODARDENTAL_PROGRAMA=… cargo test this_computer_becomes -- --ignored` | 0 | 1 pasa |
